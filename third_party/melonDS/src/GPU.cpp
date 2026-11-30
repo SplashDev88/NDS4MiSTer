@@ -611,6 +611,30 @@ u16* GPU::GetUniqueBankCBF(u32 mask, u32 offset)
 #define SET_RANGE_CBF(map, base) \
     for (int i = 0; i < 8; i++) { VRAMCBF_##map[(base)+i] = GetUniqueBankCBF(VRAMMap_##map[(base)+i], ((base)+i)); }
 
+// LCDC writes set the physical bank's dirty bits and do not consume them.
+// Other graphics clients can clear those bits when they make their own copy.
+static void TrackTextureBankMapping(GPU& gpu, u32 bankMask, u8 control)
+{
+    if (!(control & 0x80)) return;
+    const u32 mode = control & 7;
+    if (mode == 3)
+    {
+        const u32 slot = (control >> 3) & 3;
+        if (gpu.TrackTextureUploadPages &&
+            gpu.VRAMMap_Texture[slot] == bankMask &&
+            gpu.VRAMDirty_Texture.Mapping[slot] == bankMask)
+            return;
+
+        gpu.VRAMDirty_Texture.InvalidateMapping(slot);
+    }
+    else if (mode != 0)
+    {
+        for (u32 slot = 0; slot < 4; ++slot)
+            if (gpu.VRAMDirty_Texture.Mapping[slot] & bankMask)
+                gpu.VRAMDirty_Texture.InvalidateMapping(slot);
+    }
+}
+
 void GPU::MapVRAM_AB(u32 bank, u8 cnt) noexcept
 {
     cnt &= 0x9B;
@@ -670,10 +694,10 @@ void GPU::MapVRAM_AB(u32 bank, u8 cnt) noexcept
 
         case 3: // texture
             VRAMMap_Texture[ofs] |= bankmask;
-            VRAMDirty_Texture.InvalidateMapping(ofs);
             break;
         }
     }
+    TrackTextureBankMapping(*this, bankmask, cnt);
 }
 
 void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
@@ -684,6 +708,8 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
     VRAMCNT[bank] = cnt;
 
     if (oldcnt == cnt) return;
+    if (auto* software = dynamic_cast<SoftRenderer*>(Rend.get()))
+        software->InvalidateExternalBMapping();
 
     VRAMSTAT &= ~(1 << (bank-2));
 
@@ -751,7 +777,6 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
 
         case 3: // texture
             VRAMMap_Texture[ofs] |= bankmask;
-            VRAMDirty_Texture.InvalidateMapping(ofs);
             break;
 
         case 4: // BBG/BOBJ
@@ -770,6 +795,7 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
     }
 
     // TODO sync capture blocks if we get mapped to ARM7?
+    TrackTextureBankMapping(*this, bankmask, cnt);
 }
 
 void GPU::MapVRAM_E(u32 bank, u8 cnt) noexcept
@@ -959,6 +985,8 @@ void GPU::MapVRAM_H(u32 bank, u8 cnt) noexcept
     VRAMCNT[bank] = cnt;
 
     if (oldcnt == cnt) return;
+    if (auto* software = dynamic_cast<SoftRenderer*>(Rend.get()))
+        software->InvalidateExternalBMapping();
 
     u32 bankmask = 1 << bank;
 
@@ -1017,6 +1045,8 @@ void GPU::MapVRAM_I(u32 bank, u8 cnt) noexcept
     VRAMCNT[bank] = cnt;
 
     if (oldcnt == cnt) return;
+    if (auto* software = dynamic_cast<SoftRenderer*>(Rend.get()))
+        software->InvalidateExternalBMapping();
 
     u32 bankmask = 1 << bank;
 

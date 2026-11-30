@@ -1,7 +1,41 @@
 #include "GPU3D_Texcache.h"
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
 
 namespace melonDS
 {
+
+// Content history verifies whole 8 KiB texture images. Compare 128 bytes
+// per iteration and keep the result independent of source alignment.
+static bool EqualTextureImage8K(const u8* left, const u8* right)
+{
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    for (unsigned offset = 0; offset < 8192; offset += 128)
+    {
+        uint8x16_t differences = vdupq_n_u8(0);
+        for (unsigned i = 0; i < 128; i += 16)
+        {
+            const auto a = vld1q_u8(left + offset + i);
+            const auto b = vld1q_u8(right + offset + i);
+            differences = vorrq_u8(differences, veorq_u8(a, b));
+        }
+        const auto words = vreinterpretq_u64_u8(differences);
+        if (vget_lane_u64(vorr_u64(vget_low_u64(words), vget_high_u64(words)), 0))
+            return false;
+    }
+    return true;
+#else
+    return std::memcmp(left, right, 8192) == 0;
+#endif
+}
+
+bool TextureHistoryRangeDiffers(const u8* left, const u8* right, u32 size) noexcept
+{
+    if (size == 8192)
+        return !EqualTextureImage8K(left, right);
+    return std::memcmp(left, right, size) != 0;
+}
 
 inline u16 ColorAvg(u16 color0, u16 color1)
 {

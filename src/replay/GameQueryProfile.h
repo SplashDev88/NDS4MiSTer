@@ -61,6 +61,12 @@ struct GameQuerySelection {
     bool identified = false;
 };
 
+// Original USA revision 0 and the prepared street-position-test image.
+inline constexpr GameQueryIdentity CopStreetCartridges[] = {
+    {{{'B','D','U','E'}}, 0, 0x496d8bb7u},
+    {{{'B','D','U','E'}}, 0, 0x5987715bu},
+};
+
 inline constexpr GameQueryIdentity BowserRectangleCartridges[] = {
     {{{'C','L','J','E'}}, 0, 0xfbfb7d89u},
 };

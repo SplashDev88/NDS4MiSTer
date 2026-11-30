@@ -93,6 +93,26 @@ public:
         const auto oldCount = previousDraws.size();
         if (oldCount < count) previousDraws.resize(count);
         Spans dirty{};
+        Bounds pending{};
+        auto addDamage = [&](const Bounds& next) {
+            if (next.left >= next.right || next.top >= next.bottom) return;
+            if (pending.left < pending.right) {
+                // Each scanline stores only its two outermost damaged X coordinates.
+                if (pending.top == next.top && pending.bottom == next.bottom) {
+                    pending.left = std::min(pending.left,next.left);
+                    pending.right = std::max(pending.right,next.right);
+                    return;
+                }
+                if (pending.left <= next.left && next.right <= pending.right &&
+                    pending.top <= next.top && next.bottom <= pending.bottom)
+                    return;
+                if (!(next.left <= pending.left && pending.right <= next.right &&
+                      next.top <= pending.top && pending.bottom <= next.bottom))
+                    mark(dirty,pending);
+            }
+            pending = next;
+        };
+
         for (unsigned i = 0; i < count; ++i) {
             const auto* p = g.RenderPolygonRAM[i];
             if (!p || p->Degenerate || p->NumVertices < 3 || p->NumVertices > 10 || p->IsShadow || p->IsShadowMask)
@@ -106,14 +126,15 @@ public:
             bool equal = canReuse && i < oldCount && std::memcmp(last.words.data(), current.data(), key.size * sizeof(u32)) == 0;
             if (equal && (!(effective & 1u) || ((p->TexParam >> 26) & 7u) == 0u || retained(*p)))
                 continue;
-            if (canReuse && i < oldCount) mark(dirty,last.extent);
+            if (canReuse && i < oldCount) addDamage(last.extent);
             const Bounds b = extent(*p);
-            if (canReuse) mark(dirty,b);
+            if (canReuse) addDamage(b);
             last.extent = b;
             std::memcpy(last.words.data(), current.data(), key.size * sizeof(u32));
         }
         if (canReuse) {
-            for (unsigned i = count; i < oldCount; ++i) mark(dirty,previousDraws[i].extent);
+            for (unsigned i = count; i < oldCount; ++i) addDamage(previousDraws[i].extent);
+            mark(dirty,pending);
             for (unsigned y=0; y<192; ++y) {
                 dirtyStart[y]=dirty[y].left; dirtyEnd[y]=dirty[y].right;
                 reusable[y]=dirtyStart[y]>=dirtyEnd[y];

@@ -111,6 +111,7 @@ public:
     // Host policy, selected once for the identified cartridge/session.
     void SetLightingResultReuseEnabled(bool enabled) noexcept
     {
+        TextureMatrixKnownIdentity = false;
         UseLightingResultReuse = enabled;
         LightingCacheValid = 0;
     }
@@ -169,6 +170,8 @@ public:
     bool DrawPositionReuseEnabled() const noexcept { return BackgroundMode == BackgroundReuseMode::DrawPositions; }
     void SetNColor8PaletteExpansionEnabled(bool enabled) noexcept { UseNColor8PaletteExpansion = enabled; }
     bool NColor8PaletteExpansionEnabled() const noexcept { return UseNColor8PaletteExpansion; }
+    void SetFilterUnchangedTextureBlocks(bool enabled) noexcept { FilterUnchangedTextureBlocks = enabled; }
+    bool FilterUnchangedTextureBlocksEnabled() const noexcept { return FilterUnchangedTextureBlocks; }
     void SetTextureRangeHashReuseEnabled(bool enabled) noexcept { UseTextureRangeHashReuse = enabled; }
     bool TextureRangeHashReuseEnabled() const noexcept { return UseTextureRangeHashReuse; }
     void SetCompressedPaletteRangeEnabled(bool enabled) noexcept { UseCompressedPaletteRange = enabled; }
@@ -182,7 +185,12 @@ public:
     bool RowDepthRectanglesEnabled() const noexcept { return UseRowDepthRectangles; }
     void SetOccludedSpanCullingEnabled(bool enabled) noexcept { CullOccludedSpans = enabled; }
     bool OccludedSpanCullingEnabled() const noexcept { return CullOccludedSpans; }
-    void SetApproximateFactorsEnabled(bool enabled) noexcept { UseApproximateFactors = enabled; }
+    void SetApproximateFactorsEnabled(bool enabled, bool useNeutralWhite = true) noexcept
+    {
+        UseApproximateFactors = enabled;
+        UseNeutralWhite = enabled && useNeutralWhite;
+    }
+    bool NeutralWhiteEnabled() const noexcept { return UseNeutralWhite; }
     bool ApproximateFactorsEnabled() const noexcept { return UseApproximateFactors; }
 
     // Keep Portrait's admitted raster and scheduling choices separate from
@@ -253,6 +261,7 @@ private:
     void NextVertexSlot() noexcept;
     void StallPolygonPipeline(s32 delay, s32 nonstalldelay) noexcept;
     void SubmitPolygon() noexcept;
+    template<s32 W>
     bool TrySubmitOrthographicQuad() noexcept;
     void SubmitVertex() noexcept;
     void CalculateLighting() noexcept;
@@ -359,7 +368,7 @@ public:
 
     s32 ClipMatrix[16] {};
     bool ClipMatrixDirty = false;
-
+    bool ClipMatrixSeparatesXY = false;
     u32 Viewport[6] {};
 
     s32 ProjMatrixStack[16] {};
@@ -392,8 +401,10 @@ public:
     BackgroundReuseMode BackgroundMode = BackgroundReuseMode::Off;
     bool UseSolidSpans = false;
     bool UseApproximateFactors = false;
+    bool UseNeutralWhite = false;
     bool UseRowDepthRectangles = false;
     bool CullOccludedSpans = false;
+    bool FilterUnchangedTextureBlocks = false;
 
     u32 DispCnt = 0;
     u8 AlphaRefVal = 0;
@@ -456,6 +467,7 @@ public:
     LightingResult LightingCache[16] {};
     u32 LightingCacheValid = 0;
     u32 LightingCacheMask = 0;
+    bool TextureMatrixKnownIdentity = false;
     bool UseLightingResultReuse = false;
 
     bool UseShininessTable = false;

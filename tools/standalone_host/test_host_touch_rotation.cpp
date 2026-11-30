@@ -44,8 +44,8 @@ struct HostTest {
     const std::array<std::pair<int, int>, 4> input{{{0,-64},{0,64},{-64,0},{64,0}}};
     const std::array<std::array<std::pair<int, int>, 4>, 3> expected{{
         input,
-        {{{-64,0},{64,0},{0,64},{0,-64}}},
-        {{{64,0},{-64,0},{0,-64},{0,64}}}
+        {{{64,0},{-64,0},{0,-64},{0,64}}},
+        {{{-64,0},{64,0},{0,64},{0,-64}}}
     }};
     for (unsigned video = 0; video < 3; ++video) {
       host.status = REQUIRED_STATUS | (video << 11);
@@ -75,13 +75,13 @@ struct HostTest {
         }
       }
     }
-    // Reproduce the reported game orientation: native up appears left.
-    // CW correction sends right for an up input; the sideways game maps right to up.
+    // A CW display maps native left to displayed up. Matching touch CW must
+    // therefore send native left for an up input (the inverse transform).
     host.touch_rotation = TouchRotation::Clockwise;
     emit(fds[1], EV_ABS, ABS_RX, 128);
     emit(fds[1], EV_ABS, ABS_RY, 64);
     poll(host);
-    assert(last(host, 0x3d) == (std::vector<uint16_t>{0, packed(64, 0)}));
+    assert(last(host, 0x3d) == (std::vector<uint16_t>{0, packed(-64, 0)}));
     host.togglemenu();
     host.spi.history.clear();
     emit(fds[1], EV_ABS, ABS_RX, 0);
@@ -89,10 +89,10 @@ struct HostTest {
     poll(host);
     for (const auto &transfer : host.spi.history) assert(transfer.command != 0x3d);
     host.togglemenu();
-    assert(last(host, 0x3d) == (std::vector<uint16_t>{0, packed(0, -128)}));
+    assert(last(host, 0x3d) == (std::vector<uint16_t>{0, packed(0, 127)}));
     emit(fds[1], EV_ABS, ABS_RY, 0);
     poll(host);
-    assert(last(host, 0x3d) == (std::vector<uint16_t>{0, packed(127, -128)}));
+    assert(last(host, 0x3d) == (std::vector<uint16_t>{0, packed(-128, 127)}));
     emit(fds[1], EV_ABS, ABS_RX, 128);
     emit(fds[1], EV_ABS, ABS_RY, 128);
     poll(host);
@@ -102,7 +102,7 @@ struct HostTest {
     emit(fds[1], EV_KEY, BTN_LEFT, 0);
     emit(fds[1], EV_SYN, SYN_REPORT, 0);
     poll(host);
-    assert(last(host, 4) == (std::vector<uint16_t>{40, 127, uint8_t(-127)}));
+    assert(last(host, 4) == (std::vector<uint16_t>{24, uint8_t(-127), 127}));
     // Game/menu D-pad, touch press and microphone remain in their original slots.
     host.key(host.pads[0], KEY_UP, true);
     host.key(host.pads[0], KEY_SPACE, true);
@@ -138,6 +138,9 @@ struct HostTest {
     assert(host.osd_rows[12] == host.frame.renderRow(12, " Lid: Open (Close)", false, nds_osd::arrow_right));
     host.saveSettings();
     {
+      std::ifstream saved(kit / "NDS_touch.cfg");
+      assert(std::string((std::istreambuf_iterator<char>(saved)), {}) ==
+             "NDS-TouchRotation-v2\n90 CW\n");
       Host restored(kit.string(), (sd / "games/NDS").string(), sd);
       assert(restored.touch_rotation == TouchRotation::Clockwise && restored.status == status);
     }
@@ -152,13 +155,37 @@ struct HostTest {
       Host restored(kit.string(), (sd / "games/NDS").string(), sd);
       assert(restored.touch_rotation == TouchRotation::Normal);
     }
-    std::ofstream(kit / "NDS_touch.cfg") << "NDS-TouchRotation-v1\ninvalid\n";
-    Host invalid(kit.string(), (sd / "games/NDS").string(), sd);
-    assert(invalid.touch_rotation == TouchRotation::Normal);
+    // Preserve every old saved mapping while correcting its displayed label.
+    // Migration is in memory until explicit Save; reload/save/reload is stable.
+    const std::array<std::pair<int, int>, 3> legacyRight{{{64, 0}, {0, -64}, {0, 64}}};
+    for (unsigned rotation = 0; rotation < 3; ++rotation) {
+      const auto config = kit / "NDS_touch.cfg";
+      const auto legacy = "NDS-TouchRotation-v1\n" +
+          std::string(TOUCH_ROTATION_NAMES[rotation]) + "\n";
+      std::ofstream(config) << legacy;
+      const auto migrated = TouchRotation(rotation ? 3 - rotation : 0);
+      for (unsigned reload = 0; reload < 2; ++reload) {
+        Host restored(kit.string(), (sd / "games/NDS").string(), sd);
+        assert(restored.touch_rotation == migrated);
+        assert(rotateTouch(64, 0, restored.touch_rotation) == legacyRight[rotation]);
+        std::ifstream unchanged(config);
+        assert(std::string((std::istreambuf_iterator<char>(unchanged)), {}) == legacy);
+      }
+      Host restored(kit.string(), (sd / "games/NDS").string(), sd);
+      restored.saveSettings();
+      Host saved(kit.string(), (sd / "games/NDS").string(), sd);
+      assert(saved.touch_rotation == migrated);
+    }
+    for (const char *bad : {"", "NDS-TouchRotation-v1\ninvalid\n",
+         "NDS-TouchRotation-v2\ninvalid\n", "NDS-TouchRotation-v3\n90 CW\n"}) {
+      std::ofstream(kit / "NDS_touch.cfg") << bad;
+      Host invalid(kit.string(), (sd / "games/NDS").string(), sd);
+      assert(invalid.touch_rotation == TouchRotation::Normal);
+    }
     std::cout << "PASS: touch rotation actual evdev/SPI in all video orientations, "
-                 "Ninja Gaiden direction correction, mouse buttons/signs/clamping, "
+                 "inverse display mapping, mouse buttons/signs/clamping, "
                  "analog endpoints/center/menu restore, game buttons/mic/drop isolation, "
-                 "menu cycling/spacing, save/reload/reset and invalid settings\n";
+                 "menu cycling/spacing, legacy migration, save/reload/reset and invalid settings\n";
   }
 };
 

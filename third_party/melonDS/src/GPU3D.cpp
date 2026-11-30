@@ -18,6 +18,8 @@
 
 #include <stdio.h>
 #include <cstdlib>
+#include <cstddef>
+#include <type_traits>
 #include <string.h>
 #include <algorithm>
 #include "NDS.h"
@@ -243,6 +245,7 @@ void GPU3D::Reset() noexcept
     MatrixLoadIdentity(PosMatrix);
     MatrixLoadIdentity(VecMatrix);
     MatrixLoadIdentity(TexMatrix);
+    TextureMatrixKnownIdentity = false;
 
     ClipMatrixDirty = true;
     UpdateClipMatrix();
@@ -343,7 +346,11 @@ void GPU3D::Reset() noexcept
 
 void GPU3D::DoSavestate(Savestate* file) noexcept
 {
-    if (!file->Saving) LightingCacheValid = 0;
+    if (!file->Saving)
+    {
+        LightingCacheValid = 0;
+        TextureMatrixKnownIdentity = false;
+    }
     file->Section("GP3D");
 
     CmdFIFO.DoSavestate(file);
@@ -656,6 +663,19 @@ void MatrixMult4x4(s32* m, s32* s)
     m[15] = ((s64)s[12]*tmp[3] + (s64)s[13]*tmp[7] + (s64)s[14]*tmp[11] + (s64)s[15]*tmp[15]) >> 12;
 }
 
+// Three distinct matrices: preserve the in-place multiply's operand order
+// and modulo arithmetic, without its intermediate destination copy.
+// Keep its register pressure out of the common clean-matrix vertex path.
+[[gnu::noinline]] void MatrixMult4x4To(s32* output, s32* m, s32* s)
+{
+#if defined(NDS4MISTER_EXACT_NEON_MATRICES) && NDS4MISTER_EXACT_NEON_MATRICES && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+    matrix_neon::mult4x4_to(output, m, s);
+#else
+    memcpy(output, m, 16*4);
+    MatrixMult4x4(output, s);
+#endif
+}
+
 void MatrixMult4x3(s32* m, s32* s)
 {
 #if defined(NDS4MISTER_EXACT_NEON_MATRICES) && NDS4MISTER_EXACT_NEON_MATRICES && (defined(__ARM_NEON) || defined(__ARM_NEON__))
@@ -772,8 +792,10 @@ void GPU3D::UpdateClipMatrix() noexcept
     if (!ClipMatrixDirty) return;
     ClipMatrixDirty = false;
 
-    memcpy(ClipMatrix, ProjMatrix, 16*4);
-    MatrixMult4x4(ClipMatrix, PosMatrix);
+    MatrixMult4x4To(ClipMatrix, ProjMatrix, PosMatrix);
+    // For Z=0, only the X, Y and translation rows contribute to a point.
+    ClipMatrixSeparatesXY = !(ClipMatrix[1] | ClipMatrix[2] | ClipMatrix[3] |
+                              ClipMatrix[4] | ClipMatrix[6] | ClipMatrix[7]);
 }
 
 
@@ -901,7 +923,7 @@ void GPU3D::StallPolygonPipeline(s32 delay, s32 nonstalldelay) noexcept
 
 
 template<int comp, s32 plane, bool attribs>
-void ClipSegment(Vertex* outbuf, Vertex* vin, Vertex* vout)
+void ClipSegment(Vertex* outbuf, const Vertex* vin, const Vertex* vout)
 {
     const auto factors = NDS4MiSTerResolveGXClipFactors<plane>(
         vin->Position[comp],
@@ -1121,6 +1143,9 @@ bool ClipCoordsEqual(Vertex* a, Vertex* b)
 
 void GPU3D::SubmitPolygon() noexcept
 {
+    if (UseLightingResultReuse && PolygonMode == 1 && TrySubmitOrthographicQuad<4096>())
+        return;
+
     Vertex clippedvertices[10];
     Vertex* reusedvertices[2];
     int clipstart = 0;
@@ -1600,8 +1625,20 @@ void GPU3D::SubmitVertex() noexcept
     Vertex* vertextrans = &TempVertexBuffer[VertexNumInPoly];
 
     UpdateClipMatrix();
-    NDS4MiSTerGXTransformVertex4(
-        vertex, ClipMatrix, vertextrans->Position);
+    if (UseLightingResultReuse && vertex[2] == 0 && ClipMatrixSeparatesXY)
+    {
+        // Match the general transform's arithmetic shift and low 32-bit result.
+        const s64 x = static_cast<s64>(vertex[0]) * ClipMatrix[0];
+        const s64 y = static_cast<s64>(vertex[1]) * ClipMatrix[5];
+        vertextrans->Position[0] = static_cast<s32>((x >> 12) + ClipMatrix[12]);
+        vertextrans->Position[1] = static_cast<s32>((y >> 12) + ClipMatrix[13]);
+        vertextrans->Position[2] = ClipMatrix[14];
+        vertextrans->Position[3] = ClipMatrix[15];
+    }
+    else
+    {
+        NDS4MiSTerGXTransformPoint3(vertex, ClipMatrix, vertextrans->Position);
+    }
 
     // this probably shouldn't be.
     // the way color is handled during clipping needs investigation. TODO
@@ -1640,7 +1677,7 @@ void GPU3D::SubmitVertex() noexcept
         if (VertexNumInPoly == 4)
         {
             VertexNumInPoly = 0;
-            if (!RowDepthRectanglesEnabled() || !TrySubmitOrthographicQuad())
+            if (!RowDepthRectanglesEnabled() || !TrySubmitOrthographicQuad<1 << 22>())
                 SubmitPolygon();
             NumConsecutivePolygons++;
         }
@@ -2289,7 +2326,7 @@ void GPU3D::ExecuteCommand() noexcept
             VertexPipelineCmdDelayed4();
             RawTexCoords[0] = entry.Param & 0xFFFF;
             RawTexCoords[1] = entry.Param >> 16;
-            if ((TexParam >> 30) == 1)
+            if ((TexParam >> 30) == 1 && !TextureMatrixKnownIdentity)
             {
                 TexCoords[0] = (RawTexCoords[0]*TexMatrix[0] + RawTexCoords[1]*TexMatrix[4] + TexMatrix[8] + TexMatrix[12]) >> 12;
                 TexCoords[1] = (RawTexCoords[0]*TexMatrix[1] + RawTexCoords[1]*TexMatrix[5] + TexMatrix[9] + TexMatrix[13]) >> 12;
@@ -2433,6 +2470,7 @@ void GPU3D::ExecuteCommand() noexcept
 
                 TexMatrixStackPointer--;
                 TexMatrixStackPointer &= 0x1;
+                TextureMatrixKnownIdentity = false;
                 memcpy(TexMatrix, TexMatrixStack, 16*4);
                 AddCycles(17);
             }
@@ -2483,6 +2521,7 @@ void GPU3D::ExecuteCommand() noexcept
             }
             else if (MatrixMode == 3)
             {
+                TextureMatrixKnownIdentity = false;
                 memcpy(TexMatrix, TexMatrixStack, 16*4);
                 AddCycles(17);
             }
@@ -2513,7 +2552,10 @@ void GPU3D::ExecuteCommand() noexcept
                 AddCycles(18);
             }
             else if (MatrixMode == 3)
+            {
                 MatrixLoadIdentity(TexMatrix);
+                TextureMatrixKnownIdentity = UseLightingResultReuse;
+            }
             else
             {
                 MatrixLoadIdentity(PosMatrix);
@@ -2793,6 +2835,7 @@ void GPU3D::ExecuteCommand() noexcept
                     }
                     else if (MatrixMode == 3)
                     {
+                        TextureMatrixKnownIdentity = false;
                         MatrixLoad4x4(TexMatrix, (s32*)ExecParams);
                         AddCycles(10);
                     }
@@ -2818,6 +2861,7 @@ void GPU3D::ExecuteCommand() noexcept
                     }
                     else if (MatrixMode == 3)
                     {
+                        TextureMatrixKnownIdentity = false;
                         MatrixLoad4x3(TexMatrix, (s32*)ExecParams);
                         AddCycles(7);
                     }
@@ -2843,6 +2887,7 @@ void GPU3D::ExecuteCommand() noexcept
                     }
                     else if (MatrixMode == 3)
                     {
+                        TextureMatrixKnownIdentity = false;
                         MatrixMult4x4(TexMatrix, (s32*)ExecParams);
                         AddCycles(33 - 16);
                     }
@@ -2869,6 +2914,7 @@ void GPU3D::ExecuteCommand() noexcept
                     }
                     else if (MatrixMode == 3)
                     {
+                        TextureMatrixKnownIdentity = false;
                         MatrixMult4x3(TexMatrix, (s32*)ExecParams);
                         AddCycles(33 - 12);
                     }
@@ -2895,6 +2941,7 @@ void GPU3D::ExecuteCommand() noexcept
                     }
                     else if (MatrixMode == 3)
                     {
+                        TextureMatrixKnownIdentity = false;
                         MatrixMult3x3(TexMatrix, (s32*)ExecParams);
                         AddCycles(33 - 9);
                     }
@@ -2921,6 +2968,7 @@ void GPU3D::ExecuteCommand() noexcept
                     }
                     else if (MatrixMode == 3)
                     {
+                        TextureMatrixKnownIdentity = false;
                         MatrixScale(TexMatrix, (s32*)ExecParams);
                         AddCycles(33 - 3);
                     }
@@ -2941,6 +2989,7 @@ void GPU3D::ExecuteCommand() noexcept
                     }
                     else if (MatrixMode == 3)
                     {
+                        TextureMatrixKnownIdentity = false;
                         MatrixTranslate(TexMatrix, (s32*)ExecParams);
                         AddCycles(33 - 3);
                     }
@@ -3079,6 +3128,44 @@ void GPU3D::CheckFIFODMA() noexcept
 }
 
 
+static bool TrySortOpaqueRuns(Polygon* polygons, unsigned count, unsigned opaque,
+                              Polygon** output)
+{
+    struct Run
+    {
+        u32 key;
+        u16 first;
+        u16 end;
+    };
+    Run runs[128];
+    unsigned numRuns = 0;
+    unsigned translucent = opaque;
+    for (unsigned i = 0; i < count;)
+    {
+        if (polygons[i].Translucent)
+        {
+            output[translucent++] = &polygons[i++];
+            continue;
+        }
+        if (numRuns == std::size(runs)) return false;
+        const unsigned first = i++;
+        const u32 key = polygons[first].SortKey;
+        while (i < count && !polygons[i].Translucent && polygons[i].SortKey == key)
+            ++i;
+        runs[numRuns++] = {key, static_cast<u16>(first), static_cast<u16>(i)};
+    }
+
+    // Tied runs are ordered by their original position, as DS polygon sorting requires.
+    std::sort(runs, runs + numRuns, [](const Run& a, const Run& b) {
+        return a.key != b.key ? a.key < b.key : a.first < b.first;
+    });
+    unsigned dest = 0;
+    for (unsigned r = 0; r < numRuns; ++r)
+        for (unsigned i = runs[r].first; i < runs[r].end; ++i)
+            output[dest++] = &polygons[i];
+    return true;
+}
+
 bool YSort(Polygon* a, Polygon* b)
 {
     // polygon sorting rules:
@@ -3099,7 +3186,10 @@ void GPU3D::VBlank() noexcept
         {
             if (FlushRequest)
             {
-                if (NumPolygons)
+                const bool sortedOpaqueRuns = UseLightingResultReuse && (FlushAttributes & 1) &&
+                    NumOpaquePolygons >= 128 && TrySortOpaqueRuns(
+                        CurPolygonRAM, NumPolygons, NumOpaquePolygons, RenderPolygonRAM.data());
+                if (NumPolygons && !sortedOpaqueRuns)
                 {
                     // separate translucent polygons from opaque ones
 
@@ -3709,16 +3799,40 @@ void GPU3D::Write32(u32 addr, u32 val) noexcept
     Log(LogLevel::Debug, "unknown GPU3D write32 %08X %08X\n", addr, val);
 }
 
-// The US castle renderer submits opaque, white quads in column order.
-// A full-screen viewport and equal W make their projected corners separable.
+
+// A column-ordered rectangle crossing one plane emits one vertex per input
+// corner, in the same order. Its neighbor across X is i^3; across Y it is i^1.
+template<int axis, int side>
+static void ClipUnitRectangleEdge(const Vertex* input, Vertex (&output)[4])
+{
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        output[i] = input[i];
+        const s32 coordinate = input[i].Position[axis];
+        if (side > 0 ? coordinate > 4096 : coordinate < -4096)
+            ClipSegment<axis, side, true>(&output[i], &input[i], &input[i ^ (axis == 0 ? 3 : 1)]);
+    }
+}
+
+// NSMB's castle and Dawn's sprites submit column-ordered rectangles with
+// a fixed W. A full-screen viewport makes both projected axes separable.
+template<s32 w>
 bool GPU3D::TrySubmitOrthographicQuad() noexcept
 {
-    constexpr s32 w = 1 << 22;
+    static_assert(w == 4096 || w == (1 << 22));
     constexpr s32 white = 0x1FFFF;
     const u32 format = (TexParam >> 26) & 7;
+    if constexpr (w == 4096)
+    {
+        if (!(CurPolygonAttr & (1u << 7)) || ((CurPolygonAttr >> 16) & 31) != 31 ||
+            (CurPolygonAttr & 0x30) == 0x30 || format == 1 || format == 6)
+            return false;
+    }
+    else if ((CurPolygonAttr & ~0x1000u) != 0x001F00C0u || (format != 3 && format != 4))
+        return false;
+
     if (HighResolutionCoordinatesEnabled || (FlushAttributes & 2) ||
-        (CurPolygonAttr & ~0x1000u) != 0x001F00C0u ||
-        (format != 3 && format != 4) || NumPolygons >= 2048 || NumVertices + 4 > 6144 ||
+        NumPolygons >= 2048 || NumVertices + 4 > 6144 ||
         Viewport[0] != 0 || Viewport[3] != 0 || Viewport[4] != 256 || Viewport[5] != 192)
         return false;
 
@@ -3727,23 +3841,58 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
     const s32 top = v[0].Position[1], bottom = v[1].Position[1];
     if (left != v[1].Position[0] || right != v[3].Position[0] ||
         top != v[3].Position[1] || bottom != v[2].Position[1] ||
-        left < -w || right > w || left >= right ||
-        bottom < -w || top > w || bottom >= top)
+        left >= right || bottom >= top)
         return false;
+
+    const bool crossesEdge = left < -w || right > w || bottom < -w || top > w;
+    if (crossesEdge)
+    {
+        if constexpr (w != 4096) return false;
+        // Keep far-offscreen, degenerate, and multi-edge cases in the full clipper.
+        if (int(left < -w) + int(right > w) + int(bottom < -w) + int(top > w) != 1 ||
+            right <= -w || left >= w || bottom >= w || top <= -w ||
+            left < -32768 || right > 32767 || bottom < -32768 || top > 32767)
+            return false;
+    }
 
     for (unsigned i = 0; i < 4; ++i)
     {
         if (v[i].Position[3] != w || v[i].Position[2] < -w || v[i].Position[2] > w ||
-            v[i].Clipped || v[i].Color[0] != white ||
-            v[i].Color[1] != white || v[i].Color[2] != white)
+            v[i].Clipped)
             return false;
+        if constexpr (w != 4096)
+        {
+            if (v[i].Color[0] != white || v[i].Color[1] != white || v[i].Color[2] != white)
+                return false;
+        }
     }
 
-    const s32 x0 = (left + w) >> 15, x1 = (right + w) >> 15;
-    const s32 y0 = (((w - top) >> 1) * 3) >> 16;
-    const s32 y1 = (((w - bottom) >> 1) * 3) >> 16;
+    constexpr auto projectX = [](s32 x) { return (x + w) / (w / 128); };
+    constexpr auto projectY = [](s32 y) {
+        if constexpr (w == 4096) return ((w - y) * 3) >> 7;
+        else return (((w - y) >> 1) * 3) >> 16;
+    };
+    const s32 x0 = projectX(std::max(left, -w)), x1 = projectX(std::min(right, w));
+    const s32 y0 = projectY(std::min(top, w)), y1 = projectY(std::max(bottom, -w));
     if (x0 == x1 || y0 == y1)
         return false;
+
+    Vertex clipped[4];
+    if constexpr (w == 4096)
+    {
+        if (crossesEdge)
+        {
+            // Z clipping normally normalizes color before either X or Y clipping.
+            for (unsigned i = 0; i < 4; ++i)
+                if ((v[i].Color[0] & v[i].Color[1] & v[i].Color[2] & 0xFFF) != 0xFFF)
+                    return false;
+            if (left < -w)       ClipUnitRectangleEdge<0, -1>(v, clipped);
+            else if (right > w)  ClipUnitRectangleEdge<0,  1>(v, clipped);
+            else if (bottom < -w) ClipUnitRectangleEdge<1, -1>(v, clipped);
+            else                 ClipUnitRectangleEdge<1,  1>(v, clipped);
+            v = clipped;
+        }
+    }
 
     Polygon& poly = CurPolygonRAM[NumPolygons++];
     poly.NumVertices = 4;
@@ -3769,17 +3918,35 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
     for (unsigned i = 0; i < 4; ++i)
     {
         Vertex& out = CurVertexRAM[NumVertices++];
-        out = v[i];
+        // The projected position, color and hires coordinates are assigned below.
+        static_assert(std::is_standard_layout_v<Vertex> && std::is_trivially_copyable_v<Vertex>);
+        memcpy(&out, &v[i], offsetof(Vertex, FinalPosition));
         const s32 x = i < 2 ? x0 : x1;
         const s32 y = i == 1 || i == 2 ? y1 : y0;
         out.FinalPosition[0] = x;
         out.FinalPosition[1] = y;
         out.HiresPosition[0] = x << 4;
         out.HiresPosition[1] = y << 4;
-        std::fill_n(out.FinalColor, 3, 0x1FF);
         poly.Vertices[i] = &out;
-        poly.FinalW[i] = w >> 8;
-        poly.FinalZ[i] = std::clamp((out.Position[2] / 256 + 0x3FFF) * 0x200, 0, 0xFFFFFF);
+        if constexpr (w == 4096)
+        {
+            // The clipper normalizes the low 12 color bits even on an
+            // entirely visible face. Preserve both raw and displayed colors.
+            for (unsigned channel = 0; channel < 3; ++channel)
+            {
+                out.Color[channel] |= 0xFFF;
+                const s32 component = out.Color[channel] >> 12;
+                out.FinalColor[channel] = component ? component * 16 + 15 : 0;
+            }
+            poly.FinalW[i] = w;
+            poly.FinalZ[i] = std::clamp((out.Position[2] * 4 + 0x3FFF) * 0x200, 0, 0xFFFFFF);
+        }
+        else
+        {
+            std::fill_n(out.FinalColor, 3, 0x1FF);
+            poly.FinalW[i] = w >> 8;
+            poly.FinalZ[i] = std::clamp((out.Position[2] / 256 + 0x3FFF) * 0x200, 0, 0xFFFFFF);
+        }
     }
     PolygonPipeline = 35;
     VertexSlotCounter = 1;

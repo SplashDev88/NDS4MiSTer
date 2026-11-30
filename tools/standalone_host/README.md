@@ -57,17 +57,25 @@ transitions and exclusion of unrelated SPI functions.
 
 The main menu's **Touch Rotation** row sits below
 **Video Rotation**. It rotates right-stick and mouse touch input independently
-of the picture, OSD and game buttons. Use **90 CW** when native Up appears Left,
-Down appears Right, Left appears Down and Right appears Up (the reported Ninja
-Gaiden orientation). Use **90 CCW** for the opposite orientation and **Normal**
-for ordinary DS games or TATE on a physically rotated monitor.
+of the picture, OSD and game buttons. On an upright display, match the **Video
+Rotation** direction: **90 CCW** video uses **90 CCW** touch (for example, Brain
+Age), and **90 CW** video uses **90 CW** touch. This also applies to Sony
+touchpads. Input is mapped back through the inverse display transform so the
+stylus follows the hand. Use **Normal** for ordinary DS games or TATE on a
+physically rotated monitor.
 
 Changes apply when returning to the game. **System → Save settings** preserves
 the choice in the private kit's `NDS_touch.cfg`; **Reset settings** restores
 Normal. Missing or invalid touch settings also default to Normal. Existing
-display settings and controller mappings keep their formats. The separate
+display settings and controller mappings keep their formats. Old v1 touch
+settings retain their effective movement and acquire the corrected label on
+load; an explicit save writes v2, so existing opposite-direction workarounds
+survive the upgrade. The separate
 `test_host_touch_rotation.cpp` suite checks actual evdev-to-SPI transfers,
-menu behavior, persistence and the reported sideways-game directions.
+menu behavior and persistence. `test_touch_rotation_geometry.cpp` composes
+input with the forward display geometry to check matching labels across all
+195,075 nonsaturating stick positions. Run these and the mouse/touchpad/display
+regressions with `bash tools/test_touch_rotation.sh` from the repository root.
 
 ## Controller motion sensors
 

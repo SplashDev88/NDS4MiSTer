@@ -44,13 +44,31 @@ public:
     void PostSavestate() override;
 
     void SetRenderSettings(RendererSettings& settings) override;
+    // Enable only for replay clients that use the GPU's tracked memory writers.
+    void SetExternalBMappingTracking(bool enabled)
+    {
+        BMemory.Tracking = enabled;
+        BMemory.Valid = false;
+    }
+    void InvalidateExternalBMapping() { BMemory.Valid = false; }
 
-    bool SetExternalFramebuffers(u32* top, u32* bottom) override
+    bool SetExternalFramebuffers(u32* top, u32* bottom, int retainedSlot = -1) override
     {
         if ((top == nullptr) != (bottom == nullptr)) return false;
         if (top && (!PackedOutput || EngineBOnly ||
                     ((reinterpret_cast<uintptr_t>(top) |
                       reinterpret_cast<uintptr_t>(bottom)) & 7))) return false;
+        if (retainedSlot < -1 || retainedSlot >= 2) return false;
+        if (retainedSlot < 0)
+            RetainedBRows.fill(0);
+        else if (top && (RetainedPlanes[retainedSlot][0] != top ||
+                         RetainedPlanes[retainedSlot][1] != bottom))
+        {
+            RetainedBRows.fill(0);
+            RetainedPlanes[retainedSlot][0] = top;
+            RetainedPlanes[retainedSlot][1] = bottom;
+        }
+        RetainedSlotBit = top && retainedSlot >= 0 ? u8(1u << (2 * retainedSlot)) : 0;
         ExternalFramebuffer[0] = top;
         ExternalFramebuffer[1] = bottom;
         return true;
@@ -131,6 +149,10 @@ private:
 
     u32* Framebuffer[2][2];
     u32* ExternalFramebuffer[2] {};
+    u32* RetainedPlanes[2][2] {};
+    u8 RetainedSlotBit = 0;
+    // Bits identify physical planes whose row still matches ExternalLineCache[1].
+    std::array<u8,192> RetainedBRows {};
     bool PackedOutput = false;
     bool LineCache = false;
     bool PairedBCache = false;
@@ -268,6 +290,29 @@ private:
 
     void ApplyMasterBrightness(u16 regval, u32* dst);
     void ExpandColor(u32* dst);
+
+    // Keep the OAM inputs at sprite preparation separate from the later
+    // display registers. A zero stamp always requires the raw pixel check.
+    struct BSpriteRowStamps
+    {
+        std::array<u16, 512> OAM {};
+        std::array<u64, 192> Current {}, Cached {};
+        u64 Generation = 0, WriteEpoch = 0, Prepared = 0;
+        bool Valid = false;
+        void Update(const u8* oam, u64 writeEpoch);
+        void MarkSprite(const u16* attributes);
+    };
+    std::unique_ptr<BSpriteRowStamps> BRowStamps;
+    struct BMemoryMapping
+    {
+        u16 BG[8] {}, OBJ[8] {}, BGExt[4] {}, OBJExt = 0;
+        u32 Banks = 0;
+        u64 Sequence = 0, Revision = 0;
+        bool Valid = false, Tracking = false;
+    };
+    mutable BMemoryMapping BMemory;
+
+
 };
 
 }

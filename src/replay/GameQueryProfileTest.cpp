@@ -25,6 +25,17 @@ int main(int argc, char** argv)
     const std::uint8_t crc_example[] = {'1','2','3','4','5','6','7','8','9'};
     check(game_query_crc32(crc_example, sizeof(crc_example)) == 0xcbf43926u, "CRC32 vector");
     const GameQueryIdentity known {{{'A','C','V','E'}}, 0, 0xc51a7d99u};
+    const GameQueryIdentity copRetail {{{'B','D','U','E'}}, 0, 0x496d8bb7u};
+    const GameQueryIdentity copPrepared {{{'B','D','U','E'}}, 0, 0x5987715bu};
+    for (auto id : {copRetail, copPrepared}) {
+        check(matches_game_cartridge({GameQueryProfile::Fast, id, true}, CopStreetCartridges),
+              "C.O.P. texture filter recognizes the USA cartridge and prepared image");
+        check(!matches_game_cartridge({GameQueryProfile::Fast, id, false}, CopStreetCartridges),
+              "unidentified cartridge leaves C.O.P. texture filtering off");
+        id.header_crc32 ^= 1;
+        check(!matches_game_cartridge({GameQueryProfile::Fast, id, true}, CopStreetCartridges),
+              "modified C.O.P. header leaves texture filtering off");
+    }
     const GameQueryIdentity bowser {{{'C','L','J','E'}}, 0, 0xfbfb7d89u};
     check(matches_game_cartridge({GameQueryProfile::Fast, bowser, true}, BowserRectangleCartridges),
           "Bowser USA revision 0 row-depth rectangles");

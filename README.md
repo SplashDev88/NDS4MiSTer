@@ -1,19 +1,21 @@
-# NDS4MiSTer — v1.0.4
+# NDS4MiSTer — v1.0.5
 
 Experimental Nintendo DS core for the MiSTer FPGA.
 
-[**Download 1.0.4**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.4/NDS4MiSTer_v1.0.4_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
+[**Download 1.0.5**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.5/NDS4MiSTer_v1.0.5_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
 
 Compatibility, speed and sound vary by game. Full speed is not guaranteed, and graphics-heavy scenes can slow down even in games that otherwise run well.
 
 **How it differs from other cores:** NDS4MiSTer is a hybrid core, similar to [DreamSTer](https://github.com/skmp/DreamSTer), and is launched from **Scripts** rather than a typical `.rbf` in the `_Console` directory. While you play, it temporarily takes over from the normal MiSTer menu, and it hands control back when you exit.
 
-## What's new in 1.0.4
+## What's new in 1.0.5
 
-* Fixed Final Fantasy III FMV playback and music timing for the USA, Europe, and Japan releases.
-* Added Display options → Pixel Grid with Off, Light, Medium, and Strong settings. Supports standard 720p and 1080p.
+* Castlevania: Dawn of Sorrow runs faster. On the USA release, the wolf and zombie room went from about 27 to 52 FPS and the bat cave from 30 to 58 FPS at native resolution with anti-aliasing off. Also tested with the Europe release, Japan Rev 1 and the USA No Touch hack.
+* Fixed missing street objects in C.O.P.: The Recruit (USA). The tested street route went from about 4 to 13 visible updates per second.
+* Improved airship animation in Final Fantasy IV (USA).
+* Fixed the touch rotation labels. Match Touch Rotation to Video Rotation for sideways games. Existing settings keep the same stylus movement.
 
-See [Pixel Grid](#pixel-grid) for setup and [release notes](docs/RELEASE_NOTES_V104.md) for details.
+See the [release notes](docs/RELEASE_NOTES_V105.md) for details.
 
 ---
 
@@ -30,7 +32,7 @@ See [Pixel Grid](#pixel-grid) for setup and [release notes](docs/RELEASE_NOTES_V
 
 ## Install
 
-1. Download the [1.0.4 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.4/NDS4MiSTer_v1.0.4_Standalone.zip).
+1. Download the [1.0.5 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.5/NDS4MiSTer_v1.0.5_Standalone.zip).
 2. Extract **everything** to the SD card root, merging folders. Include the hidden `Scripts/.NDS/` folder, because the core won't start without it.
 3. Put your games in `games/NDS/`.
 4. For CRTs or scalers, add an `[NDS]` section to `MiSTer.ini` at the **SD card root** (see [Video setup](#video-setup)). HDMI usually needs no changes; use the HDMI block below if you need to override global settings.
@@ -40,7 +42,7 @@ See [Pixel Grid](#pixel-grid) for setup and [release notes](docs/RELEASE_NOTES_V
 
 Do not move the `.rbf` to `_Console`.
 
-**Upgrading:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.4 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
+**Upgrading:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.5 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 
 ---
 
@@ -187,7 +189,7 @@ Set **Direct Video Target → Scaler**. This unlocks both-screen layouts.
 
 The RetroTINK-4K is tested. Morph is untested over Direct Video but should work fine.
 
-**RetroTINK-4K profiles:** Mr. Moro's [profile pack](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.4/NDS4MiSTer_RetroTINK4K_MrMoro_Profiles.zip) includes **NDS Default** and **NDS Rotate**. Copy the contents of its inner `NDS4MiSTER` folder to the root of the RetroTINK-4K's SD card.
+**RetroTINK-4K profiles:** Mr. Moro's [profile pack](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.5/NDS4MiSTer_RetroTINK4K_MrMoro_Profiles.zip) includes **NDS Default** and **NDS Rotate**. Copy the contents of its inner `NDS4MiSTER` folder to the root of the RetroTINK-4K's SD card.
 
 ### Layouts and rotation
 
@@ -200,6 +202,8 @@ Find these under **Display options**:
 | Video Rotation | Off, 90 CW, 90 CCW |
 | Touch Rotation | Usually leave Normal |
 | 3D Anti-aliasing | Off (default) = faster |
+
+**Sideways games on an upright monitor:** match **Touch Rotation** to **Video Rotation**. For example, Brain Age with **90 CCW** video uses **90 CCW** touch. This applies to the right stick, mouse and Sony touchpad. Existing saved touch settings retain their movement and show the corrected direction label after upgrading.
 
 **Vertical (TATE) monitor:** start with Top/bottom and rotate the picture opposite to the way you turned the monitor. For a monitor turned clockwise, use **90 CCW**. Leave Touch Rotation on Normal.
 

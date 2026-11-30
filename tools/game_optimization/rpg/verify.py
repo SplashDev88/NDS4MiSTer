@@ -72,6 +72,31 @@ def main():
                 tool("objcopy", "-j", section, "-O", "binary", elf, binary)
                 assert binary.read_bytes() == bytes.fromhex(patch["replace"])
 
+        ffiv, = [entry["manifest"] for entry in entries
+                 if entry["manifest"]["game_code"] == "YF4E" and entry["manifest"]["revision"] == 0]
+        recipe, = ffiv["patches"]
+        assert recipe["id"] == "ffiv-battle-joints"
+        elf = assemble("ff_skin", "--defsym", "joint_delta=-0x4b674",
+                       "--defsym", "copy_direction=0x02009340",
+                       "--defsym", "geometry_mult3=0x02003d6c")
+        headers = tool("objdump", "-h", elf).decode()
+        joint_edits = [edit for edit in recipe["edits"] if edit["id"] != "joint-name-selection"]
+        names, = [edit for edit in recipe["edits"] if edit["id"] == "joint-name-selection"]
+        assert len(joint_edits) == 5 and names["offset"] == 0x43130
+        names_obj = work / "ffiv_joint_names.o"
+        names_bin = work / "ffiv_joint_names.bin"
+        tool("as", "-march=armv5te", ROOT / "ffiv_joint_names.S", "-o", names_obj)
+        tool("objcopy", "-j", ".text", "-O", "binary", names_obj, names_bin)
+        assert names_bin.read_bytes() == bytes.fromhex(names["after"])
+        for edit in joint_edits:
+            section = "." + edit["id"].removeprefix("joint-")
+            row = re.search(r"^\s*\d+\s+" + re.escape(section) + r"\s+\w+\s+(\w+)\s+",
+                            headers, re.MULTILINE)
+            assert row and int(row[1], 16) == 0x02000000 + edit["offset"]
+            binary = work / "fragment"
+            tool("objcopy", "-j", section, "-O", "binary", elf, binary)
+            assert binary.read_bytes() == bytes.fromhex(edit["after"])
+
         for code in LAYOUTS:
             manifest, = [item["manifest"] for item in entries if item["manifest"]["game_code"] == code
                          and item["manifest"]["revision"] == 0]
@@ -79,7 +104,7 @@ def main():
             assert recipe["id"] == "opening-display" and len(recipe["title_model"]["hidden"]) == 82
             expected = [(edit["offset"], bytes.fromhex(edit["after"])) for edit in recipe["edits"]]
             assert build_edits(code, work / code, args.prefix) == expected
-    print("Both RPG instruction profiles match the runtime registries.")
+    print("The RPG instruction profiles match the runtime registries.")
 
 
 if __name__ == "__main__":

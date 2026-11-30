@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <random>
 
 namespace
@@ -18,12 +19,16 @@ bool Verify(
         vertex.data(), matrix.data(), expected.data());
     melonDS::NDS4MiSTerGXTransformVertex4(
         vertex.data(), matrix.data(), actual.data());
-    if (actual == expected) return true;
+    std::array<std::int32_t, 4> point{};
+    melonDS::NDS4MiSTerGXTransformPoint3(
+        vertex.data(), matrix.data(), point.data());
+    if (actual == expected && point == expected) return true;
 
     std::fprintf(stderr,
-        "mismatch: got {%d,%d,%d,%d}, expected {%d,%d,%d,%d}\n",
+        "mismatch: generic {%d,%d,%d,%d}, expected {%d,%d,%d,%d}, point {%d,%d,%d,%d}\n",
         actual[0], actual[1], actual[2], actual[3],
-        expected[0], expected[1], expected[2], expected[3]);
+        expected[0], expected[1], expected[2], expected[3],
+        point[0], point[1], point[2], point[3]);
     return false;
 }
 
@@ -57,7 +62,8 @@ int main()
     std::mt19937 generator(0x4e445334U);
     std::uniform_int_distribution<std::int32_t> vertexValue(-32768, 32767);
     std::uniform_int_distribution<std::int32_t> matrixValue(
-        -0x00ffffff, 0x00ffffff);
+        std::numeric_limits<std::int32_t>::min(),
+        std::numeric_limits<std::int32_t>::max());
     for (unsigned iteration = 0; iteration < 1000000; ++iteration)
     {
         std::array<std::int32_t, 4> vertex = {{
@@ -68,6 +74,25 @@ int main()
         if (!Verify(vertex, matrix)) return 1;
     }
 
-    std::puts("PASS: 1,000,015 exact GX vertex transforms");
+    // Exercise negative remainders, narrowing overflow, and every output
+    // column as translation, including a nonconstant projected W.
+    const std::int32_t extremes[] = {
+        std::numeric_limits<std::int32_t>::min(), -4097, -4096, -1,
+        0, 1, 4095, 4096, std::numeric_limits<std::int32_t>::max()};
+    unsigned boundaryChecks = 0;
+    for (const auto& vertex : vertices)
+        for (auto coefficient : extremes)
+            for (auto translation : extremes)
+            {
+                std::array<std::int32_t, 16> matrix;
+                matrix.fill(coefficient);
+                for (unsigned column = 0; column < 4; ++column)
+                    matrix[12 + column] = translation;
+                if (!Verify(vertex, matrix)) return 1;
+                ++boundaryChecks;
+            }
+
+    std::printf("PASS: %u exact GX generic and point transforms\n",
+                1000015u + boundaryChecks);
     return 0;
 }

@@ -51,6 +51,112 @@ class BlzWindowTests(unittest.TestCase):
             replace_blz_windows(raw, decoded, [window, window])
 
 
+class RelocatedArm9Tests(unittest.TestCase):
+    def test_expanded_stream_and_occupied_padding(self):
+        from ndspy import codeCompression, _common
+        address = 0x02000000
+        settings, edit_at = 64, 0x4010
+        decoded = bytearray(0x4840)
+        decoded[edit_at:edit_at+4] = b'orig'
+        length = len(codeCompression.compress(decoded, isArm9=True))
+        struct.pack_into('<I', decoded, settings, address + length)
+        stored = codeCompression.compress(decoded, isArm9=True)
+        self.assertEqual(len(stored), length)
+        updated = decoded.copy()
+        updated[edit_at:edit_at+4] = b'edit'
+        struct.pack_into('<I', updated, settings, 0)
+        used = 512 + len(stored)
+        dest = (used + 4095) & ~4095
+        end = (dest + len(updated) + 511) & ~511
+        rom = bytearray(b'\xff' * (end + 512))
+        header = bytearray(512)
+        header[12:16] = b'TEST'
+        struct.pack_into('<4I', header, 0x20, 512, address, address, length)
+        struct.pack_into('<I', header, 0x80, used)
+        rom[:512] = header
+        rom[512:used] = stored
+        recipe = dict(id='expand', settings_word=settings,
+                      output_sha256=hashlib.sha256(updated).hexdigest(),
+                      edits=[dict(offset=edit_at, before=b'orig'.hex(), after=b'edit'.hex())])
+        manifest = dict(schema_version=1, game_code='TEST', revision=0, header_bytes=352,
+                        header_sha1=hashlib.sha1(header[:352]).hexdigest(),
+                        arm9_sha256=hashlib.sha256(stored).hexdigest(),
+                        arm9_crc32=f'{zlib.crc32(stored):08x}', delivery='relocated_arm9',
+                        patches=[recipe])
+        for occupied in (False, True):
+            with self.subTest(occupied=occupied), tempfile.TemporaryFile() as f:
+                if occupied:
+                    rom[dest+len(updated)] = 0x75
+                f.write(rom)
+                f.flush()
+                manifest['rom_sha256'] = hashlib.sha256(rom).hexdigest()
+                image, report = assemble(Source(f.fileno()), manifest, ['expand'])
+                actual = b''.join(image.blocks())
+                if occupied:
+                    self.assertEqual(report['state'], 'skipped')
+                    self.assertEqual(actual, bytes(rom))
+                else:
+                    self.assertEqual(report['state'], 'applied_to_virtual_image')
+                    expected = rom.copy()
+                    struct.pack_into('<I', expected, 0x20, dest)
+                    struct.pack_into('<I', expected, 0x2c, len(updated))
+                    struct.pack_into('<I', expected, 0x80, end)
+                    struct.pack_into('<H', expected, 0x15e, _common.crc16(expected[:0x15e]))
+                    expected[dest:dest+len(updated)] = updated
+                    self.assertEqual(actual, bytes(expected))
+
+
+class ItcmExtensionTests(unittest.TestCase):
+    def test_preserves_second_initializer_and_rejects_occupied_footer_space(self):
+        from ndspy import _common
+        base, itcm, dtcm = 0x02000000, 0x01ff8000, 0x027e0000
+        settings, arena, blob, table = 32, 8, 128, 144
+        raw = bytearray(table + 24)
+        struct.pack_into('<I', raw, arena, itcm + 8)
+        struct.pack_into('<3I', raw, settings, base + table, base + len(raw), base + blob)
+        struct.pack_into('<II', raw, settings + 28, 0xdec00621, 0x2106c0de)
+        raw[blob:table] = b'ITCMcodeDTCMdata'
+        struct.pack_into('<6I', raw, table, itcm, 8, 0, dtcm, 8, 16)
+        extra = b'code'
+        expected = raw.copy()
+        struct.pack_into('<I', expected, arena, itcm + 8 + len(extra) + 64)
+        struct.pack_into('<II', expected, settings, base + table + 4, base + len(raw) + 4)
+        struct.pack_into('<II', expected, table + 4, 12, 64)
+        expected[blob+8:blob+8] = extra
+
+        header = bytearray(512)
+        header[12:16] = b'TEST'
+        struct.pack_into('<4I', header, 0x20, 512, base, base, len(raw))
+        struct.pack_into('<I', header, 0x30, 1024)
+        footer = struct.pack('<3I', 0xdec00621, settings, 0)
+        image = header + raw + footer + bytearray(b'\xff' * 512)
+        recipe = dict(id='camera', settings_offset=settings, arena_offset=arena,
+                      entry_address=itcm+8, bss_size=64, text=extra.hex(), edits=[],
+                      output_arm9_sha256=hashlib.sha256(expected).hexdigest())
+        manifest = dict(schema_version=1, game_code='TEST', revision=0, header_bytes=352,
+                        header_sha1=hashlib.sha1(header[:352]).hexdigest(),
+                        arm9_sha256=hashlib.sha256(raw).hexdigest(), arm9_crc32='%08x'%zlib.crc32(raw),
+                        delivery='extend_itcm', patches=[recipe])
+        for occupied in (False, True):
+            with self.subTest(occupied=occupied), tempfile.TemporaryFile() as f:
+                if occupied:
+                    image[512+len(raw)+len(footer)] = 0x3a
+                f.write(image)
+                f.flush()
+                manifest['rom_sha256'] = hashlib.sha256(image).hexdigest()
+                result, report = assemble(Source(f.fileno()), manifest, ['camera'])
+                actual = b''.join(result.blocks())
+                if occupied:
+                    self.assertEqual(report['state'], 'skipped')
+                    self.assertEqual(actual, image)
+                else:
+                    self.assertEqual(report['state'], 'applied_to_virtual_image')
+                    self.assertEqual(len(actual), len(image))
+                    self.assertEqual(actual[512:512+len(expected)+len(footer)], expected+footer)
+                    self.assertEqual(struct.unpack_from('<I', actual, 0x2c)[0], len(expected))
+                    self.assertEqual(struct.unpack_from('<H', actual, 0x15e)[0], _common.crc16(actual[:0x15e]))
+
+
 class GuestPatchTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

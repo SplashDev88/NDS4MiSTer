@@ -7,6 +7,7 @@
 #include <random>
 namespace melonDS {
 void MatrixMult4x4(std::int32_t*, std::int32_t*);
+void MatrixMult4x4To(std::int32_t*, std::int32_t*, std::int32_t*);
 void MatrixMult4x3(std::int32_t*, std::int32_t*);
 void MatrixMult3x3(std::int32_t*, std::int32_t*);
 void MatrixScale(std::int32_t*, std::int32_t*);
@@ -61,6 +62,23 @@ int main() {
                 }
                 ++checks;
             }
+        // All input/output arrays are disjoint as in UpdateClipMatrix.
+        // Compare guards and inputs as well as the result, at every word
+        // alignment within a 16-byte vector. The oracle uses modulo-64 sums.
+        for (unsigned ma=0; ma<4; ++ma)
+            for (unsigned sa=0; sa<4; ++sa)
+                for (unsigned oa=0; oa<4; ++oa) {
+                    auto expect=initial, got=initial;
+                    const unsigned m=8+ma, s=40+sa, out=72+oa;
+                    std::memcpy(expect.data()+out, expect.data()+m, 64);
+                    reference(0, expect.data()+out, expect.data()+s);
+                    melonDS::MatrixMult4x4To(got.data()+out, got.data()+m, got.data()+s);
+                    if (got!=expect) {
+                        std::fprintf(stderr,"GX_MATRIX_OUTPUT_FAIL sample=%u m=%u s=%u out=%u\n",sample,ma,sa,oa);
+                        return 1;
+                    }
+                    ++checks;
+                }
     }
     std::printf("GX_MATRIX_ARITHMETIC_PASS comparisons=%u overflow_alias_alignment=1\n",checks);
 }

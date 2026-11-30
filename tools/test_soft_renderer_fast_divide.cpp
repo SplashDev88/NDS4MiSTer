@@ -486,6 +486,29 @@ int main()
             expectedRemainder != actualRemainder)
             return 12;
     }
+    // Clipped city geometry can advance by more than 2,000 factor units.
+    // Include the actual numerator/divisor that exposed the reciprocal error.
+    for (const auto magnitude : {3513344, 3501056, 3464192})
+    {
+        for (const auto divisor : {1385, 1529, 1577})
+        {
+            for (const auto raw : {magnitude, -magnitude})
+            {
+                for (const auto initial : {0u, 512u, 4000u})
+                {
+                    auto corrected = initial;
+                    auto residual = raw;
+                    melonDS::NDS4MiSTerNormalizePerspectiveFactorWide(
+                        corrected, divisor, residual);
+                    auto steps = raw / divisor;
+                    if (raw < 0 && raw % divisor) --steps;
+                    steps = std::max(steps, -static_cast<int>(initial));
+                    if (corrected != initial + steps || residual != raw - steps * divisor)
+                        return 33;
+                }
+            }
+        }
+    }
     const auto nextPerspectiveRandom = [&perspectiveRandom]() {
         perspectiveRandom ^= perspectiveRandom << 13;
         perspectiveRandom ^= perspectiveRandom >> 17;

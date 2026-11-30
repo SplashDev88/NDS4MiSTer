@@ -83,6 +83,8 @@ void NDS4MiSTerConvertNColors8TextureRGB6A5(
 void NDS4MiSTerConvertNColors4TextureRGB6A5(
     u32 texParam, u32* output, u32 palAddr, GPU& gpu);
 
+bool TextureHistoryRangeDiffers(const u8* left, const u8* right, u32 size) noexcept;
+
 template <typename TexLoaderT, typename TexHandleT>
 class Texcache
 {
@@ -619,7 +621,7 @@ private:
         {
             const u32 offset=(start+done)&(capacity-1);
             const u32 n=std::min(size-done,capacity-offset);
-            if(std::memcmp(saved.data()+done,src+offset,n))return false;
+            if (TextureHistoryRangeDiffers(saved.data()+done, src+offset, n)) return false;
             done+=n;
         }
         return true;

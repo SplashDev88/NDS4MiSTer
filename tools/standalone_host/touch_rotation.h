@@ -4,14 +4,16 @@
 #include <cstdint>
 #include <utility>
 
-// Rotate input in screen coordinates (positive Y downward). This is separate
-// from video/OSD rotation, which also serves physically rotated TATE monitors.
+// Map screen-relative input (positive Y downward) back to native DS coordinates.
+// The label names the displayed orientation, so input needs its INVERSE: matching
+// video/touch rotations then keep the stylus moving in the direction of the hand.
+// Selection stays independent for physically rotated TATE monitors (use Normal).
 enum class TouchRotation : unsigned { Normal, Counterclockwise, Clockwise };
 inline constexpr const char *TOUCH_ROTATION_NAMES[] = {"Normal", "90 CCW", "90 CW"};
 
 inline std::pair<int, int> rotateTouch(int x, int y, TouchRotation rotation) {
-  if (rotation == TouchRotation::Counterclockwise) return {y, -x};
-  if (rotation == TouchRotation::Clockwise) return {-y, x};
+  if (rotation == TouchRotation::Counterclockwise) return {-y, x};
+  if (rotation == TouchRotation::Clockwise) return {y, -x};
   return {x, y};
 }
 

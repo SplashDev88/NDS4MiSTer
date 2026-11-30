@@ -67,8 +67,8 @@ struct HostTest {
       for (int x : {-90,90}) for (int y : {-90,90}) {
         // Expected corners in screen coordinates, including both TATE corrections.
         int ex = x, ey = y;
-        if (rotation == 1) { ex = y; ey = -x; }
-        if (rotation == 2) { ex = -y; ey = x; }
+        if (rotation == 1) { ex = -y; ey = x; }
+        if (rotation == 2) { ex = y; ey = -x; }
         assert(sample(x+128,y+128) == (std::vector<uint16_t>{0,
             packed(ex < 0 ? -128 : 127, ey < 0 ? -128 : 127)}));
       }

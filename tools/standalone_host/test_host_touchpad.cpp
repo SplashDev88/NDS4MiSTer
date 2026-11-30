@@ -225,9 +225,19 @@ struct HostTest {
   packet(h,node,{{EV_ABS,ABS_X,100}});assert(mouse(h).empty());
   packet(h,node,{{EV_ABS,ABS_X,106}});assert(mouse(h)==std::vector<std::vector<uint16_t>>({{8,1,0}}));
   // Rotation uses the same downstream mouse path, with click state retained.
-  h.touch_rotation=TouchRotation::Clockwise; // Right becomes down.
+  h.touch_rotation=TouchRotation::Clockwise; // Native up appears right on a CW display.
   packet(h,node,{{EV_KEY,BTN_LEFT,1},{EV_ABS,ABS_X,166}});
+  assert(mouse(h)==std::vector<std::vector<uint16_t>>({{9,0,10}}));
+  h.touch_rotation=TouchRotation::Counterclockwise;
+  packet(h,node,{{EV_ABS,ABS_X,226}});
   assert(mouse(h)==std::vector<std::vector<uint16_t>>({{41,0,246}}));
+  packet(h,node,{{EV_ABS,ABS_X,166}});
+  assert(mouse(h)==std::vector<std::vector<uint16_t>>({{9,0,10}}));
+  // Down/up hand movement stays down/up after the CCW display rotation.
+  packet(h,node,{{EV_ABS,ABS_Y,460}});
+  assert(mouse(h)==std::vector<std::vector<uint16_t>>({{25,246,0}}));
+  packet(h,node,{{EV_ABS,ABS_Y,400}});
+  assert(mouse(h)==std::vector<std::vector<uint16_t>>({{9,10,0}}));
   // The separate controller can still map buttons while the touchpad is active.
   h.menu=true;h.mapping_step=0;h.mapping_ready=true;h.mapping_pending=false;
   packet(h,node,{{EV_ABS,ABS_X,1919},{EV_KEY,BTN_TOUCH,0},{EV_KEY,BTN_LEFT,0}});

@@ -69,12 +69,18 @@ SoftRenderer::~SoftRenderer()
 
 void SoftRenderer::InvalidateBSpriteIdentity()
 {
+    if (BRowStamps)
+    {
+        BRowStamps->Valid = false;
+        BRowStamps->Prepared = 0;
+    }
     if (BSpriteIdentity)
         for (auto& entry : *BSpriteIdentity) entry.Valid = false;
 }
 
 void SoftRenderer::Reset()
 {
+    InvalidateExternalBMapping();
     InvalidateBSpriteIdentity();
     SetExternalFramebuffers(nullptr, nullptr);
     const size_t len = 256 * 192 * sizeof(u32);
@@ -125,10 +131,13 @@ void SoftRenderer::PreSavestate()
 
 void SoftRenderer::PostSavestate()
 {
+    InvalidateExternalBMapping();
+    RetainedBRows.fill(0);
     InvalidateBSpriteIdentity();
     for (auto* renderer : {Rend2D_A.get(), Rend2D_B.get()}) {
-        auto& cache = static_cast<SoftRenderer2D*>(renderer)->TableCache;
-        if (cache) cache->Invalidate();
+        auto* engine = static_cast<SoftRenderer2D*>(renderer);
+        engine->StandardPaletteValid = engine->StandardPaletteChecked = false;
+        if (engine->TableCache) engine->TableCache->Invalidate();
     }
     if (PairedACache)
     {
@@ -146,9 +155,19 @@ void SoftRenderer::PostSavestate()
 
 void SoftRenderer::SetRenderSettings(RendererSettings& settings)
 {
+    RetainedBRows.fill(0);
     for (auto* renderer : {Rend2D_A.get(), Rend2D_B.get()})
     {
-        auto& cache = static_cast<SoftRenderer2D*>(renderer)->TableCache;
+        auto* engine = static_cast<SoftRenderer2D*>(renderer);
+        // DS standard BG palettes occupy the first 512-byte page of each engine.
+        const u64* revision = settings.TrustedPaletteRevisions ?
+            &GPU.ExternalRenderPaletteRevision[renderer == Rend2D_A.get() ? 0 : 2] : nullptr;
+        if (engine->StandardPaletteRevision != revision)
+        {
+            engine->StandardPaletteValid = engine->StandardPaletteChecked = false;
+            engine->StandardPaletteRevision = revision;
+        }
+        auto& cache = engine->TableCache;
         if (settings.Pinball2DCache && !cache)
             cache = std::make_unique<SoftRenderer2D::TableRenderCache>();
         else if (!settings.Pinball2DCache)
@@ -172,9 +191,14 @@ void SoftRenderer::SetRenderSettings(RendererSettings& settings)
     {
         if (!BSpriteIdentity)
             BSpriteIdentity = std::make_unique<std::array<PreparedSpriteIdentity, 192>>();
+        if (!BRowStamps) BRowStamps = std::make_unique<BSpriteRowStamps>();
         InvalidateBSpriteIdentity();
     }
-    else BSpriteIdentity.reset();
+    else
+    {
+        BSpriteIdentity.reset();
+        BRowStamps.reset();
+    }
     if (LineCache != settings.LineCache || PairedBCache != pairedBCache ||
         PairedACache != pairedACache ||
         PreparedSpriteLineReuse != preparedSpriteLineReuse)
@@ -374,6 +398,47 @@ SoftRenderer::EngineLineState SoftRenderer::CaptureLineState(
     state.OBJMosaicLatch = source.OBJMosaicLatch;
     state.Enabled = source.Enabled;
 
+    if (engine == 1 && BMemory.Tracking)
+    {
+        if (!BMemory.Valid)
+        {
+            BMemory.Banks = 0;
+            auto snapshot = [&](auto& target, const auto& mappings) {
+                for (unsigned i = 0; i < std::size(target); ++i)
+                {
+                    target[i] = static_cast<u16>(mappings[i]);
+                    BMemory.Banks |= mappings[i];
+                }
+            };
+            snapshot(BMemory.BG, GPU.VRAMMap_BBG);
+            snapshot(BMemory.OBJ, GPU.VRAMMap_BOBJ);
+            snapshot(BMemory.BGExt, GPU.VRAMMap_BBGExtPal);
+            BMemory.OBJExt = static_cast<u16>(GPU.VRAMMap_BOBJExtPal);
+            BMemory.Banks |= GPU.VRAMMap_BOBJExtPal;
+        }
+        if (!BMemory.Valid || BMemory.Sequence != GPU.ExternalRenderMemorySequence)
+        {
+            BMemory.Revision = 0;
+            for (u32 banks = BMemory.Banks & 0x1ffu; banks; banks &= banks - 1)
+                BMemory.Revision = std::max(BMemory.Revision,
+                    GPU.ExternalRenderVRAMRevision[__builtin_ctz(banks)]);
+            BMemory.Sequence = GPU.ExternalRenderMemorySequence;
+            BMemory.Valid = true;
+        }
+        memcpy(state.BGMap, BMemory.BG, sizeof(BMemory.BG));
+        memcpy(state.OBJMap, BMemory.OBJ, sizeof(BMemory.OBJ));
+        memcpy(state.BGExtMap, BMemory.BGExt, sizeof(BMemory.BGExt));
+        state.OBJExtMap = BMemory.OBJExt;
+        state.LCDCMap = GPU.VRAMMap_LCDC;
+        state.MasterBrightness = GPU.MasterBrightnessB;
+        state.MemoryRevision = std::max(BMemory.Revision, std::max(
+            GPU.ExternalRenderPaletteRevision[2], GPU.ExternalRenderPaletteRevision[3]));
+        if (!ignoreOAM)
+            state.MemoryRevision = std::max(state.MemoryRevision, std::max(
+                GPU.ExternalRenderOAMRevision[2], GPU.ExternalRenderOAMRevision[3]));
+        return state;
+    }
+
     u32 bankMask = 0;
     if (engine == 0)
     {
@@ -428,8 +493,20 @@ SoftRenderer::EngineLineState SoftRenderer::CaptureLineState(
 
 void SoftRenderer::DrawScanline(u32 line)
 {
+    // A second draw without preparing sprites may see X-mosaiced buffers.
+    const u64 preparedStamp = BRowStamps ? BRowStamps->Prepared : 0;
+    if (BRowStamps) BRowStamps->Prepared = 0;
     const auto scanlineStarted = profileStarted(StageProfileEnabled);
     u32 *dstA, *dstB;
+    const u32 destinationLine = line;
+    const u8 physicalBit = RetainedSlotBit << unsigned(GPU.ScreenSwap);
+    u8 previousPlanes = 0;
+    if (RetainedSlotBit && destinationLine < RetainedBRows.size())
+    {
+        previousPlanes = RetainedBRows[destinationLine];
+        // This draw can overwrite either physical screen, including on blanks.
+        RetainedBRows[destinationLine] &= ~(3u * RetainedSlotBit);
+    }
     u32 dstoffset = 256 * line;
     auto* output = ExternalFramebuffer[0] ? ExternalFramebuffer : Framebuffer[BackBuffer];
     if (GPU.ScreenSwap)
@@ -702,6 +779,7 @@ void SoftRenderer::DrawScanline(u32 line)
                  spriteIdentity->Count == preparedB->NumSprites &&
                  // An enabled zero-count preparation cleared both buffers.
                  (!preparedB->NumSprites ||
+                  (preparedStamp && BRowStamps->Cached[line] == preparedStamp) ||
                   (memcmp(spriteIdentity->Pixels, preparedB->OBJLine,
                           sizeof(spriteIdentity->Pixels)) == 0 &&
                    memcmp(spriteIdentity->Window, preparedB->OBJWindow,
@@ -759,6 +837,10 @@ void SoftRenderer::DrawScanline(u32 line)
             static_cast<SoftRenderer2D*>(Rend2D_B.get())
                 ->AdvanceLineCacheState();
 
+        // A changed cache entry invalidates all copies, including detached slots.
+        if (!pairedBReuse)
+            RetainedBRows[line] = 0;
+
         // draw BG/OBJ layers
         if (Parallel2D && !reuseA && !reuseB)
         {
@@ -809,7 +891,12 @@ void SoftRenderer::DrawScanline(u32 line)
                     StageProfile.CompositeANs += profileElapsedNs(started);
             }
             if (reuseB)
-                memcpy(dstB, ExternalLineCache[1][line], 256*sizeof(u32));
+            {
+                const bool alreadyPresent = pairedBReuse && line == destinationLine &&
+                    (previousPlanes & physicalBit);
+                if (!alreadyPresent)
+                    memcpy(dstB, ExternalLineCache[1][line], 256*sizeof(u32));
+            }
             else
             {
                 const auto started = profileStarted(StageProfileEnabled);
@@ -827,11 +914,6 @@ void SoftRenderer::DrawScanline(u32 line)
                 memcpy(ExternalLineCache[0][line], dstA, 256*sizeof(u32));
                 ExternalLineCacheValid[0][line] = true;
             }
-            if (!reuseB)
-            {
-                memcpy(ExternalLineCache[1][line], dstB, 256*sizeof(u32));
-                ExternalLineCacheValid[1][line] = true;
-            }
             if ((GPU.GPU2D_A.DispCnt & (1u<<3)) &&
                 (GPU.GPU2D_A.LayerEnable & 1u))
             {
@@ -844,18 +926,14 @@ void SoftRenderer::DrawScanline(u32 line)
             if (LineCache)
             {
                 LineCacheState[0][line] = currentLineState[0];
-                LineCacheState[1][line] = currentLineState[1];
                 LineCacheStateValid[0][line] = true;
-                LineCacheStateValid[1][line] = true;
             }
         }
         else
         {
             ExternalLineCacheValid[0][line] = false;
-            ExternalLineCacheValid[1][line] = false;
             ExternalLineCache3DValid[line] = false;
             LineCacheStateValid[0][line] = false;
-            LineCacheStateValid[1][line] = false;
         }
         if (pairedAEligible)
         {
@@ -873,13 +951,37 @@ void SoftRenderer::DrawScanline(u32 line)
         }
         if (pairedBEligible)
         {
+            // A paired hit already proved both saved snapshots and the output valid.
             if (!pairedBReuse)
+            {
                 memcpy(ExternalLineCache[1][line], dstB, 256*sizeof(u32));
-            LineCacheState[1][line] = pairedBState;
-            CachedBSprites[line] = PreparedBSprites;
-            LineCacheStateValid[1][line] = true;
-            ExternalLineCacheValid[1][line] = true;
-            if (spriteIdentity) spriteIdentity->Valid = true;
+                LineCacheState[1][line] = pairedBState;
+                CachedBSprites[line] = PreparedBSprites;
+                LineCacheStateValid[1][line] = true;
+                ExternalLineCacheValid[1][line] = true;
+                if (spriteIdentity) spriteIdentity->Valid = true;
+            }
+            if (BRowStamps) BRowStamps->Cached[line] = preparedStamp;
+            if (physicalBit && line == destinationLine)
+                RetainedBRows[line] |= physicalBit;
+        }
+        else if (cacheEligible)
+        {
+            if (!reuseB)
+            {
+                memcpy(ExternalLineCache[1][line], dstB, 256*sizeof(u32));
+                ExternalLineCacheValid[1][line] = true;
+            }
+            if (LineCache)
+            {
+                LineCacheState[1][line] = currentLineState[1];
+                LineCacheStateValid[1][line] = true;
+            }
+        }
+        else
+        {
+            ExternalLineCacheValid[1][line] = false;
+            LineCacheStateValid[1][line] = false;
         }
         if (StageProfileEnabled)
             StageProfile.CacheCommitNs += profileElapsedNs(cacheCommitStarted);
@@ -945,6 +1047,7 @@ void SoftRenderer::DrawScanline(u32 line)
 
 void SoftRenderer::DrawSprites(u32 line)
 {
+    if (BRowStamps) BRowStamps->Prepared = 0;
     if (EngineBOnly)
     {
         const u32 captureSource = (GPU.CaptureCnt >> 29) & 0x3;
@@ -1086,6 +1189,21 @@ void SoftRenderer::DrawSprites(u32 line)
         PreparedBSpritesValid = line < 192 && GPU.GPU2D_B.Enabled;
         if (PreparedBSpritesValid)
         {
+            if (BRowStamps)
+            {
+                auto& engine = *static_cast<SoftRenderer2D*>(Rend2D_B.get());
+                if (GPU.SpriteOAMWritesTracked && !SpriteDrawSkipped[1] &&
+                    GPU.GPU2D_B.OBJEnable && engine.SpriteSetup && engine.SpriteSetup->Valid &&
+                    engine.SpriteRowIndex && !engine.SpriteCache &&
+                    !GPU.CaptureEnable && !(GPU.CaptureCnt & (1u << 31)) &&
+                    !NDS4MiSTer::Trace2DEnabled() && !NDS4MiSTer::CompositeLineEnabled())
+                {
+                    const auto& setup = *engine.SpriteSetup;
+                    BRowStamps->Update(setup.OAM.data(), setup.ObservedWriteEpoch);
+                    BRowStamps->Prepared = BRowStamps->Current[line];
+                }
+                else BRowStamps->Valid = false;
+            }
             PreparedBSprites = {
                 PreparedSpriteLineReuse ? 0 : std::max(GPU.ExternalRenderOAMRevision[2],
                                      GPU.ExternalRenderOAMRevision[3]),
@@ -1382,6 +1500,62 @@ bool SoftRenderer::GetFramebuffers(void** top, void** bottom)
     *top = Framebuffer[frontbuf][0];
     *bottom = Framebuffer[frontbuf][1];
     return true;
+}
+
+void SoftRenderer::BSpriteRowStamps::MarkSprite(const u16* attributes)
+{
+    static constexpr unsigned widths[] =
+        {8,16,8,8,16,32,8,8,32,32,16,8,64,64,32,8};
+    static constexpr unsigned heights[] =
+        {8,8,16,8,16,8,32,8,32,16,32,8,64,32,64,8};
+    const unsigned a0 = attributes[0], a1 = attributes[1];
+    const unsigned type = (a0 >> 8) & 3;
+    const unsigned size = (a0 >> 14) | ((a1 & 0xC000) >> 12);
+    const int x = int(a1 & 255) - ((a1 & 256) ? 256 : 0);
+    if (type == 2 || x + int(widths[size] << (type == 3)) <= 0)
+        return;
+    const unsigned height = heights[size] << (type == 3);
+    for (unsigned dy=0; dy<height; ++dy)
+    {
+        const unsigned line = (a0 + dy) & 255;
+        if (line < Current.size()) Current[line] = Generation;
+    }
+}
+
+void SoftRenderer::BSpriteRowStamps::Update(const u8* oam, u64 writeEpoch)
+{
+    if (Valid && writeEpoch == WriteEpoch) return;
+    WriteEpoch = writeEpoch;
+    if (Valid && std::memcmp(OAM.data(), oam, sizeof(OAM)) == 0) return;
+    if (!Valid || ++Generation == 0)
+    {
+        Generation = 1;
+        Current.fill(Generation);
+        Cached.fill(0);
+        std::memcpy(OAM.data(), oam, sizeof(OAM));
+        Valid = true;
+        return;
+    }
+
+    std::array<u16,512> next;
+    std::memcpy(next.data(), oam, sizeof(next));
+    u32 changedMatrices = 0;
+    for (unsigned n=0; n<128; ++n)
+        if (OAM[4*n+3] != next[4*n+3])
+            changedMatrices |= 1u << (n/4);
+    for (unsigned n=0; n<128; ++n)
+    {
+        const u16* before = &OAM[n*4];
+        const u16* after = &next[n*4];
+        const bool changed = before[0] != after[0] || before[1] != after[1] ||
+            before[2] != after[2];
+        // A matrix is stored in the fourth words of four OAM entries and can
+        // be used by a sprite elsewhere in the table, including a moving one.
+        for (const u16* obj : {before,after})
+            if (changed || ((obj[0] & 256) && (changedMatrices & (1u << ((obj[1] >> 9) & 31)))))
+                MarkSprite(obj);
+    }
+    OAM = next;
 }
 
 }

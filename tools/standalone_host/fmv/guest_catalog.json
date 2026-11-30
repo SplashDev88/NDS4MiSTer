@@ -3592,6 +3592,185 @@
       "patch_ids": [
         "bowser-trim-empty-gx-tail"
       ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "game_code": "YF4E",
+        "revision": 0,
+        "title": "Final Fantasy IV (USA)",
+        "header_sha1": "15873be6e90d46e34c4de4a118c7a68f24d30c31",
+        "header_bytes": 352,
+        "rom_sha256": "d878ac2792d9185d7e065294754d04bf82377d0853c1924b2358aac5cff6e94a",
+        "arm9_sha256": "564f27260c288e3477cd643787cb994253749ca3dda78300bf37f8c9531c2dd8",
+        "arm9_crc32": "efa5c6eb",
+        "delivery": "relocated_arm9",
+        "atomic_selection": true,
+        "patches": [
+          {
+            "id": "ffiv-battle-joints",
+            "settings_word": 2940,
+            "output_sha256": "0bf4edeaf6a575a93b213c417d07e941aa5bd0c12f3de1691e105dd857db49d1",
+            "edits": [
+              {
+                "id": "joint-mix",
+                "offset": 192200,
+                "before": "6c209de5001095e518208de570209de5c10fa0e11c208de574209de564c09de520208de578209de568e09de524208de57c209de528208de580209de52c208de584209de530208de59a3182e09a2022e0992122e02306a0e1020a80e100009ce064008de5041095e5c10fa0e19a3182e09a2022e0992122e02306a0e1020a80e100009ee068008de5081095e5c10fa0e19a3182e09a2022e0992122e02316a0e118009de5021a81e1010090e06c008de50c1095e5c10fa0e19a3182e09a2022e0992122e02316a0e11c009de5021a81e1010090e070008de5101095e5c10fa0e19a3182e09a2022e0992122e02316a0e120009de5021a81e1010090e074008de5141095e5c10fa0e19a3182e09a2022e0992122e02316a0e124009de5021a81e1010090e078008de5181095e5c10fa0e19a3182e09a2022e0992122e02316a0e128009de5021a81e1010090e07c008de51c1095e5c10fa0e19a3182e09a2022e0992122e02316a0e12c009de5021a81e1010090e080008de5",
+                "after": "000000eb650000ea01007ae31eff2f01020b5ae30d00000a18e08de50500a0e164108de224c080e2042090e4923acee02336a0e10e3a83e1002091e5032082e0042081e40c0050e1f6ffff1a18f09de5002095e564309de5c23083e064308de5042095e568309de5c23083e068308de5082095e56c309de5c23083e06c308de50c2095e570309de5c23083e070308de5102095e574309de5c23083e074308de5142095e578309de5c23083e078308de5182095e57c309de5c23083e07c308de51c2095e580309de5c23083e080308de5202095e584309de5c23083e084308de51eff2fe1f0412de928d04de244309de55410a0e3913424e0304084e2405086e268009fe50d10a0e1da68ffeb60009fe50210a0e3001080e50400a0e16053ffeb0360a0e30700b4e80d70a0e10c808de2003097e590c3cee00c3097e591c3eee0183097e592c3eee02cc6a0e10eca8ce104c085e4047087e2080057e1f3ffff1a016056e2eeffff1a28d08de2f081bde88006000440040004"
+              },
+              {
+                "id": "joint-request",
+                "offset": 192640,
+                "before": "14109de588039fe5",
+                "after": "c9ffffeb050000ea"
+              },
+              {
+                "id": "joint-finish",
+                "offset": 193044,
+                "before": "0500a0e17253ffeb",
+                "after": "020000ea0000a0e1"
+              },
+              {
+                "id": "joint-weight",
+                "offset": 192672,
+                "before": "0210d8e534209de5000096e501a2a0e19a10c0e02116a0e1001a81e1010092e034008de5ca9fa0e138209de5040096e53c309de59a10c0e02116a0e1001a81e1010092e038008de5080096e540209de59a10c0e02116a0e1001a81e1010093e03c008de5100096e544309de59a10c0e02116a0e1001a81e1010092e040008de5140096e548209de59a10c0e02116a0e1001a81e1010093e044008de5180096e54c309de59a10c0e02116a0e1001a81e1010092e048008de5200096e550209de59a10c0e02116a0e1001a81e1010093e04c008de5240096e554309de59a10c0e02116a0e1001a81e1010092e050008de5280096e558209de59a10c0e02116a0e1001a81e1",
+                "after": "0210d8e501007ae32900000a800051e30900001a000057e36000001a08209de5020052e30520d805800052035b00001a1c608de500a0e0e3470000ea01a2a0e10090a0e30600a0e134108de20440a0e3042090e4923acee02336a0e10e3a83e1002091e5023083e0043081e4042090e4923acee02336a0e10e3a83e1002091e5023083e0043081e4042090e4923acee02336a0e10e3a83e1002091e5023083e0043081e4040080e2014054e2e7ffff1a290000ea1c409de534008de20750a0e30e00b4e80016b6e8c110a0e1c220a0e1c330a0e1c91081e0ca2082e0cc3083e00e00a0e8040055e3044084a2046086a2015055e2f1ffff1a0090a0e300a0e0e3150000ea"
+              },
+              {
+                "id": "joint-final",
+                "offset": 193076,
+                "before": "001095e564409de5c10fa0e19a3182e09a2022e0992122e02306a0e1020a80e1000094e064008de5041095e568409de5c10fa0e19a3182e09a2022e0992122e02306a0e1020a80e1000094e068008de5081095e56c409de59a0182e02036a0e1c10fa0e19a2022e0992122e0023a83e1030094e06c008de50c7095e570c09de5c76fa0e19ab788e09a8628e0998728e02b66a0e1086a86e106609ce070608de5107095e574409de5c76fa0e19ab788e09a8628e0998728e02b66a0e1086a86e1064094e074408de5146095e578309de5c64fa0e19a8687e0",
+                "after": "25ffffeb64008de2570000ea02aba0e30090a0e3002096e534309de5c23083e034308de5042096e538309de5c23083e038308de5082096e53c309de5c23083e03c308de5102096e540309de5c23083e040308de5142096e544309de5c23083e044308de5182096e548309de5c23083e048308de5202096e54c309de5c23083e04c308de5242096e550309de5c23083e050308de5282096e554309de5c23083e054308de5302096e558309de5c23083e058308de5342096e55c309de5c23083e05c308de5382096e560309de5c23083e060308de5bbffffea"
+              },
+              {
+                "id": "joint-name-selection",
+                "offset": 274736,
+                "before": "f0472de90090a0e1048099e52c6098e5000056e3f087bd080070a0e3715f86e20040e0e348a0a0e3975a21e0040098e5400080e2dbb9ffeb081099e5100011e3ae10d9150410a001010050e10300000a011087e2ff7001e20c0057e3f1ffff3a0010e0e3010050e1f087bdd80c0057e3f087bd2840abffeb4810a0e3970104e0655f86e20070a0e1040085e00010a0e3dbb7ffeb0500a0e10710a0e1040080e0042085e0bff7feeb761f86e2040091e7020080e3040081e7",
+                "after": "01c08fe21cff2fe1f8b506007368dd6a002d48d05c68403471229200ad180c2700210091b26810210a420cd03200ae32127861788a4206d2e18861184b88c918120189180091012f06d00099002903d009682a6891420fd120002900124b9847b26810210a4203d03200ae32117801e00021c943884203d0013f14d04835e2e7002810db303d094b9847070028000021074b9847280039002a00064b9847686c022108436864f8bdd8180302acde020234110302d8100002"
+              }
+            ]
+          }
+        ]
+      },
+      "patch_ids": [
+        "ffiv-battle-joints"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "game_code": "BDUE",
+        "revision": 0,
+        "title": "C.O.P. The Recruit (USA)",
+        "header_sha1": "c534d7b2ff2230ed170133b25f580ebf731ef7ad",
+        "header_bytes": 352,
+        "rom_sha256": "99145bd241b018c9b38006b0ddbbd95ae0e282a0bb7d2e71943f43e512429773",
+        "arm9_sha256": "018e990535c1b8ab7e452906d5bf016e6ec791f38119e2bace2d63abde776968",
+        "arm9_crc32": "bb906d79",
+        "delivery": "extend_itcm",
+        "atomic_selection": true,
+        "patches": [
+          {
+            "id": "street-camera-position-tests",
+            "settings_offset": 2976,
+            "entry_address": 33539040,
+            "arena_offset": 2234936,
+            "bss_size": 68,
+            "text": "18002de9fc309fe50140a0e3004083e51800bde8dd9101eaff512de90700a0e10910a0e1070000eaff512de90a00a0e10b10a0e1030000eaff512de90800a0e10a10a0e1ffffffeabc309fe5000083e5001083e500700fe1a8609fe5004096e5000054e30e00000a3c4093e5010014e3fcffff1a7c4083e290509fe50c41b4e80c41a5e80c41b4e80c41a5e80c41b4e80c41a5e80c41b4e80c41a5e80040a0e3004086e54028a0e10008a0e14008a0e10118a0e14118a0e150309fe530c08de20380a0e3004093e59054c6e0104093e59254e6e0204093e59154e6e02556a0e1065a85e1304093e5045085e004508ce4043083e2018058e2f1ffff1a07f028e12ce09de5ff91bde834c5ff01c4050004f4c4ff01",
+            "output_arm9_sha256": "29cb881300326f141719ca3c48008b311855a301bed3f30cabacca2ecd709487",
+            "edits": [
+              {
+                "offset": 378472,
+                "before": "401100eb",
+                "after": "5c7ffeeb"
+              },
+              {
+                "offset": 378684,
+                "before": "5ca00ee55cb00ee5",
+                "after": "10e02de5307ffeeb"
+              },
+              {
+                "offset": 378704,
+                "before": "20a01ee501001ae3fcffff1a001c9ee8",
+                "after": "04d08de200001de3001cbde80000a0e1"
+              },
+              {
+                "offset": 379192,
+                "before": "5c7003e55c9003e5",
+                "after": "10e02de5ad7efeeb"
+              },
+              {
+                "offset": 379224,
+                "before": "207013e5010017e3fcffff1a800393e8",
+                "after": "04d08de200001de38003bde80000a0e1"
+              },
+              {
+                "offset": 380116,
+                "before": "5c7003e55c9003e5",
+                "after": "10e02de5c67dfeeb"
+              },
+              {
+                "offset": 380152,
+                "before": "207013e5010017e3fcffff1a800393e8",
+                "after": "04d08de200001de38003bde80000a0e1"
+              },
+              {
+                "offset": 380620,
+                "before": "5c7003e55c9003e5",
+                "after": "10e02de5487dfeeb"
+              },
+              {
+                "offset": 380656,
+                "before": "207013e5010017e3fcffff1a800393e8",
+                "after": "04d08de200001de38003bde80000a0e1"
+              },
+              {
+                "offset": 381848,
+                "before": "5c7003e55c9003e5",
+                "after": "10e02de5157cfeeb"
+              },
+              {
+                "offset": 381884,
+                "before": "207013e5010017e3fcffff1a800393e8",
+                "after": "04d08de200001de38003bde80000a0e1"
+              },
+              {
+                "offset": 382908,
+                "before": "5c8003e55ca003e5208013e5010018e3fcffff1a000793e8",
+                "after": "10e02de5147bfeeb04d08de200001de30007bde80000a0e1"
+              },
+              {
+                "offset": 383392,
+                "before": "5c8003e55ca003e5208013e5010018e3fcffff1a000793e8",
+                "after": "10e02de59b7afeeb04d08de200001de30007bde80000a0e1"
+              },
+              {
+                "offset": 383944,
+                "before": "5c8003e55ca003e5208013e5010018e3fcffff1a000793e8",
+                "after": "10e02de5117afeeb04d08de200001de30007bde80000a0e1"
+              },
+              {
+                "offset": 384432,
+                "before": "5c7003e55c9003e5",
+                "after": "10e02de58f79feeb"
+              },
+              {
+                "offset": 384468,
+                "before": "207013e5010017e3fcffff1a800393e8",
+                "after": "04d08de200001de38003bde80000a0e1"
+              },
+              {
+                "offset": 384956,
+                "before": "5c8003e55ca003e5208013e5010018e3fcffff1a000793e8",
+                "after": "10e02de51479feeb04d08de200001de30007bde80000a0e1"
+              }
+            ]
+          }
+        ]
+      },
+      "patch_ids": [
+        "street-camera-position-tests"
+      ]
     }
   ]
 }

@@ -3,8 +3,8 @@ PROVIDE(joint_delta = 0);
 PROVIDE(sdk_delta = 0);
 ENTRY(mix_previous)
 mix_continue = (0x0207a6dc + joint_delta);
-copy_direction = (0x02046160 + sdk_delta);
-geometry_mult3 = (0x0203df90 + sdk_delta);
+PROVIDE(copy_direction = 0x02046160 + sdk_delta);
+PROVIDE(geometry_mult3 = 0x0203df90 + sdk_delta);
 mix_position = (0x0207a714 + joint_delta);
 next_joint = (0x0207a898 + joint_delta);
 weighted_position = (0x0207a724 + joint_delta);

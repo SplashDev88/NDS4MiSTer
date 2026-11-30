@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NDS4MiSTer_FastDivide.h"
+#include "NDS4MiSTer_GXSharedExponent.h"
 
 #include <cstdint>
 
@@ -38,6 +39,11 @@ NDS4MiSTerGXDivideViewportPair(
     std::uint32_t numeratorY,
     std::uint32_t denominator) noexcept
 {
+#if defined(__arm__)
+    // A fixed-point W of 1.0 gives the viewport divider a denominator of 8192.
+    if (denominator == 8192u)
+        return {numeratorX >> 13, numeratorY >> 13};
+#endif
     constexpr std::uint32_t MaximumDenominator = 0x00FFFFFEu;
     constexpr std::uint32_t QuotientRange = 512u;
     const std::uint64_t numeratorLimit =
@@ -98,6 +104,10 @@ NDS4MiSTerGXDivideViewportPair(
 constexpr std::int32_t NDS4MiSTerGXDivideZ(
     std::int32_t z, std::uint32_t w) noexcept
 {
+#if defined(__arm__)
+    // (z * 16384) / 4096 is exact for every clipped unit-W vertex.
+    if (w == 4096u && z >= -4096 && z <= 4096) return z * 4;
+#endif
     if (w == 0) return 0;
 
     const bool negative = z < 0;
@@ -144,6 +154,12 @@ struct NDS4MiSTerGXClipFactors
     bool Widened;
 };
 
+// The shared integer scale targets the MiSTer Cortex-A9. Desktop CPUs keep
+// the VFP-style implementation, which benchmarks faster on those machines.
+#if (defined(__arm__) && !defined(NDS4MISTER_DISABLE_GX_SHARED_EXPONENT)) || \
+    defined(NDS4MISTER_FORCE_GX_SHARED_EXPONENT)
+using NDS4MiSTerGXClipDivider = NDS4MiSTerGXSharedExponentDivider;
+#else
 // A clipped edge uses one variable denominator for up to eight attributes.
 // Cortex-A9 has no integer divide instruction, so calculate its reciprocal
 // once with VFP and turn each quotient into multiply-plus-exact-correction.
@@ -204,6 +220,8 @@ private:
     std::uint32_t Magnitude;
     double Reciprocal;
 };
+
+#endif
 
 constexpr std::int32_t NDS4MiSTerGXClipInterpolateWide(
     std::int32_t vin,

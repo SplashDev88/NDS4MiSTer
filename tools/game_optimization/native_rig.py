@@ -157,7 +157,7 @@ elif C['action'] in ['peek','start','confirm','menu','input']:
 elif C['action'] in ['touch','drag']:
  import fcntl
  d,h=owner();p=Path('/proc')/str(h['pid'])
- cfg=KIT/'NDS_touch.cfg';assert not cfg.exists() or cfg.read_text().strip()=='NDS-TouchRotation-v1\nNormal'
+ cfg=KIT/'NDS_touch.cfg';assert not cfg.exists() or cfg.read_text().strip() in ('NDS-TouchRotation-v1\nNormal','NDS-TouchRotation-v2\nNormal')
  points=C['points'];assert 0<len(points)<=12 and all(len(q)==2 and 0<=q[0]<256 and 0<=q[1]<192 for q in points)
  fd=os.open('/dev/uinput',os.O_WRONLY|os.O_NONBLOCK);created=False
  def event(t,c,v):os.write(fd,struct.pack('llHHi',0,0,t,c,v))

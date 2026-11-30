@@ -555,6 +555,11 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
     if (SpritePriorityIndex && (GPU2D.LayerEnable & (1<<4)) && NumSprites)
         IndexSpritePriorities();
 
+    // A regular BG with no first target cannot blend with its underlay.
+    // Keep both planes for capture, external consumers and persistent row caches.
+    OmitSolidBackgroundUnderlay = !(GPU2D.BlendCnt & 0x3F) && !TableCache &&
+        !GPU.CaptureEnable && !NDS4MiSTer::Trace2DEnabled() &&
+        !NDS4MiSTer::CompositeLineEnabled();
     if (opaqueSeeded) DrawAboveOpaque3D(line);
     else switch (GPU2D.DispCnt & 0x7)
     {
@@ -567,6 +572,8 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
         case 6: DrawScanlineBGMode6(line); break;
         case 7: DrawScanlineBGMode7(line); break;
     }
+
+    OmitSolidBackgroundUnderlay = false;
 
     const u8 displayMode = static_cast<u8>(
         (GPU2D.DispCnt >> 16) & (GPU2D.Num ? 0x1 : 0x3));
@@ -598,14 +605,17 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
         // Without second targets, neither forced OBJ nor forced 3D
         // blending can change a pixel. Ordinary effects are already ruled
         // out by the enclosing condition.
-        if ((GPU2D.BlendCnt & 0x3F00) == 0)
+        // On a line seeded by opaque 3D, only a translucent OBJ can still blend.
+        if ((GPU2D.BlendCnt & 0x3F00) == 0 ||
+            (opaqueSeeded && (!(GPU2D.LayerEnable & (1u << 4)) || !NumSprites)))
             compositePassthrough = true;
         else
         {
             u64 specialFlags = 0;
             for (int i = 0; i < 256; i += 2)
                 specialFlags |= *(const u64*)&BGOBJLine[i];
-            if ((specialFlags & 0xC0000000C0000000ULL) == 0)
+            const u64 blendFlags = opaqueSeeded ? 0x8000000080000000ULL : 0xC0000000C0000000ULL;
+            if ((specialFlags & blendFlags) == 0)
                 compositePassthrough = true;
             else
                 compositeMixed = true;
@@ -695,13 +705,15 @@ void SoftRenderer2D::DrawBG_3D()
 
 const u32* SoftRenderer2D::GetStandardBGColors(const u16* palette)
 {
-    // Compare the real bytes once per composed line. This also catches raw
-    // external writes and save-state restores without relying on a revision
-    // hint. Expanded colors retain the renderer's bit-15 green-channel rule.
+    // Matched external replay tracks effective writes separately for each palette.
+    // Other callers can write raw bytes and require the full comparison.
+    // The cache is invalidated on reset, state load and tracking-mode changes.
     if (!StandardPaletteChecked)
     {
-        if (!StandardPaletteValid ||
-            std::memcmp(StandardPaletteRaw, palette, sizeof(StandardPaletteRaw)))
+        const bool changedRevision = StandardPaletteRevision &&
+            CachedStandardPaletteRevision != *StandardPaletteRevision;
+        if (!StandardPaletteValid || ((changedRevision || !StandardPaletteRevision) &&
+            std::memcmp(StandardPaletteRaw, palette, sizeof(StandardPaletteRaw))))
         {
             std::memcpy(StandardPaletteRaw, palette, sizeof(StandardPaletteRaw));
             for (unsigned i = 0; i < 256; ++i)
@@ -713,6 +725,7 @@ const u32* SoftRenderer2D::GetStandardBGColors(const u16* palette)
             }
             StandardPaletteValid = true;
         }
+        if (StandardPaletteRevision) CachedStandardPaletteRevision = *StandardPaletteRevision;
         StandardPaletteChecked = true;
     }
     return StandardPaletteColors;
@@ -804,12 +817,6 @@ void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
         pal = (u16*)&GPU.Palette[0];
     }
 
-    const u32* converted = nullptr;
-    if constexpr (cached)
-    {
-        if (!(bgcnt & (1u << 7)) || !extpal) converted = GetStandardBGColors(pal);
-    }
-
     // adjust Y position in tilemap
     if (bgcnt & (1<<15))
     {
@@ -819,6 +826,42 @@ void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
     }
     else
         tilemapaddr += ((yoff & 0xF8) << 3);
+
+    if constexpr (!mosaic && cached)
+    {
+        // A 256-pixel text map wraps to this same 32-entry row at any scroll X.
+        // One transparent tile row covers the whole layer if every entry selects
+        // that tile and vertical flip. Palette bank and horizontal flip don't matter.
+        if (!(bgcnt & ((1u << 14) | (1u << 7))))
+        {
+            const u8* mapRow = bgvram + (tilemapaddr & bgvrammask);
+            u32 firstPair;
+            std::memcpy(&firstPair, mapRow, sizeof(firstPair));
+            if (!((firstPair ^ (firstPair >> 16)) & 0x0BFFu))
+            {
+                const u16 tile = static_cast<u16>(firstPair);
+                const u32 tileY = (tile & 0x0800u) ? 7u - (yoff & 7u) : (yoff & 7u);
+                const u32 rowAddr = tilesetaddr + ((tile & 0x03FFu) << 5) + tileY * 4;
+                u32 pixels;
+                std::memcpy(&pixels, bgvram + (rowAddr & bgvrammask), sizeof(pixels));
+                if (!pixels)
+                {
+                    // Map rows have 64-byte alignment within both engines' flat VRAM.
+                    u32 pairs[16];
+                    std::memcpy(pairs, mapRow, sizeof(pairs));
+                    u32 differences = 0;
+                    for (u32 pair : pairs) differences |= pair ^ firstPair;
+                    if (!(differences & 0x0BFF0BFFu)) return;
+                }
+            }
+        }
+    }
+
+    const u32* converted = nullptr;
+    if constexpr (cached)
+    {
+        if (!(bgcnt & (1u << 7)) || !extpal) converted = GetStandardBGColors(pal);
+    }
 
     // The non-mosaic path advances monotonically through the source row.
     // Consume one tile-row span at a time so tilemap, palette, and row state
@@ -830,9 +873,9 @@ void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
         while (screenX < 256)
         {
             const u32 xpos = xoff;
-            const u16 curtile = *(u16*)&bgvram[
-                (tilemapaddr + ((xpos & 0xF8) >> 2) +
-                 ((xpos & widexmask) << 3)) & bgvrammask];
+            const u32 mapAddress = (tilemapaddr + ((xpos & 0xF8) >> 2) +
+                                    ((xpos & widexmask) << 3)) & bgvrammask;
+            const u16 curtile = *(u16*)&bgvram[mapAddress];
             const u32 sourceOffset = xpos & 0x7;
             const u32 span = ((8 - sourceOffset) <
                               static_cast<u32>(256 - screenX)) ?
@@ -942,6 +985,41 @@ void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
                       (7-(yoff&0x7)) : (yoff&0x7)) << 2);
                 if (span == 8)
                 {
+                    // An entire 4bpp tile row is one aligned word. Its address
+                    // cannot cross the power-of-two flat VRAM boundary. Read
+                    // once and specialize the eight nibble positions, retaining
+                    // the ordinary window, transparent-index and layer rules.
+                    u32 packed;
+                    std::memcpy(&packed, &bgvram[pixelsaddr & bgvrammask],
+                                sizeof(packed));
+                    const u32 layerFlag = 0x01000000u << bgnum;
+                    if constexpr (cached)
+                    {
+                        // Eight zero palette indices leave both compositing layers untouched.
+                        if (packed == 0)
+                        {
+                            // Eight adjacent entries within the same tilemap block are contiguous.
+                            // A clear tile row stays clear across palette and horizontal-flip changes.
+                            if (screenX <= 256 - 64 && (xpos & 0xF8u) <= 24u * 8u &&
+                                mapAddress + 15 <= bgvrammask)
+                            {
+                                u32 entries[4];
+                                std::memcpy(entries, &bgvram[mapAddress], sizeof(entries));
+                                const u32 pair = u32(curtile) | (u32(curtile) << 16);
+                                const u32 different = (entries[0] ^ pair) | (entries[1] ^ pair) |
+                                                      (entries[2] ^ pair) | (entries[3] ^ pair);
+                                if ((different & 0x0BFF0BFFu) == 0)
+                                {
+                                    screenX += 64;
+                                    xoff = static_cast<u16>(xoff + 64);
+                                    continue;
+                                }
+                            }
+                            screenX += 8;
+                            xoff = static_cast<u16>(xoff + 8);
+                            continue;
+                        }
+                    }
                     u32 windowWords[2];
                     std::memcpy(windowWords, &WindowMask[screenX],
                                 sizeof(windowWords));
@@ -953,14 +1031,21 @@ void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
                         xoff = static_cast<u16>(xoff + 8);
                         continue;
                     }
-                    // An entire 4bpp tile row is one aligned word. Its address
-                    // cannot cross the power-of-two flat VRAM boundary. Read
-                    // once and specialize the eight nibble positions, retaining
-                    // the ordinary window, transparent-index and layer rules.
-                    u32 packed;
-                    std::memcpy(&packed, &bgvram[pixelsaddr & bgvrammask],
-                                sizeof(packed));
-                    const u32 layerFlag = 0x01000000u << bgnum;
+                    if constexpr (cached)
+                    {
+                        const u32 windowBits = windowBit * 0x01010101u;
+                        const u32 first = packed & 15u;
+                        if (packed == first * 0x11111111u &&
+                            (windowWords[0] & windowWords[1] & windowBits) == windowBits)
+                        {
+                            if (!OmitSolidBackgroundUnderlay)
+                                std::copy_n(&BGOBJLine[screenX], 8, &BGOBJLine[screenX + 256]);
+                            std::fill_n(&BGOBJLine[screenX], 8, curpal[first] | layerFlag);
+                            screenX += 8;
+                            xoff = static_cast<u16>(xoff + 8);
+                            continue;
+                        }
+                    }
                     auto draw = [&](u32 outputOffset, u32 shift)
 #if defined(__GNUC__) || defined(__clang__)
                         __attribute__((always_inline))
@@ -1701,13 +1786,39 @@ void SoftRenderer2D::IndexSpritePriorities()
     // Build only the pixel positions; palette reads remain at composition time.
     // Nothing is retained across scanlines or memory/register writes.
     std::memset(SpritePriorityCount, 0, sizeof(SpritePriorityCount));
-    for (u32 x = 0; x < 256; ++x)
-    {
+    auto indexPixel = [&](u32 x) {
         const u32 pixel = OBJLine[x];
-        if (!(pixel & OBJ_IsOpaque) || !(WindowMask[x] & 0x10)) continue;
+        if (!(pixel & OBJ_IsOpaque) || !(WindowMask[x] & 0x10)) return;
         const u32 priority = (pixel >> 16) & 3;
         SpritePriorityPixels[priority][SpritePriorityCount[priority]++] = x;
+    };
+#if defined(__ARM_NEON) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (GPU.BatchSpritePriorities)
+    {
+        const auto offsets = vcreate_u8(0x0706050403020100ULL);
+        for (u32 x = 0; x < 256; x += 8)
+        {
+            // Byte two contains the OBJ priority in bits 0-1 and opacity in bit 2.
+            const auto flags = vld4_u8(reinterpret_cast<const u8*>(OBJLine + x)).val[2];
+            const auto allowed = vshr_n_u8(vld1_u8(WindowMask + x), 2);
+            const auto visible = vand_u8(vand_u8(flags, allowed), vdup_n_u8(4));
+            if (!vget_lane_u64(vreinterpret_u64_u8(visible), 0)) continue;
+            const auto keys = vorr_u8(visible, vand_u8(flags, vdup_n_u8(3)));
+            const auto equal = vceq_u8(keys, vdup_lane_u8(keys, 0));
+            if (vget_lane_u64(vreinterpret_u64_u8(equal), 0) == ~u64(0))
+            {
+                const u32 priority = vget_lane_u8(keys, 0) & 3;
+                auto& count = SpritePriorityCount[priority];
+                vst1_u8(SpritePriorityPixels[priority] + count, vadd_u8(offsets, vdup_n_u8(x)));
+                count += 8;
+            }
+            else
+                for (u32 i = x; i < x + 8; ++i) indexPixel(i);
+        }
+        return;
     }
+#endif
+    for (u32 x = 0; x < 256; ++x) indexPixel(x);
 }
 
 void SoftRenderer2D::InterleaveSprites(u32 prio)
@@ -2054,6 +2165,25 @@ void SoftRenderer2D::DrawSpritePixelBatch8(
     {
         u32 packed;
         std::memcpy(&packed, src, sizeof(packed));
+        if constexpr (!window)
+        {
+            if (!packed && !GPU2D.Num && GPU2D.Opaque3DSeedEnabled())
+            {
+                // A transparent OBJ changes priority and mosaic only where
+                // the destination is also transparent. Preserve all other bits.
+                const auto mask = vdupq_n_u32(OBJ_Mosaic | OBJ_BGPrioMask);
+                const auto incoming = vdupq_n_u32(pixelattr & (OBJ_IsSprite | OBJ_Mosaic | OBJ_BGPrioMask));
+                for (unsigned i = 0; i < 8; i += 4)
+                {
+                    auto* destination = OBJLine + xpos + i;
+                    const auto old = vld1q_u32(destination);
+                    const auto occupied = vtstq_u32(old, vdupq_n_u32(OBJ_IsOpaque));
+                    const auto empty = vorrq_u32(vbicq_u32(old, mask), incoming);
+                    vst1q_u32(destination, vbslq_u32(occupied, old, empty));
+                }
+                return;
+            }
+        }
         const auto bytes = vcreate_u8(packed);
         colors = vzip_u8(vand_u8(bytes, vdup_n_u8(15)),
                          vshr_n_u8(bytes, 4)).val[0];

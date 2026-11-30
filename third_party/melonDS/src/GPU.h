@@ -852,6 +852,8 @@ public:
     VRAMTrackingSet<8*1024, 8*1024> VRAMDirty_AOBJExtPal {};
     VRAMTrackingSet<8*1024, 8*1024> VRAMDirty_BOBJExtPal {};
 
+    bool TrackTextureUploadPages = false;
+    bool BatchSpritePriorities = false;
     VRAMTrackingSet<512*1024, 128*1024> VRAMDirty_Texture {};
     VRAMTrackingSet<128*1024, 16*1024> VRAMDirty_TexPal {};
 
@@ -1051,6 +1053,7 @@ struct RendererSettings
     // phase; 3D rows are compared only after the normal GetLine fence.
     bool PairedACache = false;
     bool Pinball2DCache = false;
+    bool TrustedPaletteRevisions = false;
 };
 
 struct ExternalRendererStageProfile
@@ -1148,8 +1151,11 @@ public:
 
     // Caller owns both full-size native output planes until explicitly detached.
     // Only the replay owner may attach/detach, between completed scanlines.
-    virtual bool SetExternalFramebuffers(u32* top, u32* bottom)
-        { (void)top; (void)bottom; return false; }
+    // A retained slot identifies disjoint private planes whose owner preserves
+    // their pixels between detach and reacquisition. Ordinary attachment or
+    // detachment invalidates this promise before any other writer uses a plane.
+    virtual bool SetExternalFramebuffers(u32* top, u32* bottom, int retainedSlot = -1)
+        { (void)top; (void)bottom; (void)retainedSlot; return false; }
     virtual void DrawScanline(u32 line) = 0;
     virtual void DrawSprites(u32 line) = 0;
     virtual void SetExternalLineCacheReuse(u32 line, bool engineA,

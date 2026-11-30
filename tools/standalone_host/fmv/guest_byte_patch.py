@@ -449,6 +449,53 @@ def install_title_model(image, source, header, profile):
     image.add(dest, bytes(packed))
 
 
+def extend_itcm(source, header, raw, recipe):
+    """Grow the existing first ARM9 autoload and reserve its private matrix in BSS."""
+    offset, _, address, length = struct.unpack_from('<4I', header, 0x20)
+    decoded = bytearray(raw)
+    settings = code.MainCodeFile(raw, address).codeSettingsOffs
+    require(settings is not None and settings == recipe['settings_offset'], 'ARM9 settings differ')
+    table, end, blob = struct.unpack_from('<3I', raw, settings)
+    require(0 <= blob - address < table - address <= len(raw) - 24 and
+            end == table + 24 == address + length, 'Unexpected ARM9 autoload layout')
+    itcm, size, bss = struct.unpack_from('<3I', raw, table - address)
+    extension = bytes.fromhex(recipe['text'])
+    reserve = recipe['bss_size']
+    require(itcm == 0x01ff8000 and itcm + size == recipe['entry_address'] and bss == 0 and
+            len(extension) > 0 and len(extension) % 4 == 0 and 0 < reserve <= 32768 and
+            size + len(extension) + reserve <= 32768, 'Extension exceeds instruction TCM')
+    insert = blob - address + size
+    require(insert <= table - address, 'Invalid ITCM initializer')
+    arena = recipe['arena_offset']
+    require(0 <= arena <= blob - address - 4 and struct.unpack_from('<I', raw, arena)[0] == itcm + size,
+            'ITCM arena limit differs')
+    for edit in recipe['edits']:
+        at = edit['offset']
+        before, after = bytes.fromhex(edit['before']), bytes.fromhex(edit['after'])
+        require(before and len(before) == len(after) and 0 <= at <= blob-address-len(before)
+                and decoded[at:at+len(before)] == before, 'Original instruction bytes differ')
+        decoded[at:at+len(before)] = after
+    growth = len(extension)
+    struct.pack_into('<I', decoded, arena, itcm + size + growth + reserve)
+    struct.pack_into('<II', decoded, settings, table + growth, end + growth)
+    struct.pack_into('<II', decoded, table - address + 4, size + growth, reserve)
+    decoded[insert:insert] = extension
+    require(hashlib.sha256(decoded).hexdigest() == recipe['output_arm9_sha256'], 'Rebuilt ARM9 differs')
+    tail = offset + length
+    arm7 = struct.unpack_from('<I', header, 0x30)[0]
+    require(tail + 12 + growth <= min(arm7, source.size), 'No room for the extended ARM9')
+    footer = source.read(tail, 12)
+    require(footer[:4] == bytes.fromhex('2106c0de') and
+            source.read(tail + 12, growth) == b'\xff' * growth, 'Unexpected ARM9 footer or padding')
+    patched_header = bytearray(header)
+    struct.pack_into('<I', patched_header, 0x2c, len(decoded))
+    struct.pack_into('<H', patched_header, 0x15e, _common.crc16(patched_header[:0x15e]))
+    image = VirtualRom(source, source.size)
+    image.add(0, patched_header)
+    image.add(offset, decoded + footer)
+    return image.finish()
+
+
 def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
     requested = set(patch_ids)
     report = {'state': 'unchanged', 'requested': sorted(requested), 'applied': [], 'reason': None}
@@ -492,7 +539,13 @@ def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
                 dict(id=p['id'], address=e['pc'], bytes=len(e['after']) // 2)
                 for p, e in zip(specs, edits)])
             return image, report
-        if manifest.get('delivery') == 'qualified_arm9_blz':
+        if manifest.get('delivery') == 'extend_itcm':
+            recipes = manifest['patches']
+            require(len(recipes) == 1 and requested == {recipes[0]['id']}, 'Incomplete ITCM patch set')
+            image = extend_itcm(source, header, raw, recipes[0])
+            report.update(state='applied_to_virtual_image', applied=[dict(id=recipes[0]['id'])])
+            return image, report
+        if manifest.get('delivery') in ('qualified_arm9_blz', 'relocated_arm9'):
             recipe = manifest['patches'][0]
             require(len(manifest['patches']) == 1 and requested == {recipe['id']}, 'Incomplete BLZ profile')
             decoded = bytearray(codeCompression.decompress(raw))
@@ -502,10 +555,34 @@ def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
                 require(len(old) == len(new) and 0 <= at <= len(decoded)-len(old)
                         and decoded[at:at+len(old)] == old, 'Original decoded instructions differ')
                 decoded[at:at+len(old)] = new
+            settings = recipe['settings_word']
+            require(0 <= settings <= len(decoded) - 4 and
+                    struct.unpack_from('<I', decoded, settings)[0] == address + length,
+                    'Module settings differ')
+            if manifest['delivery'] == 'relocated_arm9':
+                # The SDK loader receives the expanded image and skips its boot-time decompressor.
+                struct.pack_into('<I', decoded, settings, 0)
+                require(hashlib.sha256(decoded).hexdigest() == recipe['output_sha256'],
+                        'Expanded ARM9 differs')
+                used = struct.unpack_from('<I', header, 0x80)[0]
+                dest = (used + 4095) & ~4095
+                end = (dest + len(decoded) + 511) & ~511
+                require(used >= offset + length and end <= source.size and
+                        source.read(dest, end - dest) == b'\xff' * (end - dest),
+                        'No reserved cartridge space for the expanded ARM9')
+                changed = bytearray(header)
+                struct.pack_into('<I', changed, 0x20, dest)
+                struct.pack_into('<I', changed, 0x2c, len(decoded))
+                struct.pack_into('<I', changed, 0x80, end)
+                struct.pack_into('<H', changed, 0x15e, _common.crc16(changed[:0x15e]))
+                image = VirtualRom(source, source.size)
+                image.add(0, changed)
+                image.add(dest, decoded)
+                report.update(state='applied_to_virtual_image', applied=[dict(
+                    id=recipe['id'], bytes=sum(len(edit['after']) // 2 for edit in recipe['edits']))])
+                return image.finish(), report
             encoded = replace_blz_windows(raw, decoded, recipe['windows'])
             require(8 <= len(encoded) <= length and len(encoded) == recipe['stored_size'], 'Rebuilt ARM9 does not fit')
-            settings = recipe['settings_word']
-            require(struct.unpack_from('<I',decoded,settings)[0] == address+length, 'Module settings differ')
             struct.pack_into('<I',encoded,settings,address+len(encoded))
             struct.pack_into('<I',decoded,settings,address+len(encoded))
             require(codeCompression.decompress(bytes(encoded)) == decoded, 'Unexpected decoded instruction changes')

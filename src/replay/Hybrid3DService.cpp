@@ -1,6 +1,7 @@
 #include "../common/GraphicsControl.h"
 #include "Args.h"
 #include "GPU.h"
+#include "GPU_Soft.h"
 #include "GPU_ColorOp.h"
 #include "GPU3D_Texcache.h"
 #include "NDS.h"
@@ -853,6 +854,7 @@ public:
         }
     }
 
+    void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_row_depth_rectangles(bool enabled) { row_depth_rectangles_ = enabled; }
     void configure_pinball_2d(bool enabled) { pinball_2d_ = enabled; }
 
@@ -1347,7 +1349,7 @@ private:
         nds_->GPU.GPU3D.SetExternalCommandReplay(true);
         nds_->GPU.GPU3D.SetLightingResultReuseEnabled(lighting_result_reuse_);
         nds_->GPU.GPU3D.SetSolidSpansEnabled(solid_spans_);
-        nds_->GPU.GPU3D.SetTextureRangeHashReuseEnabled(texture_range_hash_reuse_);
+        nds_->GPU.GPU3D.SetTextureRangeHashReuseEnabled(texture_range_hash_reuse_ || lighting_result_reuse_);
         nds_->GPU.GPU3D.SetCompressedPaletteRangeEnabled(compressed_palette_range_);
         nds_->GPU.GPU3D.SetTextureOpacityEnabled(texture_opacity_);
         nds_->GPU.GPU3D.SetNColor8PaletteExpansionEnabled(ncolor8_palette_expansion_);
@@ -1355,7 +1357,8 @@ private:
         nds_->GPU.GPU3D.SetBackgroundRowReuseEnabled(background_row_reuse_);
         if (draw_position_reuse_) nds_->GPU.GPU3D.SetDrawPositionReuseEnabled();
         nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(golden_sun_display_);
-        nds_->GPU.GPU3D.SetApproximateFactorsEnabled(approximate_factors_);
+        nds_->GPU.GPU3D.SetApproximateFactorsEnabled(
+            approximate_factors_ || cop_street_renderer_, approximate_factors_);
         nds_->GPU.GPU2D_A.SetOpaque3DSeedEnabled(opaque_3d_seed_);
         nds_->GPU.GPU2D_A.SetZeroBrightnessEnabled(zero_brightness_);
         nds_->GPU.GPU2D_B.SetZeroBrightnessEnabled(zero_brightness_);
@@ -1369,6 +1372,9 @@ private:
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
         nds_->GPU.GPU3D.SetRowDepthRectanglesEnabled(row_depth_rectangles_);
+        nds_->GPU.TrackTextureUploadPages = lighting_result_reuse_;
+        nds_->GPU.BatchSpritePriorities = lighting_result_reuse_;
+        nds_->GPU.GPU3D.SetFilterUnchangedTextureBlocks(cop_street_renderer_ || lighting_result_reuse_);
         matrix_prefix_.reset();
 
         active_prefix_snapshot_ = nullptr;
@@ -1402,8 +1408,11 @@ private:
                 pipeline_profile_enabled_, FullFrame3D,
                 arm_video_engine_b_only_, engine_b_pixels_enabled_,
                 matched_display_test_, matched_engine_a_only_};
-            settings.PreparedSpriteLineReuse = integral_texture_spans_;
+            settings.PreparedSpriteLineReuse = integral_texture_spans_ ||
+                (lighting_result_reuse_ && raster_only_integral_texture_spans_);
             settings.Pinball2DCache = pinball_2d_;
+            settings.TrustedPaletteRevisions = matched_display_test_ &&
+                (integral_texture_spans_ || raster_only_integral_texture_spans_);
             // Only reuse the already completed current 3D row. The legacy
             // full-video lookahead remains disabled in matched mode.
             settings.PairedACache = matched_display_test_ &&
@@ -1413,6 +1422,9 @@ private:
                 golden_sun_dual_settings_ = settings;
             auto& renderer = nds_->GPU.GetRenderer();
             renderer.SetRenderSettings(settings);
+            if (auto* software = dynamic_cast<melonDS::SoftRenderer*>(&renderer))
+                software->SetExternalBMappingTracking(
+                    lighting_result_reuse_ && settings.PairedBCache && settings.PreparedSpriteLineReuse);
             if (Threaded3D) {
                 // SoftRenderer3D::SetThreaded() starts one render job while
                 // enabling its worker. Consume that job's complete-frame
@@ -2017,6 +2029,21 @@ private:
                         packet.records.data() + index, run_end - index,
                         geometry_command_count))
                     return false;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+            } else if (kind == frame_packet::RecordKind::VramWritePair &&
+                       lighting_result_reuse_ && !arm_video_engine_b_only_ &&
+                       !golden_sun_display_ && run_end - index >= 4 &&
+                       (packet.records[index].address_or_aux & 0xfffe0000u) == 0x06800000u) {
+                if (!apply_dawn_lcdc_pairs(packet.records.data() + index, run_end - index))
+                    return false;
+            } else if (kind == frame_packet::RecordKind::VramWritePair &&
+                       lighting_result_reuse_ && !arm_video_engine_b_only_ && !golden_sun_display_ &&
+                       (integral_texture_spans_ || sprite_raster_spans_ || regional_vram_replay_) &&
+                       run_end - index >= 4 &&
+                       (packet.records[index].address_or_aux & 0xffe00000u) == 0x06200000u) {
+                if (!apply_dawn_bbg_pairs(packet.records.data() + index, run_end - index))
+                    return false;
+#endif
             } else if ((integral_texture_spans_ || sprite_raster_spans_ || regional_vram_replay_) &&
                        kind == frame_packet::RecordKind::VramWritePair) {
                 for (std::size_t record_index = index;
@@ -2956,6 +2983,81 @@ private:
         }
     }
 
+    bool apply_dawn_bbg_pairs(const frame_packet::Record* records, std::size_t count)
+    {
+        constexpr std::size_t page = melonDS::VRAMDirtyGranularity;
+        static_assert(page % 8 == 0 && 0x4000 % page == 0);
+        auto& gpu = nds_->GPU;
+        while (count) {
+            const auto& first = records[0];
+            if (!apply_castlevania_vram_pair(first)) return false;
+
+            std::size_t used = 1;
+            const auto address = first.address_or_aux;
+            if ((address & 0xffe00007u) == 0x06200000u &&
+                frame_packet::record_tag(first) == 2u &&
+                frame_packet::record_byte_enable(first) == 15u &&
+                gpu.VRAMMap_BBG[(address >> 14) & 7u] == (1u << 7)) {
+                const auto offset = address & 0x7fffu;
+                const auto limit = std::min(count, (page - offset % page) / 8);
+                // The first record applied the timestamp and geometry barriers.
+                // In this mapping an equal store changes neither H nor its dirty bits.
+                while (used < limit && records[used].metadata == first.metadata &&
+                       records[used].address_or_aux == address + used * 8) {
+                    std::uint64_t previous;
+                    std::memcpy(&previous, gpu.VRAM_H + offset + used * 8,
+                                sizeof(previous));
+                    if (previous != records[used].data) break;
+                    ++used;
+                }
+            }
+            records += used;
+            count -= used;
+        }
+        return true;
+    }
+
+    bool apply_dawn_lcdc_pairs(const frame_packet::Record* records, std::size_t count)
+    {
+        constexpr std::size_t block = melonDS::VRAMDirtyGranularity;
+        auto& gpu = nds_->GPU;
+        while (count) {
+            const auto& first = *records;
+            if (!apply_castlevania_vram_pair(first)) return false;
+            std::size_t used = 1;
+            const auto addr = first.address_or_aux;
+            if ((addr & 0xfffe0007u) == 0x06800000u && count >= 4 &&
+                frame_packet::record_tag(first) == 2u &&
+                frame_packet::record_byte_enable(first) == 15u) {
+                const auto offset = addr & 0x1ffffu;
+                bool ordinary = true;
+#ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
+                // A header write can arm the decoder. Once armed, each word
+                // can advance a transaction. Use scalar writes in either case.
+                ordinary = !gpu.FmvReceiverEnabled ||
+                    (!gpu.FmvPackedColor.Armed[0] && !gpu.FmvPackedColor.DirtyAll[0] &&
+                     offset / block != gpu.FmvPackedColor.Header / block);
+#endif
+                if (ordinary) {
+                    const auto limit = std::min(count, (block - offset % block) / 8);
+                    const bool mapped = (gpu.VRAMMap_LCDC & 1u) != 0;
+                    // The first write performed the timestamp, dirty and
+                    // revision updates even when the guest wrote the same bytes.
+                    while (used < limit && records[used].metadata == first.metadata &&
+                           records[used].address_or_aux == addr + used * 8) {
+                        if (mapped)
+                            std::memcpy(gpu.VRAM[0] + offset + used * 8,
+                                        &records[used].data, 8);
+                        ++used;
+                    }
+                }
+            }
+            records += used;
+            count -= used;
+        }
+        return true;
+    }
+
     bool apply_castlevania_vram_pair(const frame_packet::Record& record)
     {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -3115,8 +3217,7 @@ private:
         // one four-byte word. Compare the effective storage around the normal
         // write: byte/power-rejected and same-value writes must retain their
         // ordinary dirty side effects without evicting unchanged cached lines.
-        const bool palette_access = access->address >= 0x05000000u &&
-            access->address < 0x05000800u;
+        const bool palette_access = (access->address >> 24) == 0x05u;
         const bool oam_access = access->address >= 0x07000000u &&
             access->address < 0x07000800u;
         const auto* effective_word = palette_access ?
@@ -3470,7 +3571,8 @@ private:
                 if (direct_full_video_output_ &&
                     !nds_->GPU.GetRenderer().SetExternalFramebuffers(
                         arm_video_frames_[destination_index][0].data(),
-                        arm_video_frames_[destination_index][1].data()))
+                        arm_video_frames_[destination_index][1].data(),
+                        opaque_3d_seed_ && !golden_sun_display_ ? destination_index : -1))
                     return fail(FaultBadFrame, "renderer rejected private output planes");
             }
         }
@@ -3712,7 +3814,8 @@ private:
                     restore_golden_sun_screens(display_frame, arm_video_frames_[destination_index]);
                 // Detach before the publication owner can see this slot. A
                 // skipped/partial next frame must never overwrite queued data.
-                nds_->GPU.GetRenderer().SetExternalFramebuffers(nullptr, nullptr);
+                nds_->GPU.GetRenderer().SetExternalFramebuffers(nullptr, nullptr,
+                    direct_full_video_output_ && opaque_3d_seed_ && !golden_sun_display_ ? destination_index : -1);
                 arm_video_frame_ = display_frame;
                 arm_video_frame_ready_ = true;
                 arm_video_completed_index_ = destination_index;
@@ -6003,6 +6106,7 @@ private:
     bool draw_position_reuse_ = false;
     bool pinball_2d_ = false;
     bool row_depth_rectangles_ = false;
+    bool cop_street_renderer_ = false;
     std::optional<melonDS::RendererSettings> golden_sun_dual_settings_;
     bool golden_sun_capture_only_ = false;
     bool golden_sun_display_ = false;
@@ -11981,6 +12085,7 @@ try {
             bool draw_position_reuse = false;
             bool pinball_2d = false;
             bool row_depth_rectangles = false;
+            bool cop_street_renderer = false;
             unsigned matrix_prefix_mode = !prefix_requested ? 0u :
                 std::strcmp(prefix_requested, "verify") == 0 ? 1u :
                 std::strcmp(prefix_requested, "fast") == 0 || automatic_query_profile ? 2u : 0u;
@@ -12005,6 +12110,8 @@ try {
                 solid_spans = nds4mister::replay::ffta2_raster_only_profile(selected);
                 zero_brightness = nds4mister::replay::ffta2_raster_only_profile(selected);
                 texture_range_hash_reuse = nds4mister::replay::umk3_texture_range_hash_profile(selected);
+                cop_street_renderer = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::CopStreetCartridges);
                 compressed_palette_range = nds4mister::replay::gta_compressed_palette_range_profile(selected);
                 texture_opacity = nds4mister::replay::gta_texture_opacity_profile(selected);
                 ncolor8_palette_expansion = nds4mister::replay::umk3_palette_decode_profile(selected);
@@ -12037,8 +12144,9 @@ try {
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
                 if (golden_sun_display || pinball_2d) regional_vram_replay = true;
-                draw_position_reuse = nds4mister::replay::matches_game_cartridge(
-                    selected, nds4mister::replay::RadiantHistoriaDrawCartridges);
+                draw_position_reuse = lighting_result_reuse ||
+                    nds4mister::replay::matches_game_cartridge(
+                        selected, nds4mister::replay::RadiantHistoriaDrawCartridges);
                 ffiii_display = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::FinalFantasyIIICartridges);
                 if (automatic_query_profile)
@@ -12066,7 +12174,8 @@ try {
                     << " regional_vram_replay=" << regional_vram_replay
                     << " lighting_result_reuse=" << lighting_result_reuse
                     << " solid_spans=" << solid_spans
-                    << " approximate_factors=" << approximate_factors
+                    << " approximate_factors=" << (approximate_factors || cop_street_renderer)
+                    << " neutral_white_eligible=" << approximate_factors
                     << " opaque_3d_seed=" << opaque_3d_seed
                     << " zero_brightness=" << zero_brightness
                     << " texture_range_hash_reuse=" << texture_range_hash_reuse
@@ -12079,6 +12188,7 @@ try {
                     << " golden_sun_display=" << golden_sun_display
                     << " draw_position_reuse=" << draw_position_reuse
                     << " ffiii_display=" << ffiii_display
+                    << " filter_unchanged_texture_blocks=" << cop_street_renderer
                     << " row_depth_rectangles=" << row_depth_rectangles
                     << " pinball_2d=" << pinball_2d
                     << " paired_a_cache=" << paired_a_cache
@@ -12144,6 +12254,7 @@ try {
             candidate->configure_draw_position_reuse(draw_position_reuse);
             candidate->configure_pinball_2d(pinball_2d);
             candidate->configure_row_depth_rectangles(row_depth_rectangles);
+            candidate->configure_cop_street_renderer(cop_street_renderer);
             const bool initialized = candidate->initialize(profile_session);
             if (memory_path == "/dev/mem") {
                 // Keep ordered intake/readbacks off replay's busy CPU1 queue.

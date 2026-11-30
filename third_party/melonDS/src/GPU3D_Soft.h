@@ -319,28 +319,62 @@ inline constexpr u32 NDS4MiSTerRenderPlainUntexturedPixel(
 NDS4MiSTerNormalizePerspectiveFactorWide(
     u32& factor, s32 denominator, s32& remainder) noexcept
 {
-    if (remainder >= denominator)
+    const s32 original = remainder;
+    const u32 divisor = static_cast<u32>(denominator);
+    const u32 magnitude = original < 0 ? 0u - static_cast<u32>(original) :
+                                        static_cast<u32>(original);
+    u32 quotient;
+    u32 residual;
+    // Most wide corrections in city scenes advance by two to seven units.
+    // Binary subtraction returns both the quotient and its exact remainder.
+    if (original >= 0 && (magnitude >> 3) < divisor)
     {
-        const u32 correction = NDS4MiSTerDivideFactorDeltaExact(
-            static_cast<u32>(remainder),
-            static_cast<u32>(denominator));
-        factor += correction;
-        remainder -= static_cast<s32>(
-            correction * static_cast<u32>(denominator));
+        residual = magnitude;
+        quotient = 0;
+        if ((residual >> 2) >= divisor)
+        {
+            residual -= divisor * 4;
+            quotient += 4;
+        }
+        if ((residual >> 1) >= divisor)
+        {
+            residual -= divisor * 2;
+            quotient += 2;
+        }
+        if (residual >= divisor)
+        {
+            residual -= divisor;
+            ++quotient;
+        }
+    }
+    else
+    {
+        // Clipping can produce a correction exceeding the reciprocal table's
+        // proven quotient range. Keep that uncommon case exact as well.
+        quotient = (magnitude >> 8) < divisor ?
+            NDS4MiSTerDivideFactorDeltaExact(magnitude, divisor) :
+            magnitude / divisor;
+        residual = magnitude - quotient * divisor;
+    }
+    if (original >= 0)
+    {
+        factor += quotient;
+        remainder = static_cast<s32>(residual);
         return;
     }
-
-    const u32 magnitude = static_cast<u32>(
-        -static_cast<s64>(remainder));
-    u32 correction = NDS4MiSTerDivideFactorDeltaExact(
-        magnitude, static_cast<u32>(denominator));
-    if (correction * static_cast<u32>(denominator) < magnitude)
-        ++correction;
-    correction = std::min(correction, factor);
-    factor -= correction;
-    remainder = static_cast<s32>(
-        static_cast<s64>(remainder) +
-        static_cast<s64>(correction) * denominator);
+    const u32 steps = quotient + (residual != 0);
+    if (steps <= factor)
+    {
+        factor -= steps;
+        remainder = residual ? static_cast<s32>(divisor - residual) : 0;
+    }
+    else
+    {
+        // Clamping at zero can leave a negative remainder.
+        remainder = static_cast<s32>(static_cast<s64>(original) +
+                                     static_cast<s64>(factor) * denominator);
+        factor = 0;
+    }
 }
 
 inline constexpr bool
@@ -910,21 +944,23 @@ NDS4MiSTerCachedPixelHasLowerLayer(
 [[gnu::always_inline]] inline uint32x4_t NDS4MiSTerBlendGrayPixels4(
     uint32x4_t gray, uint32x4_t destination, u32 alpha) noexcept
 {
-    const uint32x4_t destinationAlpha = vshrq_n_u32(destination, 24);
-    const uint32x4_t sourceWeight = vmulq_n_u32(gray, alpha + 1);
-    const uint32x4_t redBlue = vaddq_u32(
-        vmulq_n_u32(vandq_u32(destination, vdupq_n_u32(0x003F003F)), 31 - alpha),
-        vmulq_n_u32(sourceWeight, 0x00010001));
-    const uint32x4_t green = vaddq_u32(
-        vmulq_n_u32(vandq_u32(vshrq_n_u32(destination, 8), vdupq_n_u32(63)), 31 - alpha),
-        sourceWeight);
-    const uint32x4_t blended = vorrq_u32(
-        vorrq_u32(vandq_u32(vshrq_n_u32(redBlue, 5), vdupq_n_u32(0x003F003F)),
-                   vshlq_n_u32(vshrq_n_u32(green, 5), 8)),
-        vshlq_n_u32(vmaxq_u32(destinationAlpha, vdupq_n_u32(alpha)), 24));
-    const uint32x4_t source = vorrq_u32(vmulq_n_u32(gray, 0x010101),
-                                       vdupq_n_u32(alpha << 24));
-    return vbslq_u32(vceqq_u32(destinationAlpha, vdupq_n_u32(0)), source, blended);
+    // Each RGBA byte is an independent lane. RGB products fit in 11 bits.
+    // Replicating gray keeps each pixel contiguous through the widening MAC.
+    const uint32x4_t rgb = vmulq_n_u32(gray, 0x00010101u);
+    const uint8x16_t src = vreinterpretq_u8_u32(rgb);
+    const uint8x16_t dst = vandq_u8(vreinterpretq_u8_u32(destination), vdupq_n_u8(63));
+    const uint8x8_t sw = vdup_n_u8(alpha + 1);
+    const uint8x8_t dw = vdup_n_u8(31 - alpha);
+    const auto mix = [&](uint8x8_t s, uint8x8_t d) {
+        return vshrn_n_u16(vmlal_u8(vmull_u8(s, sw), d, dw), 5);
+    };
+    const uint8x16_t mixed = vcombine_u8(mix(vget_low_u8(src), vget_low_u8(dst)),
+                                         mix(vget_high_u8(src), vget_high_u8(dst)));
+    const uint32x4_t dstAlpha = vandq_u32(destination, vdupq_n_u32(0xFF000000u));
+    const uint32x4_t color = vbslq_u32(vceqq_u32(dstAlpha, vdupq_n_u32(0)),
+                                      rgb, vreinterpretq_u32_u8(mixed));
+    return vorrq_u32(vandq_u32(color, vdupq_n_u32(0x00FFFFFFu)),
+                     vmaxq_u32(dstAlpha, vdupq_n_u32(alpha << 24)));
 }
 #endif
 
@@ -2371,6 +2407,7 @@ private:
             bool FlatRectangle;
             bool PreparedRectangle;
             bool GrayRectangle;
+            u8 TileRunLength;
         };
 
         Polygon* PolyData;
@@ -2382,8 +2419,13 @@ private:
         Slope<1> SlopeR;
         s32 XL, XR;
         u32 CurVL, CurVR;
-        u32 NextVL, NextVR;
+        // Clipped polygons have at most ten vertices. Signed indices preserve
+        // the temporary -1 used when walking backwards around the polygon.
+        s16 NextVL, NextVR;
+        s32 NextEdgeY;
         s32 RectangleStepS, RectangleStepT;
+        const u32* TileFirstRow;
+        s32 TileRowStride;
 
     };
 
@@ -2448,6 +2490,15 @@ private:
     // clear only has to restore spans which the previous raster/final pass
     // could have changed.  Clear-image mode and any clear-state transition
     // deliberately fall back to the original full-buffer path.
+    struct PendingClearSpan {
+        u16 first, end;
+    };
+    PendingClearSpan PendingClearRows[VisibleScanlines] {};
+    bool ClearAtRaster = false;
+    u32 RasterClearColor = 0;
+    u32 RasterClearDepth = 0;
+    u32 RasterClearAttr = 0;
+    void ClearRasterRow(s32 y, s32 clipStartX, s32 clipEndX);
     bool SparseClearEnabled = true;
     bool SparseClearStateValid = false;
     u32 SparseClearAttr1 = 0;
@@ -2538,6 +2589,8 @@ private:
         RendererPolygon* rp, s32 y, s32 firstX, s32 endX,
         Interpolator<0>::SpanInterpolator& spanAttributes);
     void PlotTranslucentPixel(u32 pixeladdr, u32 color, u32 z, u32 polyattr, u32 shadow);
+    void AdvancePolygonEdges(RendererPolygon* rp, s32 y) const;
+    static void SetNextEdgeY(RendererPolygon* rp);
     void SetupPolygonLeftEdge(RendererPolygon* rp, s32 y) const;
     void SetupPolygonRightEdge(RendererPolygon* rp, s32 y) const;
     void SetupPolygon(
@@ -2592,7 +2645,15 @@ private:
     void RenderPolygonsDualCore(bool threaded, Polygon** polygons, int npolys,
         bool overlapClear = false);
     void FinalPassRows(s32 firstLine, s32 endLine, bool antiAliasOnly);
-    int SetupRenderPolygons(Polygon** polygons, int npolys);
+    int SetupRenderPolygons(Polygon** polygons, int npolys, bool clearedFrame = false);
+#if defined(__ARM_NEON)
+    void PrepareTileRuns(int count, bool findOverlay);
+    void PrepareFrontOverlay(int index);
+    const Polygon* FrontOverlay = nullptr;
+    s32 FrontOverlayRiskFirst = 0, FrontOverlayRiskEnd = 0;
+    template<bool FrontFacing, bool Reverse>
+    void DrawTileRun(const RendererPolygon* first, int index, s32 y);
+#endif
     u64 RenderScanlineBand(
         s32 firstLine, s32 endLine, RendererPolygon* polygonList,
         u32* activePolygonMask, bool& prevIsShadowMask,
@@ -2812,5 +2873,13 @@ private:
     bool NeutralWhite = false;
     int NeutralWhiteOverride = -1;
     int ApproximateFactorsOverride = -1;
+#if defined(__ARM_NEON)
+    struct TileSource {
+        const u32* FirstRow;
+        s32 RowStride;
+    };
+    // Both raster workers read these contiguous descriptors after setup.
+    TileSource TileSources[MaxRendererPolygons];
+#endif
 };
 }

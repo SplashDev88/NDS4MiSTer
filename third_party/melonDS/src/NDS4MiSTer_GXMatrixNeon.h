@@ -24,7 +24,8 @@ inline int32x4_t dot3(int32x4_t a, int32x4_t b, int32x4_t c,
     return vcombine_s32(vshrn_n_s64(lo, 12), vshrn_n_s64(hi, 12));
 }
 
-inline void mult4x4(std::int32_t* m, const std::int32_t* s) {
+inline void mult4x4_to(std::int32_t* output, const std::int32_t* m,
+                       const std::int32_t* s) {
     const auto a = vld1q_s32(m), b = vld1q_s32(m+4);
     const auto c = vld1q_s32(m+8), d = vld1q_s32(m+12);
     for (unsigned row=0; row<4; ++row) {
@@ -37,8 +38,12 @@ inline void mult4x4(std::int32_t* m, const std::int32_t* s) {
         hi = vmlal_n_s32(hi, vget_high_s32(c), p[2]);
         lo = vmlal_n_s32(lo, vget_low_s32(d), p[3]);
         hi = vmlal_n_s32(hi, vget_high_s32(d), p[3]);
-        vst1q_s32(m+4*row, vcombine_s32(vshrn_n_s64(lo,12), vshrn_n_s64(hi,12)));
+        vst1q_s32(output+4*row, vcombine_s32(vshrn_n_s64(lo,12), vshrn_n_s64(hi,12)));
     }
+}
+
+inline void mult4x4(std::int32_t* m, const std::int32_t* s) {
+    mult4x4_to(m, m, s);
 }
 
 inline void mult4x3(std::int32_t* m, const std::int32_t* s) {

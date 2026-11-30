@@ -25,17 +25,26 @@ template<typename... T> void Log(LogLevel,const char*,T...) { std::abort(); }
 ref=code.replace('MaxClipVertices = 10','MaxClipVertices = 256')
 ref=ref.replace('nverts = c; c = clipstart;', 'peak = std::max(peak, c); nverts = c; c = clipstart;')
 ref=ref.replace('    return c;', '    peak = std::max(peak, c); return c;')
+# Keep the reference independent of the optimized shared reciprocal. This also
+# checks real ClipSegment attribute interpolation through successive planes.
+oracle='''class NDS4MiSTerGXClipDivider {
+    s32 denominator;
+public:
+    explicit NDS4MiSTerGXClipDivider(s32 d) : denominator(d) {}
+    s32 divide(s64 n) const { return static_cast<s32>(n / denominator); }
+};
+'''
 for name,subject in [('fixed',code),('negative',code.replace(' && c < MaxClipVertices','').replace('else if (c < MaxClipVertices)','else'))]:
- text=prefix+'namespace tested {\n'+stub+subject+'}\nnamespace unbounded {\n'+stub+'static int peak=0;\n'+ref+'}\n'
+ text=prefix+'namespace tested {\n'+stub+subject+'}\nnamespace unbounded {\n'+stub+oracle+'static int peak=0;\n'+ref+'}\n'
  (o/(name+'.h')).write_text(text)
 PY
 cp "$tmp/fixed.h" "$tmp/clip_under_test.h"
-c++ -std=c++17 -O2 -fwrapv -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-braces -I"$tmp" -I"$repo/third_party/melonDS/src" "$repo/tools/test_gx_clip_capacity.cpp" -o "$tmp/test"
+c++ -DNDS4MISTER_FORCE_GX_SHARED_EXPONENT -std=c++17 -O2 -fwrapv -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-braces -I"$tmp" -I"$repo/third_party/melonDS/src" "$repo/tools/test_gx_clip_capacity.cpp" -o "$tmp/test"
 "$tmp/test"
-c++ -std=c++17 -O1 -g -fwrapv -fno-omit-frame-pointer -fsanitize=address,undefined -I"$tmp" -I"$repo/third_party/melonDS/src" "$repo/tools/test_gx_clip_capacity.cpp" -o "$tmp/test"
+c++ -DNDS4MISTER_FORCE_GX_SHARED_EXPONENT -std=c++17 -O1 -g -fwrapv -fno-omit-frame-pointer -fsanitize=address,undefined -I"$tmp" -I"$repo/third_party/melonDS/src" "$repo/tools/test_gx_clip_capacity.cpp" -o "$tmp/test"
 ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$tmp/test"
 cp "$tmp/negative.h" "$tmp/clip_under_test.h"
-c++ -std=c++17 -O1 -g -fwrapv -fno-omit-frame-pointer -fsanitize=address -I"$tmp" -I"$repo/third_party/melonDS/src" "$repo/tools/test_gx_clip_capacity.cpp" -o "$tmp/negative"
+c++ -DNDS4MISTER_FORCE_GX_SHARED_EXPONENT -std=c++17 -O1 -g -fwrapv -fno-omit-frame-pointer -fsanitize=address -I"$tmp" -I"$repo/third_party/melonDS/src" "$repo/tools/test_gx_clip_capacity.cpp" -o "$tmp/negative"
 if ASAN_OPTIONS=detect_leaks=0 "$tmp/negative" > "$tmp/negative.log" 2>&1; then
  echo 'FAIL: unbounded clipper negative control survived';exit 1
 fi

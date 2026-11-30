@@ -549,7 +549,7 @@ class Host {
     full_status[0] = status;
     atomicFile(fs::path(kit) / "NDS_v1.CFG", full_status.data(),
                sizeof(full_status));
-    const std::string touch_config = "NDS-TouchRotation-v1\n" +
+    const std::string touch_config = "NDS-TouchRotation-v2\n" +
         std::string(TOUCH_ROTATION_NAMES[unsigned(touch_rotation)]) + "\n";
     atomicFile(fs::path(kit) / "NDS_touch.cfg", touch_config.data(), touch_config.size());
     const std::string stick_config = "NDS-StickRange-v1\n" +
@@ -3169,10 +3169,17 @@ public:
       if (grid_contents == "NDS-PixelGrid-v1\n" + std::to_string(i) + "\n") pixel_grid = i;
     std::ifstream touch_config(fs::path(kit) / "NDS_touch.cfg");
     std::string touch_header, touch_value;
-    if (std::getline(touch_config, touch_header) && touch_header == "NDS-TouchRotation-v1" &&
+    if (std::getline(touch_config, touch_header) &&
+        (touch_header == "NDS-TouchRotation-v1" || touch_header == "NDS-TouchRotation-v2") &&
         std::getline(touch_config, touch_value))
       for (unsigned i = 0; i < 3; ++i)
-        if (touch_value == TOUCH_ROTATION_NAMES[i]) touch_rotation = TouchRotation(i);
+        if (touch_value == TOUCH_ROTATION_NAMES[i]) {
+          // v1 named the forward input transform. Preserve its effective
+          // movement under the corrected display-oriented labels, including
+          // users who saved the opposite-direction workaround. Save as v2
+          // only when requested; repeated loads must not flip it again.
+          touch_rotation = TouchRotation(touch_header == "NDS-TouchRotation-v1" && i ? 3 - i : i);
+        }
     std::ifstream stick_config(fs::path(kit) / "NDS_stick.cfg");
     const std::string stick_contents((std::istreambuf_iterator<char>(stick_config)),
                                      std::istreambuf_iterator<char>());

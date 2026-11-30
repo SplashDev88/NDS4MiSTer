@@ -153,7 +153,10 @@ private:
 #endif
     bool SeedOpaque3DLine();
     void DrawAboveOpaque3D(u32 line);
+    bool OmitSolidBackgroundUnderlay = false;
     bool StandardPaletteValid = false, StandardPaletteChecked = false;
+    const u64* StandardPaletteRevision = nullptr;
+    u64 CachedStandardPaletteRevision = 0;
     alignas(16) u16 StandardPaletteRaw[256] {};
     alignas(16) u32 StandardPaletteColors[256] {};
     const u32* GetStandardBGColors(const u16* palette);
