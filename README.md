@@ -16,7 +16,7 @@ Compatibility, speed and sound vary by game. Full speed is not guaranteed, and g
 * **Final Fantasy IV:** The opening airship animation runs a little faster.
 
 **Bug fixes**
-* **Touch rotation:** Touch input now follows Video Rotation in TATE mode games.
+* **Touch rotation:** Corrected the 90 CW and 90 CCW labels. For sideways games on an upright display, set Touch Rotation to match Video Rotation.
 
 See the [release notes](docs/RELEASE_NOTES_V105.md) for details.
 

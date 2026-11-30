@@ -3193,15 +3193,14 @@ template<bool FrontFacing>
             ColorBuffer[address] = color;
             AttrBuffer[address] = attr;
         };
+        // Fog survives only when both pixels enable it. Polygon ID and
+        // the other incoming attribute fields are constant across this span.
+        const uint32x4_t keepAttributes = vdupq_n_u32(
+            ~0x00FFE0F0u | (polyattr & (1u << 15)));
+        const uint32x4_t writeAttributes = vdupq_n_u32(
+            (polyattr & 0x60F0u) | ((polyattr >> 24) << 16) | (1u << 22));
         const auto overlayAttributes = [&](uint32x4_t destinationAttr) {
-            uint32x4_t attr = veorq_u32(destinationAttr, vandq_u32(
-                veorq_u32(destinationAttr, vdupq_n_u32(polyattr)),
-                vdupq_n_u32(0xE0F0)));
-            attr = vorrq_u32(vandq_u32(attr, vdupq_n_u32(0xFF00FFFF)),
-                vdupq_n_u32(((polyattr >> 24) << 16) | (1u << 22)));
-            attr = vandq_u32(attr, vorrq_u32(destinationAttr,
-                                            vdupq_n_u32(~(1u << 15))));
-            return attr;
+            return vorrq_u32(vandq_u32(destinationAttr, keepAttributes), writeAttributes);
         };
         s32 x = first;
         if (polygon == FrontOverlay && !FpgaEmitting && !LowerLayerBufferSize &&
