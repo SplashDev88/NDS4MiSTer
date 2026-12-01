@@ -17,3 +17,5 @@ jobs:
           fetch-depth: 0
       - name: Reject private data, ROMs, saves, binaries, and unsafe metadata
         run: python3 tools/audit_public_repo.py --self-test --tracked --history
+      - name: Test Downloader feed validation
+        run: python3 -m unittest discover -s tools -p 'test_*downloader*.py'

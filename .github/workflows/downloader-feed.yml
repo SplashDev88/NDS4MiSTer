@@ -1,0 +1,35 @@
+name: Update NDS Downloader feed
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nds-downloader-feed
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && !github.event.release.draft)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the current public source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+      - name: Test feed generation
+        run: python3 -m unittest discover -s tools -p 'test_*downloader*.py'
+      - name: Validate and stage the latest stable runtime
+        # Resolve latest here so delayed events for older releases cannot downgrade the feed.
+        run: >-
+          python3 tools/build_downloader_database.py --latest
+          --payload-dir "$RUNNER_TEMP/nds-feed/files"
+          --output "$RUNNER_TEMP/nds-feed/db.json"
+      - name: Publish the distribution branch
+        env:
+          NDS_FEED_STAGE: ${{ runner.temp }}/nds-feed
+        run: bash tools/publish_downloader_feed.sh
