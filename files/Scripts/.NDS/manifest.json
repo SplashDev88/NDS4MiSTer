@@ -1,0 +1,705 @@
+{
+  "automatic_movie_files": {
+    "Kickstart.sh": "f034ccdf9fa70d01f0cc0c43c23fe60d488c6483e2908500b0b55c725046d18e",
+    "NDS_Standalone.rbf": "0a6909e73f96d5f8503edc18f397019dd8e8fce4c93bf70738552a3d768983fa",
+    "auto_movies.py": "42c0a1a4b392e6a55326b779814603fbd3f6597e5ca93aeb68b412a227aa8e94",
+    "clock_control.py": "1ff17e6b13f0fa1013ef9a7e1325f27572049b5dccf4b77da081e03181aaa46f",
+    "defaults/NDS_speed.cfg": "3c46da5de7566e009d75baae736e970aae9f1ff75712febd4f5fe8bbe7665f52",
+    "fmv/guest/ff12_eu_wait_before_header.bin": "7dd3402fd228d06ce96aad96b389abace5b8c8fe6f235ba2e25f137aa66db99d",
+    "fmv/guest/ff12_jp_wait_before_header.bin": "734cab8c86699c68306bb7c17734a0b2d116058807012d246debaac7af61135e",
+    "fmv/guest/ff12_wait_before_header.bin": "bec94be04f5de2ec9e810a1b56e53bf97b56374e905a1e8848e531f4c0b43546",
+    "fmv/guest/ffiii_eu_wait_before_header.bin": "65f080dc63531427b28414bac6f84531ddae9dd20b1d69a2cfbeebe6d72ceee3",
+    "fmv/guest/ffiii_jp_wait_before_header.bin": "41c08947c0583c5bee7095017066f8c324ecc8258ed8312909b52077b77ccd13",
+    "fmv/guest/ffiii_us_wait_before_header.bin": "86ddc1750eff9714e39fec44130e799425e3ee0aed5b5be993fdcc30f167815c",
+    "fmv/guest/packed_chrono_video_color.bin": "51651d3cdf384c976aa4c0524249d1122157877f9444108a3b6e07e30560251e",
+    "fmv/guest/packed_nino_video_color.bin": "ee42706a6eba8a1d71f11c158a78294c0244d1c2540512b885c3a0de9ff5e6c2",
+    "fmv/guest/packed_nino_video_decode_j.bin": "148c17cd85d27e1c62058f1862ace0075abf67ca6d31ae899cae86265d3412de",
+    "fmv/guest/packed_sj_jp_color.bin": "be1e42438126d844f68a36776686262d17c2144a7f841d90434dd06b0cc10bda",
+    "fmv/guest/packed_video_color.bin": "17048b2ac7d7afd889a2c4cad3c1bd613a0a21621334ec1d708d074929971bf5",
+    "fmv/guest/packed_video_decode_j.bin": "04043ff89751ed5859ddf3a862106bc3063fbbd48f64aa704efcba6a2b9eafb3",
+    "fmv/guest/packed_vx_ecclesia_color.bin": "7f1370be83112707b8f815e71e457264be62c4d687348778e1786228ac0d8592",
+    "fmv/guest/packed_vx_ecclesia_decode.bin": "0a4aa90e01d5927fa4dd7ab7b2e9d56d05b668f1a5c7e4fb7a76a9ef87676c1f",
+    "fmv/guest/packed_vx_ff12_color.bin": "9f5deb473df1be4224ea2b4b9831eac32b0e792d38517d2eaf64cfd653d5681e",
+    "fmv/guest/packed_vx_ff12_decode.bin": "ba5c51bc818fac12e3baceba0ef36bc2cc7332457905fbe8e9f7b18e71e6b331",
+    "fmv/guest/packed_vx_ff12_jp_decode.bin": "e5ec21d43b00163c7e65977e5a228e0ac7153007953a6ae3b963962c114fbcd5",
+    "fmv/guest/packed_vx_ffiii_color.bin": "72ceac338238b479c3db11b9883a2468aade2dfd0523e4c9b2071c9575cfae74",
+    "fmv/guest/packed_vx_portrait_color.bin": "9033fee8a988ea1c8de3f83aa0b779916c0c4c9e3964a819ee29dbb6c765237a",
+    "fmv/guest/packed_vx_portrait_decode.bin": "67e55f4bd412f3be80376cc9094e7b3469302f950bb3da776c23abf6378fa54f",
+    "fmv/guest/packed_vx_portrait_jp1_decode.bin": "18128407d9c86c786d2028fca6422455cbfb4cfcae0d6e70aa6cb8c6d328a485",
+    "fmv/guest/packed_vx_sonic_color.bin": "7cf2f076adcbc9382d5dda199102405dd28fb34a2c5946d987b8aa33588a0641",
+    "fmv/guest/packed_vx_sonic_decode.bin": "4db8979ea85e4420696a9989725635e82b69d9578dfeb3442320053ccb93fbae",
+    "fmv/guest/portrait_eu_wait_before_header.bin": "ccecb7e45862e9969897e327fe9a4afb8046ec9c521631d91215ee432acd7080",
+    "fmv/guest/portrait_jp1_wait_before_header.bin": "be960a3cfa74a9c91f750736ac133cbbb08ab60940ef20f1c9e7eb9137bc0bf0",
+    "fmv/guest/portrait_jp_wait_before_header.bin": "bba90f45c9fbea30215eaa2e654bf5ff42b93a91a98f1e4f3890c66b81376cce",
+    "fmv/guest/portrait_us_wait_before_header.bin": "b9f6faa51fe22be59c3a035ada32f3f82d81894fa57d7376bff8cf03e6abbf08",
+    "fmv/guest/sj_jp_queue_rebase.bin": "cacc9d096f18a9ce401640d3f74d696ddd566ecd41dd5d989c3e8b0bb8455321",
+    "fmv/guest/sj_queue_rebase.bin": "6cfaf4a41cbd2ebe07c8f9ab0b083c07c46ad87dd0931e5fe0253a9f49ac6e40",
+    "fmv/guest_byte_patch.py": "ffcc08cc5e578eb232d1b5e12bcbcd12e8636e5bb842b0d1387cb4dd38eae86b",
+    "fmv/guest_catalog.json": "755b80d8b039d7bdab6479b8f684bb8d7bf3e64942d2504971d4f98fe0c4debe",
+    "fmv/hook_guard.py": "c7f77c0f4f1f398e8ef0e64bad17bff82a6f5f22f2e63d1da4229a9bb0b5d8cc",
+    "fmv/load_progress.py": "9502ada3f53bd2e2769deb77f5b1d8fc6f954c25c6b7c7e15d9a628babbbbc2d",
+    "fmv/ndspy/LICENSE": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b",
+    "fmv/ndspy/PROVENANCE.txt": "c0297983ac96ea933d05e8bbd9fd6a13ce3d5147bd362ebb1a9e5f7fba77822d",
+    "fmv/ndspy/__init__.py": "c6590f5abcf63eac62339f2abb176d72d54f9ffe7e628044b548915149ca59ed",
+    "fmv/ndspy/_common.py": "85a6422ae23edc38f9a6016d9c8746adee5a76735f2d518abde139b748a5e08c",
+    "fmv/ndspy/_lzCommon.py": "0cf8c6f186a8fc44f0e657a5b4ca6c8f25c6ca9301b698fd7181f0782bd4b255",
+    "fmv/ndspy/code.py": "f9867fcca6a9c738b946ee4a57019dc80f3b1275c23c44e037dc16bfaba543e3",
+    "fmv/ndspy/codeCompression.py": "977513a94e20bee7d61b522764182c8e680dc48b3b4588d2fcbf5f4804d178a3",
+    "fmv/nsmb_hooks.json": "c9d648cf74be05f2d1dc96c764dc3fa9b5bce107c41ce2f3cddcea12885d385f",
+    "fmv/nsmb_runtime.py": "718a50f0c3949f9b42c6a018aef6cc5bb0f968fbca9ec34e70d9411fea3b5da6",
+    "fmv/nsmb_stream.py": "3605e79ea3df754ceafb5457c42b06bdc3bcd85cbd1a2b116bda7a7bad13701e",
+    "fmv/prepare.py": "873759a4c951fbeb444ffa4f2fb7cbb505b27fcffa5361e5726dc29b0348a038",
+    "fmv/prepared_cache.py": "4d0497e3b4a39f54d09467a17c91cfd5ddb02e3c16788e90174f3c48d44e674c",
+    "fmv/profiles.json": "3237cc696a2ed3be7969490f8b1ccaf62116c86b130f2f139c226618793d6f90",
+    "fmv/stream.py": "3c9304ee4aff9c2a6cea35b53011fdb39d81734009d33963c4f14713c70dc4a7",
+    "fmv/stream_load.py": "2d45fe7735c4646266a11dfd6775a7157a9b732c875bf4db372b247ba0e81263",
+    "install_layout.py": "cd1c009fdae0305ff50139a6495c4edfd76f00b34e01d2f1b9e246f2db54b4c5",
+    "nds_standalone_host": "3e0116553d5626c96dde6d44f41396c30e3d2b79098b9e2e4bc3e6feb692cde2",
+    "supervisor.py": "01102aa587180f601c463d6e9cd70652ef573bfe1bb2aac0d60cb99e00c4c684",
+    "support/modules/6.18.38-MiSTer/BUILD_PROVENANCE.json": "789485bc2b6d421cdca7b22d7eb6b000456b1b5b0167b598dd55e13571adf077",
+    "support/modules/6.18.38-MiSTer/nds_mem_wc.ko": "c613e032ff795422453178d58bc89f5c282f3681ef0c5ecf303cb39807f81fe3",
+    "support/modules/6.18.38-MiSTer/nds_mem_wc.ko.sha256": "bc43cd6142ed0ba3c3da07ef6349e63005db0da036320189e5f5e92b1d70e85e",
+    "support/nds_hybrid_3d_service": "f219f79c0c88ded5b2304304bd49cfc559b22ef4e5d4f355cea1b3af13a30409",
+    "support/nds_hybrid_3d_service.sha256": "993b5cab91274e593805ebfc4749543d21ee70f7d8edebc7e521c610b14bf0b2",
+    "support/nds_mem_wc.ko": "c3c67f88de36a853db7d4537ddce3202df6329a54b2600fa90b7104c803a7113",
+    "support/nds_mem_wc.ko.sha256": "3aec0972f8f23d9bd04acbea238daf3e6af344c5dae46c974df5cda400b44547",
+    "video_target.py": "bfead8ca386c0f4cd491d221c5e93b22fd6dd24d9aa0a70f877206c138ab18c3"
+  },
+  "automatic_movie_scope": "24 exact registered movie identities, including accelerated original movie decoding for Final Fantasy III USA, Europe and Japan revision 0.",
+  "base_manifest_sha256": "30cfdb87bed065c63ac8aa39a361e86a33467c0a2e80227d945b54bada721afb",
+  "base_source_revision": "da700786830d50d7e8a8e98b7eeb30da9fcb07dc",
+  "base_version": "v1.0.4",
+  "base_zip_sha256": "cba00f85c9dc18e0816f8af0e33f8e2639754e52679d796ea518a197c87d7f5c",
+  "compatibility": {
+    "dawn_no_touch_us_r0": "Verified existing automatic policies and guarded movie patches; boss seal sequence not exercised."
+  },
+  "core_sha256": "0a6909e73f96d5f8503edc18f397019dd8e8fce4c93bf70738552a3d768983fa",
+  "core_source_revision": "098030083e1ae8dab7c5fe110d4328325a1fd276",
+  "ecclesia_fmv_and_gameplay_variants": [
+    "YR9E0",
+    "YR9P0",
+    "YR9J0",
+    "YR9K0"
+  ],
+  "excluded_experiments": [
+    "cached edge spans v2",
+    "sparse 3D compositor",
+    "deliberate stall variants"
+  ],
+  "ffiii_audio_buffer_wait": {
+    "fix": "Reload audio-ring counters while waiting for free space; original soundtrack timing retained.",
+    "regions": [
+      "AFFE0",
+      "AFFP0",
+      "AFFJ0"
+    ],
+    "source_revision": "bbaa2628c406f3a6f8f04a900b106fc7484cab69"
+  },
+  "ffiii_audio_reserve": {
+    "behavior": "Use the existing video-skip path earlier during movie rendering load; original audio decoder, ring capacity and clock retained.",
+    "frames": 6,
+    "previous_frames": 3
+  },
+  "ffiii_movie_decoding": {
+    "opening_source_fps": 12,
+    "original_audio_decoder_and_timing_preserved": true,
+    "original_movie_and_audio_payloads_preserved": true,
+    "regions": [
+      "AFFE0",
+      "AFFP0",
+      "AFFJ0"
+    ]
+  },
+  "fpga_source_revision": "098030083e1ae8dab7c5fe110d4328325a1fd276",
+  "full_cartridge_support": {
+    "ddr_bytes": 486539264,
+    "hardware_verified": true,
+    "maximum_bytes": 536870912,
+    "original_rom_preserved": true,
+    "sdram_tail_bytes": 50331648
+  },
+  "graphics_defaults": {
+    "anti_aliasing": "Off",
+    "resolution": "Native 256x192"
+  },
+  "graphics_options": {
+    "anti_aliasing": "Display options: On/Off",
+    "persistence": "System > Save settings",
+    "reduced_resolution": "Experimental optional modes; excluded from reported gains"
+  },
+  "gta_compressed_palette_dependency": {
+    "cpu_reduction_percent": 5.675193167557968,
+    "measurement_scope": "60 consecutive saved driving GPU states; persistent cache, net512-byte VRAM changes;885 renders per mode on physical Cortex-A9. Not a live dirty-write trace or measured gameplay FPS gain.",
+    "output_exact_in_tests": true,
+    "performance_measurements_region": "USA; retained earlier results, no new regional FPS claim",
+    "policy": "Track the palette bytes actually read by compressed texture decoding; retain texture and auxiliary-selector dependencies.",
+    "qualified_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "validation": "GTA_PALETTE_VALIDATION.json"
+  },
+  "gta_perspective_factors": {
+    "cpu_reduction_percent": 5.929672640223382,
+    "lighting_cache_enabled": false,
+    "measurement_scope": "Twelve saved driving GPU states on physical Cortex-A9, Native AA Off; full render CPU time. No measured gameplay FPS gain claimed.",
+    "performance_measurements_region": "USA; retained earlier results, no new regional FPS claim",
+    "policy": "Existing bounded perspective-factor approximation and exact neutral-white shortcut; AA-off eligible spans only; exact fallback otherwise.",
+    "qualified_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "validation": "GTA_PERSPECTIVE_VALIDATION.json"
+  },
+  "gta_regional_coverage": {
+    "catalog_source": "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Nintendo%20-%20Nintendo%20DS.dat",
+    "catalogued_retail_entries": 3,
+    "identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "performance_measurements_region": "USA; no new regional FPS claim",
+    "scope": "All three entries in the checked retail catalog; unrecognized revisions and modified headers retain the prior renderer paths.",
+    "separate_revisions_found": false,
+    "validation": "GTA_REGIONAL_VALIDATION.json"
+  },
+  "gta_texture_constants": {
+    "cpu_reduction_percent": 0.5779442679389568,
+    "measurement_scope": "60 consecutive saved driving GPU states; persistent cache, net512-byte VRAM changes;885 renders per mode on physical Cortex-A9. Not a live dirty-write trace or measured gameplay FPS gain.",
+    "output_exact_in_tests": true,
+    "performance_measurements_region": "USA; retained earlier results, no new regional FPS claim",
+    "policy": "Prepare repeated texture addressing constants once per span inside the existing qualified GTA perspective path. All other wrap modes retain their original lookup.",
+    "qualified_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "validation": "GTA_TEXTURE_CONSTANTS_VALIDATION.json"
+  },
+  "gta_texture_opacity": {
+    "cpu_reduction_percent": 1.6507046762195832,
+    "measurement_scope": "60 consecutive saved driving GPU states; persistent cache, net512-byte VRAM changes;885 renders per mode on physical Cortex-A9. Not a live dirty-write trace or measured gameplay FPS gain.",
+    "output_exact_in_tests": true,
+    "performance_measurements_region": "USA; retained earlier results, no new regional FPS claim",
+    "policy": "Track whether every decoded texel is opaque; skip redundant four-pixel opacity reductions only when proven opaque. Default off outside the exact GTA retail profiles.",
+    "qualified_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "validation": "GTA_OPACITY_VALIDATION.json"
+  },
+  "guest_catalog_sha256": "755b80d8b039d7bdab6479b8f684bb8d7bf3e64942d2504971d4f98fe0c4debe",
+  "guest_catalog_source_revision": "45e7aee7b0062cbd36503cb527210d4a6f3122b9",
+  "guest_optimization_variants": [
+    "AFFE0",
+    "AFFJ0",
+    "AFFP0",
+    "BDUE0",
+    "BO5E0",
+    "CLJE0",
+    "CPUD0",
+    "CPUE0",
+    "CPUE1",
+    "CPUF0",
+    "CPUI0",
+    "CPUJ0",
+    "CPUK0",
+    "CPUS0",
+    "IPGD0",
+    "IPGE0",
+    "IPGF0",
+    "IPGI0",
+    "IPGJ0",
+    "IPGK0",
+    "IPGS0",
+    "IPKD0",
+    "IPKE0",
+    "IPKF0",
+    "IPKI0",
+    "IPKJ0",
+    "IPKK0",
+    "IPKS0",
+    "YF4E0"
+  ],
+  "hardware_qualified_components": [
+    "v1.0.4 FPGA",
+    "Dawn gameplay renderer on USA, Europe, Japan Rev 1 and USA No Touch"
+  ],
+  "helper_sha256": "f219f79c0c88ded5b2304304bd49cfc559b22ef4e5d4f355cea1b3af13a30409",
+  "host_sha256": "3e0116553d5626c96dde6d44f41396c30e3d2b79098b9e2e4bc3e6feb692cde2",
+  "host_source_revision": "45e7aee7b0062cbd36503cb527210d4a6f3122b9",
+  "hps_clock_khz": 1000000,
+  "input_mapping_fix": "Device-local release gates and Xbox unsigned trigger startup neutral; affected Elite Series 2 user confirmed working.",
+  "installation_scope": "Permanent Scripts/NDS.sh and Scripts/.NDS; standard saves/NDS",
+  "kernel_module_sha256": {
+    "5.15.1-MiSTer": "c3c67f88de36a853db7d4537ddce3202df6329a54b2600fa90b7104c803a7113",
+    "6.18.38-MiSTer": "c613e032ff795422453178d58bc89f5c282f3681ef0c5ecf303cb39807f81fe3"
+  },
+  "known_issues": [
+    "Slowdowns, stutter, audio hitches and graphical glitches remain possible"
+  ],
+  "launcher_sha256": "10bb4028e9b7adf824342762e20c0cecc7ca72307db408d128494c877eb37fa9",
+  "menu_version": "v1.0.5",
+  "name": "NDS4MiSTer v1.0.5",
+  "nino_story_variants": [
+    "NINO",
+    "NINO_EN10"
+  ],
+  "nsmb_regions": [
+    "A2DE",
+    "A2DP",
+    "A2DJ",
+    "A2DK"
+  ],
+  "package_revision": 34,
+  "packager_sha256": "59f1f3846fbf1843f66b274971170033df43d740ce7a1cd357d0b03f7c5c102a",
+  "packaging_source_revision": "45e7aee7b0062cbd36503cb527210d4a6f3122b9",
+  "pixel_grid": {
+    "default": "Off",
+    "dsp_blocks": 3,
+    "integer_scales": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "menu": "Display options > Pixel Grid",
+    "modes": [
+      "1280x720",
+      "1920x1080"
+    ],
+    "persistence": "System > Save settings",
+    "pipeline_cycles": 4,
+    "ram_blocks": 0,
+    "values": [
+      "Off",
+      "Light",
+      "Medium",
+      "Strong"
+    ]
+  },
+  "portrait_fmv_variants": [
+    "ACBE0",
+    "ACBP0",
+    "ACBJ0",
+    "ACBJ1"
+  ],
+  "prepared_cache_budget_bytes": 2147483648,
+  "publication_authorized": false,
+  "published": false,
+  "qualification_sha256": "e3e04d50c8781ef0d0d783c6ed89a70aefd82c56d134a9321cfc09d4bbe24244",
+  "qualified_test_archive_sha256": "ddd5858ec7d29ab704671fdfc7208a1f4cb372a12269fc6a77b5a1d5c612175d",
+  "qualified_test_host_sha256": "3218f99c0553c6b2a6a19aa8ab1f7327e2c892ff4b1d166e7125d95e8450f64f",
+  "release_channel": "release-candidate",
+  "release_defaults": "defaults/NDS_speed.cfg; user preferences override it",
+  "release_host_change": "Menu label updated to v1.0.5 on the qualified host.",
+  "release_performance_preset_included": true,
+  "remote_kit": "/media/fat/Scripts/.NDS",
+  "renderer_source_revision": "45e7aee7b0062cbd36503cb527210d4a6f3122b9",
+  "required_firmware_capability": 21504,
+  "resident_evil_background_raster": {
+    "behavior": "Exact existing rectangle raster and horizontal texture sampling paths. Native resolution, original guest timing and exact perspective math.",
+    "qualified_identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "saved_frame_cpu_reduction_percent": {
+      "first_combat_maximum": 14.6209,
+      "first_combat_minimum": 11.9926,
+      "maximum": 17.6798,
+      "minimum": 9.3572
+    },
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "resident_evil_background_rows": {
+    "behavior": "Exact fixed-background3D row reuse, with moving-model spans redrawn normally. Native resolution, AAOff. Texture writes, effects, shadows, reset and cancellation conservatively invalidate reuse. Existing FPGA/software choices retained.",
+    "comparison_baseline": "beta8 renderer paths with new row cache disabled",
+    "qualified_identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "saved_combat_sequence_cpu_reduction_percent": 5.469993950554663,
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "resident_evil_background_spans": {
+    "behavior": "Exact partial-row reuse using ordered unchanged background polygons and conservative old/current dirty spans. Native resolution, AA off. Texture writes, effects, shadows, reset and cancellation invalidate reuse. Existing FPGA/software admission retained.",
+    "comparison_baseline": "beta9 whole-row background reuse",
+    "qualified_identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "saved_combat_sequence_cpu_reduction_percent": 1.9459251454167048,
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "resident_evil_paired_a_cache": {
+    "behavior": "Reuse only proven-equal current 2D/3D composition rows. No future-row waits, resolution reduction or guest timing changes.",
+    "kernel_cpu_reduction_percent": 16.7793,
+    "qualified_identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "resident_evil_regional_coverage": {
+    "catalogued_retail_entries": 3,
+    "identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "performance_measurements_region": "USA; regional port does not claim an additional FPS gain",
+    "scope": "All three entries in checked No-Intro metadata; unrecognized revisions remain disabled.",
+    "separate_revisions_found": false,
+    "validation": "RESIDENT_EVIL_REGIONAL_VALIDATION.json"
+  },
+  "runtime_environment": {
+    "NDS4MISTER_ADAPTIVE_RASTER_SPLIT": "1",
+    "NDS4MISTER_APPROX_FACTORS": "auto",
+    "NDS4MISTER_BLACK_EVENT_TRACE": "0",
+    "NDS4MISTER_DIRECT_PLANE_PUBLICATION": "1",
+    "NDS4MISTER_DUAL_CORE_3D": "1",
+    "NDS4MISTER_FPGA3D": "1",
+    "NDS4MISTER_FPGA3D_ALL_SUPPORTED": "0",
+    "NDS4MISTER_FPGA3D_FAST_COMMANDS": "0",
+    "NDS4MISTER_FPGA3D_HASH_TEXTURES": "0",
+    "NDS4MISTER_FPGA3D_PACKED_TEXTURES": "1",
+    "NDS4MISTER_FPGA3D_PREPARED_TEXTURES": "0",
+    "NDS4MISTER_FPGA3D_PROFILE": "0",
+    "NDS4MISTER_FPGA3D_SEGMENTED": "0",
+    "NDS4MISTER_FPGA3D_TEXTURE_RESIDENCY": "0",
+    "NDS4MISTER_GX_MATRIX_PREFIX": "auto",
+    "NDS4MISTER_GX_QUERY_FAST_POLL": "1",
+    "NDS4MISTER_H3D_DIAGNOSTICS": "0",
+    "NDS4MISTER_H3D_DISABLE_WC": "0",
+    "NDS4MISTER_H3D_UPLOAD_SNAPSHOT": "1",
+    "NDS4MISTER_MATCHED_DISPLAY_FULL_RATE": "1",
+    "NDS4MISTER_MATCHED_DISPLAY_TEST": "1",
+    "NDS4MISTER_NEUTRAL_WHITE": "auto",
+    "NDS4MISTER_OPAQUE3D_SEED": "auto",
+    "NDS4MISTER_PACKET_NC": "0",
+    "NDS4MISTER_PARALLEL_CLEAR": "0",
+    "NDS4MISTER_PARALLEL_FINAL_PASS": "1",
+    "NDS4MISTER_RASTER_BAND_QUEUE": "1",
+    "NDS4MISTER_RASTER_X_PARTITION": "1",
+    "NDS4MISTER_SOLID_SPANS": "auto",
+    "NDS4MISTER_STANDALONE_CAUSAL_TRACE": "1",
+    "NDS4MISTER_STANDALONE_FRAME_SKIP": "off",
+    "NDS4MISTER_STANDALONE_LOW_TIMER_SLACK": "1",
+    "NDS4MISTER_STANDALONE_PACING_PACKETS": "16",
+    "NDS4MISTER_STANDALONE_PACING_TRACE": "1",
+    "NDS4MISTER_STANDALONE_QUERY_BURST": "0",
+    "NDS4MISTER_STANDALONE_QUERY_PRIORITY": "1",
+    "NDS4MISTER_STANDALONE_QUERY_SHORT_IDLE": "1",
+    "NDS4MISTER_STANDALONE_REUSE_3D": "1",
+    "NDS4MISTER_STANDALONE_UPLOAD_CPU0": "1",
+    "NDS4MISTER_TEXTURE_HISTORY": "1",
+    "NDS4MISTER_WEIGHTED_RASTER_BANDS": "1",
+    "NDS4MISTER_ZERO_BRIGHTNESS": "auto",
+    "NDS_GPU_AFFINE_PACKED_ROWS": "1",
+    "NDS_GPU_STANDARD_PALETTE_CACHE": "1"
+  },
+  "runtime_source_revision": "45e7aee7b0062cbd36503cb527210d4a6f3122b9",
+  "save_padding_fix": "Accept verified erased padding without truncating existing saves.",
+  "settings_migration": "Automatic once from RC15, then RC14; existing .NDS files win",
+  "shared_saves": true,
+  "short_perspective_spans": {
+    "behavior": "Avoid entering four-pixel perspective kernels when the span contains fewer than four pixels; preserve existing scalar interpolation and shading.",
+    "comparison_baseline": "beta10 with identical background span reuse",
+    "saved_resident_evil_barry_scene_cpu_reduction_percent": 1.941262761337792,
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "source_revision": "45e7aee7b0062cbd36503cb527210d4a6f3122b9",
+  "static_timing_clean": false,
+  "supervisor_provenance": "Stable installation settings migration after package and owner validation.",
+  "supervisor_sha256": "01102aa587180f601c463d6e9cd70652ef573bfe1bb2aac0d60cb99e00c4c684",
+  "supervisor_source_revision": "45e7aee7b0062cbd36503cb527210d4a6f3122b9",
+  "tested_runtime_source_revision": "0041968f6aad51029380abe6e8426415a04521c3",
+  "touch_rotation_fix": {
+    "behavior": "Matching touch/display CW or CCW labels; v1 saved settings preserve effective movement; explicit saves write v2",
+    "source_commit": "85cb969"
+  },
+  "touchpad_fix": {
+    "base_host_sha256": "30c0f63f76a71ba517197bd18582ac1ecc2639e7ce80d728eb7fe325afa383f4",
+    "behavior": "Sony pointer/buttonpad absolute contact events converted to relative mouse; excluded from D-pad mapping",
+    "source_revision": "6e3ac37ca58f84be8d687fa8d437c99115c33ad6",
+    "validation": "sony-touchpad-fix-20261121"
+  },
+  "touchpad_sensitivity": {
+    "config": "NDS_touchpad.cfg",
+    "default": 100,
+    "menu": "First NDS menu: Display options, blank row, Right Stick Range, Touchpad Sensitivity",
+    "percentages": [
+      100,
+      125,
+      150,
+      200,
+      300,
+      400
+    ],
+    "source_revision": "4b00f47ac100a80320dff04d1f05644d542db779",
+    "validation": "sony-touchpad-menu-order-20261121"
+  },
+  "umk3_palette_decode": {
+    "automatic": true,
+    "comparison": "Kitana mirror match versus prior Scorpion opponent, separate bouts. Do not attribute the full observed difference to the decoder. Sustained60FPS not achieved.",
+    "exact_decoder_cases": 1536,
+    "exact_render_frames": 128,
+    "gameplay_faults": 0,
+    "minimum_texels": 512,
+    "native_cpu_decode_time_saved_percent_range": [
+      42.108,
+      82.539
+    ],
+    "observed_candidate_combat_fps": 49.39436935533137,
+    "performance_measurements_region": "USA; preserved prior results, no new regional FPS claim",
+    "preserved_beta3_combat_fps": 43.78252512599234,
+    "qualified_identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ]
+  },
+  "umk3_rectangle_sampling": {
+    "automatic": true,
+    "comparison": "Kitana versus Jade instead of prior Kitana mirror match, separate bouts. Full difference is not isolated code gain; sustained60FPS not achieved.",
+    "exact_render_frames": 584,
+    "gameplay_faults": 0,
+    "native_render_cost_saved_percent_range": [
+      6.07,
+      42.795
+    ],
+    "observed_candidate_combat_fps": 53.522289364792364,
+    "performance_measurements_region": "USA; preserved prior results, no new regional FPS claim",
+    "preserved_beta4_combat_fps": 49.39436935533137,
+    "qualified_identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ],
+    "signed_coordinate_checks": 3176460,
+    "table_budget_bytes": 65536
+  },
+  "umk3_regional_coverage": {
+    "catalogued_retail_entries": 2,
+    "hardware_validation": "See UMK3_REGIONAL_VALIDATION.json",
+    "identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ],
+    "separate_revisions_found": false
+  },
+  "umk3_sprite_raster": {
+    "automatic": true,
+    "comparison": "Same opponents and arena, separate bouts at Native/AA Off. Scene-specific result; sustained 60 FPS not achieved.",
+    "native_render_equivalence_frames": 512,
+    "observed_beta2_combat_fps": 41.50732832517251,
+    "observed_beta3_combat_fps": 43.78252512599234,
+    "observed_gain_percent": 5.48143398436951,
+    "performance_measurements_region": "USA; preserved prior results, no new regional FPS claim",
+    "qualified_identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ]
+  },
+  "umk3_texture_range_hash_reuse": {
+    "automatic": true,
+    "comparison": "Separate bouts, different opponents, same lava arena at Native/AA Off. Scene-specific result; sustained 60 FPS not achieved.",
+    "observed_combat_fps_baseline": 25.171425844776003,
+    "observed_combat_fps_candidate": 41.50732832517251,
+    "performance_measurements_region": "USA; preserved prior results, no new regional FPS claim",
+    "qualified_identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ]
+  },
+  "user_dumps_included": false,
+  "user_settings_included": false,
+  "validation_scope": "Dawn gameplay at native resolution with anti-aliasing off on two combat routes. Release startup and recovery are recorded separately.",
+  "version": "v1.0.5",
+  "video_setup": "Existing MiSTer.ini and user preferences retained; standard 720p/1080p HDMI required for grid",
+  "zero_density_fog": {
+    "cpu_reduction_percent": 12.927334154015725,
+    "measurement_scope": "60 consecutive saved driving GPU states; persistent cache, net512-byte VRAM changes;885 renders per mode on physical Cortex-A9. Not a live dirty-write trace or measured gameplay FPS gain.",
+    "output_exact_in_tests": true,
+    "policy": "Skip density interpolation and channel blending when all34 fog density entries are zero, preserving channel masks, lower-layer rules, damage bounds and antialiasing. Data-driven eligibility applies across titles/regions; nonzero fog is unchanged.",
+    "tested_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      }
+    ],
+    "validation": "ZERO_DENSITY_FOG_VALIDATION.json"
+  }
+}
