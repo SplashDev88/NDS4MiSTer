@@ -45,7 +45,19 @@ See the [release notes](docs/RELEASE_NOTES_V105.md) for details.
 
 Do not move the `.rbf` to `_Console`.
 
-**Upgrading:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.5 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
+### Install and update with Update All
+
+Append this section to `downloader.ini` at the SD card root, keeping your existing sections:
+
+```ini
+[nds4mister]
+db_url = https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/downloader/db.json
+filter = all
+```
+
+Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). This installs or updates the complete stable NDS package. ROMs, saves, button mappings and saved preferences are preserved. After it finishes, launch **Scripts → NDS.sh**. Keep `filter = all` so the entire runtime is installed. See [updater details and troubleshooting](docs/DOWNLOADER.md).
+
+**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.5 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 
 ---
 

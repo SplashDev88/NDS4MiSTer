@@ -231,8 +231,19 @@ def audit_history() -> list[str]:
     failures: list[str] = []
     commits = git("rev-list", "--all").decode().split()
     historical_paths: list[str] = []
+    # The orphan Downloader branch is a generated distribution, not source.
+    # Only its exclusive commits may contain the explicitly allowed runtime paths.
+    # HEAD ancestry always remains subject to the normal source restrictions.
+    distribution_refs = [ref for ref in ("refs/heads/downloader", "refs/remotes/origin/downloader")
+                         if git("rev-parse", "--verify", ref, check=False)]
+    distribution_commits = set(git("rev-list", *distribution_refs, "--not", "HEAD").decode().split()) if distribution_refs else set()
 
     for commit in commits:
+        if commit in distribution_commits:
+            for path in split_nul(git("ls-tree", "-r", "--name-only", "-z", commit)):
+                for problem in distribution_path_problems(path):
+                    failures.append(f"{commit[:12]}:{path}: {problem}")
+            continue
         historical_paths.extend(
             split_nul(git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", commit))
         )
@@ -284,6 +295,13 @@ def audit_history() -> list[str]:
     return failures
 
 
+def distribution_path_problems(path: str) -> list[str]:
+    from build_downloader_database import managed_path
+    if path == "db.json" or (path.startswith("files/") and managed_path(path[len("files/"):])):
+        return []
+    return ["unexpected path on generated Downloader branch"]
+
+
 def self_test() -> list[str]:
     failures: list[str] = []
 
@@ -296,6 +314,12 @@ def self_test() -> list[str]:
     require_problem("commercial ROM", path_problems("games/example.nds", 1024))
     require_problem("save file", path_problems("example.sav", 1024))
     require_problem("release archive", path_problems("release.zip", 1024))
+    require_problem("distribution binary in source", path_problems("files/Scripts/.NDS/NDS_Standalone.rbf", 1024))
+    require_problem("save on distribution branch", distribution_path_problems("files/saves/NDS/example.sav"))
+    require_problem("settings on distribution branch", distribution_path_problems("files/Scripts/.NDS/NDS.cfg"))
+    require_problem("extra source on distribution branch", distribution_path_problems("README.md"))
+    if distribution_path_problems("files/Scripts/.NDS/NDS_Standalone.rbf"):
+        failures.append("self-test rejected the distribution core path")
     require_problem("oversized file", path_problems("src/large.txt", MAX_TRACKED_BYTES + 1))
     require_problem("renamed executable", content_problems("src/data.txt", b"\x7fELFdata"))
     require_problem(

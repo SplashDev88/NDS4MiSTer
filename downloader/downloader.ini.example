@@ -1,0 +1,4 @@
+; Append this section to /media/fat/downloader.ini. Keep existing sections.
+[nds4mister]
+db_url = https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/downloader/db.json
+filter = all
