@@ -35,6 +35,22 @@ See the [release notes](docs/RELEASE_NOTES_V105.md) for details.
 
 ## Install
 
+### Option 1: Update All / Downloader (recommended)
+
+Append this section to `/media/fat/downloader.ini` at the SD card root, keeping your existing sections:
+
+```ini
+[nds4mister]
+db_url = https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/downloader/db.json
+filter = all
+```
+
+Run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). This installs or updates the complete stable NDS package. ROMs, saves, button mappings and saved preferences are preserved. Keep `filter = all` so the entire runtime is installed. See [updater details and troubleshooting](docs/DOWNLOADER.md).
+
+Put your games in `games/NDS/`. For CRTs or scalers, follow [Video setup](#video-setup); HDMI usually needs no changes. After installation finishes, launch **Scripts → NDS.sh**.
+
+### Option 2: Manual installation
+
 1. Download the [1.0.5 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.5/NDS4MiSTer_v1.0.5_Standalone.zip).
 2. Extract **everything** to the SD card root, merging folders. Include the hidden `Scripts/.NDS/` folder, because the core won't start without it.
 3. Put your games in `games/NDS/`.
@@ -45,17 +61,9 @@ See the [release notes](docs/RELEASE_NOTES_V105.md) for details.
 
 Do not move the `.rbf` to `_Console`.
 
-### Install and update with Update All
+### Upgrading
 
-Append this section to `downloader.ini` at the SD card root, keeping your existing sections:
-
-```ini
-[nds4mister]
-db_url = https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/downloader/db.json
-filter = all
-```
-
-Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). This installs or updates the complete stable NDS package. ROMs, saves, button mappings and saved preferences are preserved. After it finishes, launch **Scripts → NDS.sh**. Keep `filter = all` so the entire runtime is installed. See [updater details and troubleshooting](docs/DOWNLOADER.md).
+**Update All / Downloader (recommended):** keep the configuration above in `/media/fat/downloader.ini` (add it if you installed manually). Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). After it finishes, launch **Scripts → NDS.sh**.
 
 **Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.5 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 
