@@ -14,6 +14,19 @@ struct NDS4MiSTerGXViewportQuotients
     std::uint32_t Y;
 };
 
+// The culling normal is shifted in four-bit steps until all components fit
+// signed 32 bits. Bits above bit 30 that differ from the sign bit determine
+// the exact common shift; negative values need no absolute-value overflow.
+inline std::uint32_t NDS4MiSTerGXNormalShift(
+    std::int64_t x, std::int64_t y, std::int64_t z) noexcept
+{
+    const std::uint32_t spill =
+        (static_cast<std::uint32_t>(x >> 31) ^ static_cast<std::uint32_t>(x >> 63)) |
+        (static_cast<std::uint32_t>(y >> 31) ^ static_cast<std::uint32_t>(y >> 63)) |
+        (static_cast<std::uint32_t>(z >> 31) ^ static_cast<std::uint32_t>(z >> 63));
+    return spill ? (35u - static_cast<std::uint32_t>(__builtin_clz(spill))) & ~3u : 0u;
+}
+
 // Polygon W normalization rounds the widest vertex W up to a four-bit
 // boundary.  The original loop advanced one nibble at a time and compiled to
 // a variable shift plus several conditionals per step on Cortex-A9.  CLZ gives

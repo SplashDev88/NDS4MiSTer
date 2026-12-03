@@ -1,0 +1,19 @@
+# User-owned assets and derived captures never enter source history.
+private/
+runs/
+traces/
+build/
+*.nds
+*.srl
+*.sav
+*.dsv
+*.state
+*.gpu
+*.h3t
+*.gxtrace
+*.gxr
+*.gxr.gz
+*.fifo
+*.rgb666
+*.rgb6z
+*.wav

@@ -100,11 +100,15 @@ static void expectedQuarter(NDS& n) {
 }
 #ifndef NDS_ALTERNATE_ORACLE_LIBRARY
 int main() try {
-    unsigned layerCases=0, unusedLayerDifferences=0, singleLayerFrames=0;
+    unsigned layerCases=0, unusedLayerDifferences=0, singleLayerFrames=0, shadowSingleLayerFrames=0;
     for(unsigned scheduler:{0u,1u,3u})
     for(unsigned resolution=0;resolution<3;++resolution) {
         auto ref=make(scheduler,resolution!=0),test=make(scheduler,resolution!=0);
         soft(*ref).SingleLayerAAOff=false;
+        for (auto* n : {ref.get(),test.get()}) {
+            n->GPU.GPU3D.SetPairedTextureCoordinatesEnabled(true);
+            n->GPU.GPU3D.SetApproximateFactorsEnabled(true);
+        }
         soft(*ref).QuarterRequested=soft(*test).QuarterRequested=resolution==2;
         for(unsigned scenario=0;scenario<64;++scenario) {
             for(auto* n:{ref.get(),test.get()}) {
@@ -133,10 +137,14 @@ int main() try {
                                std::pair{a.AttrBuffer,b.AttrBuffer}})
                     require(!std::memcmp(pair.first,pair.second,a.BufferSize*4),"single-layer top/border differs");
                 const bool needsLower=b.AlternateRowsRequested || b.QuarterRequested ||
-                    (b.EffectiveDispCnt&16u) ||
-                    (scenario>=48 && scenario%16!=15);
+                    (b.EffectiveDispCnt&16u)
+#if !NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+                    || (scenario>=48 && scenario%16!=15)
+#endif
+                    ;
                 require((b.LowerLayerBufferSize!=0)==needsLower,"single-layer admission/fallback differs");
                 singleLayerFrames+=!b.LowerLayerBufferSize;
+                shadowSingleLayerFrames+=!b.LowerLayerBufferSize && scenario>=48 && scenario%16!=15;
                 unusedLayerDifferences+=!needsLower &&
                     std::memcmp(a.ColorBuffer+a.BufferSize,b.ColorBuffer+b.BufferSize,a.BufferSize*4)!=0;
                 ++layerCases;
@@ -144,7 +152,146 @@ int main() try {
         }
     }
     require(singleLayerFrames && unusedLayerDifferences,"single-layer oracle is vacuous");
-    std::printf("PASS single-layer visible oracle cases=%u admitted=%u unused_lower_changes=%u\n",layerCases,singleLayerFrames,unusedLayerDifferences);
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+    require(shadowSingleLayerFrames,"native shadow single-layer path not exercised");
+#else
+    require(!shadowSingleLayerFrames,"shadow single-layer path enabled without flag");
+#endif
+    std::printf("PASS single-layer visible oracle cases=%u admitted=%u shadow_admitted=%u unused_lower_changes=%u\n",layerCases,singleLayerFrames,shadowSingleLayerFrames,unusedLayerDifferences);
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+    unsigned visibleShadowPixels=0, shadowCases=0, scopedShadowAdmissions=0;
+    for (unsigned scheduler : {0u,1u,3u,4u}) {
+        auto ref=make(scheduler,false),test=make(scheduler,false),omitted=make(0,false);
+        soft(*ref).SingleLayerAAOff=false;
+        omitted->GPU.GPU3D.SetShadowOmissionEnabled(true);
+        // Include other-game, exact-MKDS and non-MKDS approximate policies.
+        // Only both policies together may remove the shadow backing layer.
+        for (unsigned policy=0;policy<4;++policy)
+        for (unsigned scenario=0;scenario<16;++scenario) {
+            for (auto* n : {ref.get(),test.get(),omitted.get()}) {
+                frame(*n,scenario|16384u);
+                auto& g=n->GPU.GPU3D;
+                g.SetPairedTextureCoordinatesEnabled(policy&1u);
+                g.SetApproximateFactorsEnabled(policy&2u);
+                require(g.NativeShadowSingleLayerEligible()==(policy==3),
+                        "native shadow cartridge policy intersection differs");
+                g.RenderNumPolygons=3;
+                g.RenderDispCnt=8u|((scenario&1u)?32u:0u);
+                g.RenderAlphaRef=0;
+                for (unsigned i=0;i<3;++i) {
+                    auto* p=g.RenderPolygonRAM[i];
+                    p->TexParam=0;
+                    p->IsShadowMask=i==1;p->IsShadow=i==2;
+                    p->Attr=0xc0u|((i==1?0u:i==0?1u:2u)<<24)|
+                        ((i==2?15u:31u)<<16)|(i?0x30u:0u);
+                    p->Translucent=i==2;
+                    p->WBuffer=scenario&2u;
+                    for(unsigned v=0;v<p->NumVertices;++v) {
+                        p->FinalW[v]=0x1000;
+                        // The front-facing shadow must pass strict LESS;
+                        // equal depth would make this visibility gate vacuous.
+                        p->FinalZ[v]=i==1?0x200000:i==2?0x080000:0x100000;
+                        if(scenario&4u)p->FinalZ[v]+=v*0x10000;
+                        for(unsigned c=0;c<3;++c)
+                            p->Vertices[v]->FinalColor[c]=(i==2?0:63)<<3;
+                    }
+                }
+                if(scenario&8u) {
+                    g.RenderDispCnt|=128u;g.RenderFogColor=0x100c4210;
+                    std::fill_n(g.RenderFogDensityTable,34,32);
+                    for(unsigned i=0;i<3;++i)g.RenderPolygonRAM[i]->Attr|=1u<<15;
+                }
+            }
+            render(*ref);render(*test);render(*omitted);compare(*ref,*test);
+            require(soft(*ref).LowerLayerBufferSize &&
+                    (!soft(*test).LowerLayerBufferSize)==(policy==3),
+                    "native shadow layer oracle missed control or candidate");
+            scopedShadowAdmissions+=!soft(*test).LowerLayerBufferSize;
+            if (policy!=3) {
+                auto& a=soft(*ref);auto& b=soft(*test);
+                for(auto pair:{std::pair{a.ColorBuffer,b.ColorBuffer},
+                               std::pair{a.DepthBuffer,b.DepthBuffer},
+                               std::pair{a.AttrBuffer,b.AttrBuffer}})
+                    require(!std::memcmp(pair.first+a.BufferSize,pair.second+b.BufferSize,
+                                         a.BufferSize*4),"excluded policy backing layer differs");
+            }
+            for(int y=0;y<192;++y)for(int x=0;x<256;++x)
+                visibleShadowPixels+=soft(*ref).GetLine(y)[x]!=soft(*omitted).GetLine(y)[x];
+            ++shadowCases;
+        }
+    }
+    require(visibleShadowPixels && scopedShadowAdmissions==64,
+            "native single-layer shadow oracle has no visible shadows or wrong scope");
+    std::printf("PASS retained shadow visible oracle cases=%u shadow_pixels=%u scoped_admitted=%u\n",
+                shadowCases,visibleShadowPixels,scopedShadowAdmissions);
+#endif
+#if NDS4MISTER_SHADOW_WEIGHTED_BANDS
+    unsigned bandCases=0, weightedShadowFrames=0, bandShadowPixels=0;
+    for (unsigned policy=0;policy<5;++policy)
+    for (bool unsafe : {false,true}) {
+        auto ref=make(0,false),test=make(3,false),omitted=make(0,false);
+        omitted->GPU.GPU3D.SetShadowOmissionEnabled(true);
+        for (unsigned hotTile : {0u,8u,15u}) {
+            for (auto* n : {ref.get(),test.get(),omitted.get()}) {
+                frame(*n,16384u);
+                auto& g=n->GPU.GPU3D;
+                // machine(true) enables the Castlevania integral/sprite
+                // profile, which intentionally disables the band queue.
+                // Recreate MKDS's actual profile before proving queue use.
+                g.SetIntegralTextureSpansEnabled(false);
+                g.SetSpriteRasterSpansEnabled(false);
+                g.SetPairedTextureCoordinatesEnabled(policy&1u || policy==4);
+                g.SetApproximateFactorsEnabled(policy&2u || policy==4);
+                g.RenderDispCnt=8u|(policy==4?16u:0u);
+                for (unsigned i=0;i<g.RenderNumPolygons;++i) {
+                    auto* p=g.RenderPolygonRAM[i];
+                    const bool mask=unsafe || i==1;
+                    p->TexParam=0;p->IsShadowMask=mask;
+                    p->IsShadow=!unsafe && i>=2;
+                    p->Translucent=p->IsShadow;
+                    p->Attr=0xc0u|((mask?0u:i==0?1u:2u)<<24)|
+                        ((p->IsShadow?15u:31u)<<16)|(i||unsafe?0x30u:0u);
+                    p->WBuffer=false;
+                    for(unsigned v=0;v<p->NumVertices;++v) {
+                        p->FinalZ[v]=mask?0x200000:p->IsShadow?0x080000:0x100000;
+                        p->FinalW[v]=0x1000;
+                        for(unsigned c=0;c<3;++c)
+                            p->Vertices[v]->FinalColor[c]=(p->IsShadow?0:63)<<3;
+                    }
+                }
+            }
+            // Deliberately skewed history proves actual variable cuts, not
+            // merely that the weighted option is enabled. Reuse live workers
+            // across frames and force delayed handoff via make(3,...).
+            auto& t=soft(*test);
+            std::fill_n(t.RasterTileHistory,t.RasterWorkTileCount,1u);
+            t.RasterTileHistory[hotTile]=100000;
+            t.RasterTileHistoryValid=true;
+            render(*ref);render(*test);render(*omitted);compare(*ref,*test);
+            auto& a=soft(*ref);
+            for(auto pair:{std::pair{a.ColorBuffer,t.ColorBuffer},
+                           std::pair{a.DepthBuffer,t.DepthBuffer},
+                           std::pair{a.AttrBuffer,t.AttrBuffer}})
+                require(!std::memcmp(pair.first+a.BufferSize,pair.second+t.BufferSize,
+                                     a.BufferSize*4),"weighted shadow backing layer differs");
+            const bool weighted=t.RasterBandBoundaries[1]!=48 ||
+                t.RasterBandBoundaries[2]!=96 || t.RasterBandBoundaries[3]!=144;
+            require(weighted==(policy==3 && !unsafe),
+                    "weighted shadow admission or unsafe fallback differs");
+            require(t.ParallelRasterBandQueueFrame_.load()==!unsafe,
+                    "weighted shadow gate bypassed unsafe ordering");
+            weightedShadowFrames+=weighted;
+            if (weighted)
+                for(int y=0;y<192;++y)for(int x=0;x<256;++x)
+                    bandShadowPixels+=a.GetLine(y)[x]!=soft(*omitted).GetLine(y)[x];
+            ++bandCases;
+        }
+    }
+    require(weightedShadowFrames==3 && bandShadowPixels,
+            "weighted shadow oracle is vacuous");
+    std::printf("PASS weighted shadow bands cases=%u admitted=%u shadow_pixels=%u\n",
+                bandCases,weightedShadowFrames,bandShadowPixels);
+#endif
     unsigned cases=0;
     for(unsigned scheduler=0;scheduler<5;++scheduler) {
         auto ref=make(0,false),test=make(scheduler,true);

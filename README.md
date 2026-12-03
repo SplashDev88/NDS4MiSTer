@@ -1,30 +1,41 @@
-# NDS4MiSTer — v1.0.5
+# NDS4MiSTer — v1.0.6
 
 Experimental Nintendo DS core for the MiSTer FPGA.
 
-[**Download 1.0.5**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.5/NDS4MiSTer_v1.0.5_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
+[**Download 1.0.6**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.6/NDS4MiSTer_v1.0.6_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
 
 Compatibility, speed and sound vary by game. Full speed is not guaranteed, and graphics-heavy scenes can slow down even in games that otherwise run well.
 
 **How it differs from other cores:** NDS4MiSTer is a hybrid core, similar to [DreamSTer](https://github.com/skmp/DreamSTer), and is launched from **Scripts** rather than a typical `.rbf` in the `_Console` directory. While you play, it temporarily takes over from the normal MiSTer menu, and it hands control back when you exit.
 
-## What's new in 1.0.5
+## What's new in 1.0.6
 
-**Speed optimizations**
-* **Castlevania: Dawn of Sorrow:** 27 → 52 FPS.
-* **COP: The Recruit:** 4 → 11 FPS. The game still runs very slowly.
-* **Final Fantasy IV:** The opening airship animation runs a little faster.
+- **Modest speed and performance optimizations:**
 
-**Bug fixes**
-* **Touch rotation:** Corrected the 90 CW and 90 CCW labels. For sideways games on an upright display, set Touch Rotation to match Video Rotation.
+  - Castlevania: Portrait of Ruin — **53.41 → 59.66 FPS**
+  - Castlevania: Order of Ecclesia — **56.25 → 59.66 FPS**
+  - New Super Mario Bros. — **35.92 → 41.58 FPS**
+  - Pokémon White, Bianca battle — **29.79 → 39.00 FPS**
+  - Last Window — **22.18 → 29.63 FPS**
+  - Devil Survivor — **20.24 → 26.58 FPS**
+  - Hotel Dusk — **17.18 → 21.27 FPS**
+  - Devil Survivor 2 — **23.41 → 25.57 FPS**
+  - Pokémon Conquest — **20.41 → 22.32 FPS**
+  - Rhythm Heaven — **35.46 → 37.15 FPS**
+  - GTA: Chinatown Wars — **17.91 → 19.42 FPS**
+  - Mario Kart DS — **21.00 → 21.16 FPS**
 
-See the [release notes](docs/RELEASE_NOTES_V105.md) for details.
+- Added **Downloader/update_all updater support** through a custom `downloader.ini` section.
+- Cleaned up the menu footer and corrected Reset Settings defaults.
+
+See the [release notes](docs/RELEASE_NOTES_V106.md) for details.
 
 ---
 
 ## What you need
 
 - MiSTer (DE10-Nano) with **128 MB SDRAM**. Other sizes may work but are untested at this time.
+- **MiSTer Linux 6.18.38-MiSTer** for the included ARM packet-input optimization.
 - **Uncompressed `.nds`** files. ZIPs are not supported.
 - A controller or keyboard.
 - A mouse or a controller with a right analog stick for touchscreen input. PS5 DualSense controllers work quite well.
@@ -47,11 +58,11 @@ filter = all
 
 Run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). This installs or updates the complete stable NDS package. ROMs, saves, button mappings and saved preferences are preserved. Keep `filter = all` so the entire runtime is installed. See [updater details and troubleshooting](docs/DOWNLOADER.md).
 
-Put your games in `games/NDS/`. For CRTs or scalers, follow [Video setup](#video-setup); HDMI usually needs no changes. After installation finishes, launch **Scripts → NDS.sh**.
+Put your games in `games/NDS/`. For CRTs or scalers, follow [Video setup](#video-setup); HDMI usually needs no changes. After installation finishes, reboot the MiSTer if Update All updated MiSTer or Linux, then launch **Scripts → NDS.sh**.
 
 ### Option 2: Manual installation
 
-1. Download the [1.0.5 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.5/NDS4MiSTer_v1.0.5_Standalone.zip).
+1. Download the [1.0.6 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.6/NDS4MiSTer_v1.0.6_Standalone.zip).
 2. Extract **everything** to the SD card root, merging folders. Include the hidden `Scripts/.NDS/` folder, because the core won't start without it.
 3. Put your games in `games/NDS/`.
 4. For CRTs or scalers, add an `[NDS]` section to `MiSTer.ini` at the **SD card root** (see [Video setup](#video-setup)). HDMI usually needs no changes; use the HDMI block below if you need to override global settings.
@@ -63,9 +74,9 @@ Do not move the `.rbf` to `_Console`.
 
 ### Upgrading
 
-**Update All / Downloader (recommended):** keep the configuration above in `/media/fat/downloader.ini` (add it if you installed manually). Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). After it finishes, launch **Scripts → NDS.sh**.
+**Update All / Downloader (recommended):** keep the configuration above in `/media/fat/downloader.ini` (add it if you installed manually). Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). After it finishes, reboot the MiSTer if MiSTer or Linux was updated, then launch **Scripts → NDS.sh**.
 
-**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.5 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
+**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.6 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 
 ---
 
@@ -121,25 +132,29 @@ Go to **System → Define NDS buttons** to assign **Screen Peek**, **Blow into M
 | DSi mode | ❌ |
 | Save states | ❌ Use in-game saves |
 
-### Game-specific speed optimizations
+### Game-specific optimizations
 
-These games have targeted speed optimizations:
+These games have targeted renderer or game-code profiles:
 
 - New Super Mario Bros.
 - Castlevania: Dawn of Sorrow, Portrait of Ruin and Order of Ecclesia
-- Final Fantasy III
+- C.O.P.: The Recruit
+- Final Fantasy III and IV
 - Final Fantasy Tactics A2
 - Golden Sun: Dark Dawn
 - Mario & Luigi: Bowser's Inside Story
 - Mario Kart DS
 - Metroid Prime Pinball
-- Pokémon Platinum, HeartGold and SoulSilver
+- Pokémon Platinum, HeartGold, SoulSilver, Black, White and Conquest
 - Radiant Historia
 - Ultimate Mortal Kombat 3
 - Resident Evil: Deadly Silence
 - Grand Theft Auto: Chinatown Wars
+- Hotel Dusk and Last Window
+- Devil Survivor and Devil Survivor 2
+- Rhythm Heaven
 
-The speedups only work with unmodified retail ROMs. ROM hacks may run without them.
+These profiles are selected for supported retail ROM identities. ROM hacks may run without them.
 
 ---
 

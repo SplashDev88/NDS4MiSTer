@@ -23,10 +23,10 @@ class Preflight(unittest.TestCase):
         for name,value in [('KIT',self.kit),('SD_ROOT',self.root/'media/fat'),('CORE',self.kit/'NDS_Standalone.rbf'),('HELPER',self.kit/'support/nds_hybrid_3d_service'),('KICK',str(self.kit/'Kickstart.sh'))]:
             self.stack.enter_context(patch.object(s,name,value))
         self.paths = {}
-        for relative, data in [('media/fat/Scripts/.NDS_Standalone/clock_control.py',b'clock'),('media/fat/MiSTer',b'main'),('media/fat/menu.rbf',b'menu'),('dev/mem',b''),('dev/MiSTer_cmd',b''),('media/fat/Scripts/.NDS_Standalone/NDS_Standalone.rbf',b'core'),('media/fat/Scripts/.NDS_Standalone/support/nds_hybrid_3d_service',b'helper'),('media/fat/Scripts/.NDS_Standalone/Kickstart.sh',b'kick'),('media/fat/Scripts/.NDS_Standalone/support/nds_mem_wc.ko',b'\0vermagic=5.15.1-MiSTer SMP mod_unload ARMv7 p2v8 \0'),('media/fat/Scripts/.NDS_Standalone/nds_standalone_host',b'host')]:
+        for relative, data in [('media/fat/Scripts/.NDS_Standalone/packet_memory.py',b'packet'),('media/fat/Scripts/.NDS_Standalone/clock_control.py',b'clock'),('media/fat/MiSTer',b'main'),('media/fat/menu.rbf',b'menu'),('dev/mem',b''),('dev/MiSTer_cmd',b''),('media/fat/Scripts/.NDS_Standalone/NDS_Standalone.rbf',b'core'),('media/fat/Scripts/.NDS_Standalone/support/nds_hybrid_3d_service',b'helper'),('media/fat/Scripts/.NDS_Standalone/Kickstart.sh',b'kick'),('media/fat/Scripts/.NDS_Standalone/support/nds_mem_wc.ko',b'\0vermagic=5.15.1-MiSTer SMP mod_unload ARMv7 p2v8 \0'),('media/fat/Scripts/.NDS_Standalone/nds_standalone_host',b'host')]:
             target=self.root/relative;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data);target.chmod(0o755)
             self.paths[target.name]=target
-        for name,file in [('EXPECTED_CLOCK','clock_control.py'),('EXPECTED_CORE','NDS_Standalone.rbf'),('EXPECTED_HELPER','nds_hybrid_3d_service'),('EXPECTED_KICKSTART','Kickstart.sh'),('EXPECTED_WC','nds_mem_wc.ko')]:
+        for name,file in [('EXPECTED_PACKET_MEMORY','packet_memory.py'),('EXPECTED_CLOCK','clock_control.py'),('EXPECTED_CORE','NDS_Standalone.rbf'),('EXPECTED_HELPER','nds_hybrid_3d_service'),('EXPECTED_KICKSTART','Kickstart.sh'),('EXPECTED_WC','nds_mem_wc.ko')]:
             self.stack.enter_context(patch.object(s,name,s.sha(self.paths[file])))
         (self.kit/'manifest.json').write_text(json.dumps({'host_sha256':s.sha(self.paths['nds_standalone_host'])}))
         for cpu in (0,1):
@@ -34,6 +34,7 @@ class Preflight(unittest.TestCase):
             (base/'scaling_max_freq').write_text('800000')
             (base/'scaling_available_frequencies').write_text('800000 400000')
             (base/'scaling_boost_frequencies').write_text('1200000 1000000')
+        self.stack.enter_context(patch.dict(s.os.environ,{'NDS4MISTER_PACKET_NC':'0'}))
         self.stack.enter_context(patch.object(s.os,'geteuid',return_value=0))
         self.stack.enter_context(patch.object(s.os,'uname',return_value=SimpleNamespace(release='5.15.1-MiSTer')))
         self.stack.enter_context(patch.object(s.shutil,'which',return_value='/bin/tool'))
@@ -52,6 +53,15 @@ class Preflight(unittest.TestCase):
         self.run.assert_called_with(['sh',s.KICK,'preflight'],check=True,timeout=15,stdout=s.subprocess.DEVNULL)
         self.assertFalse((s.SD_ROOT/'Scripts/NDS_Kickstart.sh').exists())
         self.assertFalse((self.kit/'NDS_v1.CFG').exists())
+    def test_packet_driver_preflight_failure_precedes_hardware_actions(self):
+        with patch.dict(s.os.environ,{'NDS4MISTER_PACKET_NC':'1'}), patch.object(s.packet_memory,'preflight',side_effect=RuntimeError('packet driver missing')) as check:
+            with self.assertRaisesRegex(RuntimeError,'packet driver missing'):s.preflight()
+            check.assert_called_once_with(self.kit,True)
+        self.no_changes();self.run.assert_not_called()
+    def test_packet_choice_rejected_before_hardware_actions(self):
+        with patch.dict(s.os.environ,{'NDS4MISTER_PACKET_NC':'invalid'}):
+            with self.assertRaisesRegex(RuntimeError,'must be 0 or 1'):s.preflight()
+        self.no_changes();self.run.assert_not_called()
     def test_physical_cd_passes_preflight_without_stock_binary(self):
         alternate=self.paths['MiSTer'].with_name('MiSTer_Physical-CD')
         self.paths['MiSTer'].rename(alternate)
@@ -178,7 +188,12 @@ class PackageSource(unittest.TestCase):
         fpga_line = "        NDS4MISTER_FPGA3D=${NDS4MISTER_FPGA3D:-1} " + chr(92) + "\n"
         self.assertEqual(launch.count(fpga_line), 1)
         self.assertEqual(launch.count("-S -b -C -m -N -20"), 1)
-        accepted_launch = launch.replace(fpga_line, "").replace("-S -b -C -m -N -20", "-S -b -m -N -20")
+        # P039 makes only the packet mapping explicitly selectable; its
+        # unset default stays0. Preserve the accepted byte pin for all other
+        # launch options, including all pacing and rendering policies.
+        packet = "NDS4MISTER_PACKET_NC=${NDS4MISTER_PACKET_NC:-0}"
+        self.assertEqual(launch.count(packet),1)
+        accepted_launch = launch.replace(packet,"NDS4MISTER_PACKET_NC=0").replace(fpga_line, "").replace("-S -b -C -m -N -20", "-S -b -m -N -20")
         self.assertEqual(hashlib.sha256(accepted_launch.encode()).hexdigest(),"df84c6ca6bf0f579da7500425bf029ea2de495f4f6ee18079a4cdd89aaef87e4")
         self.assertEqual(accepted['shell_environment_checked'],s.EXPECTED_SPEED_ENV)
     def test_kickstart_hash_matches_public_bytes(self):

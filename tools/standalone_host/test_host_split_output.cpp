@@ -113,8 +113,11 @@ struct HostTest {
     }
     // Explicit Reset settings also returns to automatic independent output.
     h.reset_confirm=true;h.cursor=0;h.action(2);
-    assert(h.status & INDEPENDENT_OUTPUTS);
-    assert(uint16_t(uint8_t(bytes(cfg)[0])|(uint8_t(bytes(cfg)[1])<<8)) & INDEPENDENT_OUTPUTS);
+    assert(h.status == 0x4420); // Same layout/output selection as a fresh install.
+    assert(bytes(cfg) == std::string("\x20\x44", 2) + std::string(14, '\0'));
+    Host reset((root/"kit").string(),(root/"sd/games/NDS").string(),root/"sd");
+    discover(reset);
+    assert(reset.status == 0x4420 && ((reset.liveStatus() >> 5) & 3) == 1);
     std::cout << "PASS: automatic independent startup, legacy migration, unchanged config until save, preserved digital layouts/settings, analog selection, Peek, menu navigation, scaled VGA and reset\n";
   }
 };

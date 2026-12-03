@@ -396,9 +396,9 @@ struct HostTest {
     saved[user + 0x72] ^= 1; saved[user + 0x172] ^= 1;
     writeBytes(host.firmwarePath(), saved); host.load(rom.string()); verify();
     assert(std::equal(device.game_pages.begin(), device.game_pages.end(), nds_firmware::builtin_user_pages.begin()));
-    assert(!host.personal_settings_notice.empty() && readBytes(host.firmwarePath()) == saved);
+    assert(readBytes(host.firmwarePath()) == saved);
     host.togglemenu(); host.draw();
-    assert(host.menu && !host.personal_settings_notice.empty());
+    assert(host.menu && host.osd_rows[14] == host.frame.renderRow(14));
     host.togglemenu();
     // A core which ignores new direct-profile readiness cannot release the ROM.
     device.suppress_direct_ready = true; host.spi.history.clear();

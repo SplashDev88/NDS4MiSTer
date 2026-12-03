@@ -45,17 +45,24 @@ int main(int argc, char** argv) try
             else if (scenario == 3) r.DrawBG_Extended<true>(line % 192, 2);
             else r.DrawBG_Extended<false>(line % 192, 2);
         };
-        for (unsigned i = 0; i < 1000; ++i) draw(i);
-        for (unsigned sample = 0; sample < 3; ++sample)
+        u64 expectedHash = 0;
+        for (unsigned sample = 0; sample < 8; ++sample)
+        for (unsigned variant = 0; variant < 2; ++variant)
         {
+            const bool tracked = (sample & 1) ^ variant;
+            r.StandardPaletteRevision = tracked ? &gpu.ExternalRenderPaletteRevision[0] : nullptr;
+            r.StandardPaletteValid = false;
+            for (unsigned i = 0; i < 1000; ++i) draw(i);
             const auto begin = std::chrono::steady_clock::now();
             for (unsigned i = 0; i < lines; ++i) draw(i);
             const double ns = std::chrono::duration<double, std::nano>(
                 std::chrono::steady_clock::now() - begin).count() / lines;
             u64 hash = 1469598103934665603ULL;
             for (auto pixel : r.BGOBJLine) { hash ^= pixel; hash *= 1099511628211ULL; }
+            if (expectedHash && hash != expectedHash) throw std::runtime_error("timing output mismatch");
+            expectedHash = hash;
             std::cout << "BG_TIMING scenario=" << scenario << " sample=" << sample
-                      << " ns_per_line=" << ns << " hash=" << hash << '\n';
+                      << " tracked=" << tracked << " ns_per_line=" << ns << " hash=" << hash << '\n';
         }
     }
 }

@@ -176,14 +176,70 @@ inline bool dawn_opaque_3d_seed_profile(const GameQuerySelection& selected)
         dawn_regional_raster_only_profile(selected);
 }
 
+// Exact mode-1 arithmetic uses no guest addresses or revision-specific patches.
+// Select the four retail game IDs across revisions, including reissues with
+// modified headers. Keep this independent of approximate-factor eligibility.
+inline bool mkds_paired_texcoord_profile(const GameQuerySelection& selected)
+{
+    if (!selected.identified) return false;
+    const auto& code = selected.identity.code;
+    return code[0] == 'A' && code[1] == 'M' && code[2] == 'C' &&
+        (code[3] == 'E' || code[3] == 'P' || code[3] == 'J' || code[3] == 'K');
+}
+
 // Bounded approximate interpolation was measured on this owned Mario Kart
 // cartridge. Other games and unqualified revisions keep exact factors.
 inline bool mkds_approximate_factors_profile(const GameQuerySelection& selected)
 {
     return selected.identified &&
         selected.identity.code == std::array<std::uint8_t, 4>{{'A','M','C','E'}} &&
-        selected.identity.revision == 0 && selected.identity.header_crc32 == 0x388c990cu;
+        selected.identity.revision == 0 &&
+        (selected.identity.header_crc32 == 0x388c990cu ||
+         // Exact USA rev0 image delivered by the guarded frame-wait patch.
+         selected.identity.header_crc32 == 0x04eee567u
+#if NDS4MISTER_LOGIC_MARKERS
+         // Exact guarded diagnostic preparation; preserve the USA baseline
+         // interpolation policy while measuring callback completion.
+         || selected.identity.header_crc32 == 0x62424ee7u
+#endif
+         );
 }
+
+// P014 quality tradeoff is opt-in and restricted to the tested prepared USA
+// revision. Other cartridges retain all shadows, even when the flag is set.
+inline bool mkds_shadow_omission_profile(const GameQuerySelection& selected, const char* flag)
+{
+    return flag && flag[0] == '1' && flag[1] == '\0' && selected.identified &&
+        selected.identity.code == std::array<std::uint8_t,4>{{'A','M','C','E'}} &&
+        selected.identity.revision == 0 && selected.identity.header_crc32 == 0x04eee567u;
+}
+
+// P011 USA admission; the kept P013 European port remains separately opt-in.
+// Japanese retail/reissue trials traded picture rate for game-clock stability
+// and are not admitted. Regional approximate interpolation remains disabled.
+inline bool mkds_b_batch_profile(const GameQuerySelection& selected, const char* flag,
+                                 const char* regional_flag = nullptr)
+{
+    if (!flag || flag[0] != '1' || flag[1] != '\0' ||
+        !selected.identified || selected.identity.revision != 0) return false;
+    if (mkds_approximate_factors_profile(selected) &&
+        selected.identity.header_crc32 == 0x04eee567u) return true;
+    if (!regional_flag || regional_flag[0] != '1' || regional_flag[1] != '\0') return false;
+    return selected.identity.code == std::array<std::uint8_t,4>{{'A','M','C','P'}} &&
+           selected.identity.header_crc32 == 0x28ceb5beu;
+}
+
+#if NDS4MISTER_LOGIC_MARKERS
+inline bool mkds_logic_marker_profile(const GameQuerySelection& selected)
+{
+    constexpr GameQueryIdentity identities[] = {
+        {{{'A','M','C','E'}}, 0, 0x62424ee7u},
+        {{{'A','M','C','P'}}, 0, 0x6a9adf5fu},
+        {{{'A','M','C','J'}}, 0, 0x1d351005u},
+    };
+    return matches_game_cartridge(selected, identities);
+}
+#endif
 
 // The three catalogued retail GTA cartridges, all revision zero. Renderer
 // policies use exact header identities independently of guest-query timing.
@@ -201,6 +257,14 @@ inline bool gta_retail_render_profile(const GameQuerySelection& selected)
             selected.identity.revision == identity.revision &&
             selected.identity.header_crc32 == identity.header_crc32) return true;
     return false;
+}
+
+inline bool dawn_renderer_port_profile(const GameQuerySelection& selected)
+{
+    constexpr GameQueryIdentity cartridges[] = {
+#include "replay/DawnRendererPortCartridges.inc"
+    };
+    return gta_retail_render_profile(selected) || matches_game_cartridge(selected, cartridges);
 }
 
 // Existing bounded perspective shortcut and exact neutral-white shader.
@@ -331,6 +395,23 @@ inline bool ecclesia_sprite_raster_profile(const GameQuerySelection& selected)
             selected.identity.revision == identity.revision &&
             selected.identity.header_crc32 == identity.header_crc32) return true;
     return false;
+}
+
+// Keep North American Portrait's ordered GX replies independent of the
+// renderer. The other Portrait cartridges retain their existing query mode.
+inline bool castlevania_sibling_render_profile(const GameQuerySelection& selected)
+{
+    constexpr GameQueryIdentity regional_portrait[] = {
+        {{{'A','C','B','P'}}, 0, 0x986730bcu}, // Retail, then movie-prepared.
+        {{{'A','C','B','P'}}, 0, 0x6a6a7703u},
+        {{{'A','C','B','J'}}, 0, 0x1f4abb85u},
+        {{{'A','C','B','J'}}, 0, 0xc16c5c05u},
+        {{{'A','C','B','J'}}, 1, 0x7fea1d6fu},
+        {{{'A','C','B','J'}}, 1, 0x903e2dbeu},
+    };
+    return portrait_sprite_raster_profile(selected) ||
+        ecclesia_sprite_raster_profile(selected) ||
+        matches_game_cartridge(selected, regional_portrait);
 }
 
 // FFTA2's existing raster specialization is independent of the Castlevania

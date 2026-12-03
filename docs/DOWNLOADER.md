@@ -12,7 +12,9 @@ filter = all
 Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh**.
 Keep MiSTer Downloader enabled in Update All. Running **Scripts → downloader.sh**
 directly also works. Use the current updater; its launcher updates Downloader
-automatically. Run **Scripts → NDS.sh** when the update finishes successfully.
+automatically. If MiSTer or Linux was updated, reboot the MiSTer before running
+**Scripts → NDS.sh**. A reboot also resolves “Cannot restore the running MiSTer
+frontend” after the updater replaces the running menu executable.
 
 This installs NDS on a new card or updates an existing installation. The feed
 contains the complete stable runtime: launcher, FPGA core, host, renderer,
@@ -81,7 +83,7 @@ To exercise an actual Downloader checkout against an isolated SD-card tree:
 python3 tools/test_downloader_integration.py \
   --downloader /path/to/Downloader_MiSTer \
   --update-all /path/to/Update_All_MiSTer \
-  --archive /path/to/NDS4MiSTer_v1.0.5_Standalone.zip \
+  --archive /path/to/NDS4MiSTer_v1.0.6_Standalone.zip \
   --database /tmp/nds-feed/db.json
 ```
 

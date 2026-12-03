@@ -70,26 +70,82 @@ class NDS4MiSTerBackgroundSpanCache {
     };
     std::vector<PositionalDraw> previousDraws;
     bool usedPositions = false;
+    struct DamageProbe {
+        std::array<u32,128> words;
+        unsigned index = 0, size = 0;
+    } probes[2];
+    unsigned probeBank = 0;
+    bool probeValid = false, pendingProbeValid = false;
+    static bool probeEligible(const Polygon* p) {
+        return p && !p->Degenerate && p->NumVertices >= 3 && p->NumVertices <= 10 &&
+            !p->IsShadow && !p->IsShadowMask;
+    }
+    static bool fullExtent(const Polygon& p) {
+        const auto b = extent(p);
+        return b.left == 0 && b.right == 256 && b.top == 0 && b.bottom == 192;
+    }
+    static void buildProbe(DamageProbe& probe, const Polygon& p, unsigned index) {
+        Key key;
+        key.words = probe.words.data();
+        key.build<false>(p);
+        for (unsigned v = 0; v < p.NumVertices; ++v) key.add(p.Vertices[v]->HiresPosition);
+        probe.index = index;
+        probe.size = key.size;
+    }
+    bool prepareDamageProbe(const GPU3D& g, bool enabled) {
+        const bool wasValid = probeValid && usedPositions;
+        probeValid = pendingProbeValid = false;
+        if (!enabled || g.RenderNumPolygons > 2048) return false;
+        const auto& old = probes[probeBank];
+        auto& next = probes[probeBank ^ 1];
+        bool changed = false;
+        if (wasValid) {
+            const auto* p = old.index < g.RenderNumPolygons ? g.RenderPolygonRAM[old.index] : nullptr;
+            if (!probeEligible(p)) changed = true;
+            else {
+                buildProbe(next, *p, old.index);
+                changed = next.size != old.size ||
+                    std::memcmp(next.words.data(), old.words.data(), next.size * sizeof(u32)) != 0;
+                pendingProbeValid = fullExtent(*p);
+            }
+        }
+        if (!pendingProbeValid) {
+            const unsigned first = g.RenderNumPolygons > 32 ? g.RenderNumPolygons - 32 : 0;
+            for (unsigned i = g.RenderNumPolygons; i > first; --i) {
+                const auto* p = g.RenderPolygonRAM[i - 1];
+                if (probeEligible(p) && fullExtent(*p)) {
+                    buildProbe(next, *p, i - 1);
+                    pendingProbeValid = true;
+                    break;
+                }
+            }
+        }
+        // A changed previous full-screen extent already forbids every reuse
+        // span. Keep this small proof independently of the large draw cache;
+        // only commit it after rendering completes. Never invent reusable pixels.
+        return changed;
+    }
 public:
     std::array<bool,192> reusable{};
     std::array<s16,192> dirtyStart{},dirtyEnd{};
     unsigned hitRows=0,reusedPixels=0;
-    void invalidate(){valid=pendingValid=false;reusable.fill(false);dirtyStart.fill(0);dirtyEnd.fill(256);hitRows=reusedPixels=0;}
-    void commit(){valid=pendingValid;}
+    void invalidate(){valid=pendingValid=probeValid=pendingProbeValid=false;reusable.fill(false);dirtyStart.fill(0);dirtyEnd.fill(256);hitRows=reusedPixels=0;}
+    void commit(){valid=pendingValid;probeValid=pendingProbeValid;if(pendingProbeValid)probeBank^=1;pendingProbeValid=false;}
     template<typename IsRetained>
-    void preparePositions(const GPU3D& g, u32 effective, IsRetained retained)
+    void preparePositions(const GPU3D& g, u32 effective, IsRetained retained, bool persistentDamageProbe = false)
     {
         reusable.fill(false);
         dirtyStart.fill(0);
         dirtyEnd.fill(256);
         hitRows = reusedPixels = 0;
         pendingValid = false;
+        const bool fullDamage = prepareDamageProbe(g, persistentDamageProbe);
         const auto currentRegs = registers(g, effective);
         const bool canReuse = valid && usedPositions && regs == currentRegs;
         usedPositions = true;
         valid = false;
         const unsigned count = g.RenderNumPolygons;
-        if (count > 2048) return;
+        if (count > 2048 || fullDamage) return;
         const auto oldCount = previousDraws.size();
         if (oldCount < count) previousDraws.resize(count);
         Spans dirty{};

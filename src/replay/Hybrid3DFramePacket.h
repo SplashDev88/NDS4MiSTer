@@ -61,6 +61,11 @@ enum class RecordKind : std::uint8_t {
     // address_or_aux = word 0's address, data = {word1, word0}, byte enable
     // 0xf, tag = 32-bit ARM9 access, same scanline tag as a VramWrite.
     VramWritePair = 11,
+#if NDS4MISTER_LOGIC_MARKERS
+    // Diagnostic: tag=begin/end/argument/callback, address_or_aux=value,
+    // data=full source-clock timestamp. Never an architectural GPU write.
+    PerfLogicMarker = 12,
+#endif
 };
 
 enum Fault : std::uint32_t {

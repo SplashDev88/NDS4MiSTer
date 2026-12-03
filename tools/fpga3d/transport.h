@@ -29,6 +29,7 @@ inline bool fastCommandsEnabled=false;
 inline bool segmentedCommandsEnabled=false;
 inline bool hashedTexturesEnabled=false;
 inline bool packedTexturesEnabled=false;
+inline bool compactEnabled=false;
 inline uint64_t bindingSerial=0,textureWriterSerial=0;
 inline uint32_t poisonedSession=0;
 inline uint64_t completedFrames=0,failedFrames=0;
@@ -47,12 +48,13 @@ inline bool available(){
  if(!permitted || !control || !publication)return false;
  uint32_t session=control[2];
  return session && session!=poisonedSession && control[0]==0x31443348 &&
-   (control[(Mailbox-0x3fc00000+24)/4]==Magic || control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || control[(Mailbox-0x3fc00000+24)/4]==HashedMagic) &&
+   (control[(Mailbox-0x3fc00000+24)/4]==Magic || control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || control[(Mailbox-0x3fc00000+24)/4]==HashedMagic || control[(Mailbox-0x3fc00000+24)/4]==CompactMagic) &&
    control[(Mailbox-0x3fc00000+28)/4]==session;
 }
 inline bool segmentedAvailable(){return segmentedCommandsEnabled && writeCombined && available() &&
  (control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || control[(Mailbox-0x3fc00000+24)/4]==HashedMagic);}
 inline bool hashingAvailable(){return hashedTexturesEnabled && writeCombined && available() && control[(Mailbox-0x3fc00000+24)/4]==HashedMagic;}
+inline bool compactAvailable(){return compactEnabled && available() && control[(Mailbox-0x3fc00000+24)/4]==CompactMagic;}
 // Compact physical descriptors use fixed 64-byte spacing. Logical commands
 // remain 128 bytes so native fixtures retain their independent readable ABI.
 inline unsigned commandWords(const Command& c){return (c[0]==1 || c[0]==6)?7:c[0]==2?16:c[0]==3?3:c[0]==5?2:c[0]==4?13:c[0]==7?10:16;}
@@ -65,6 +67,9 @@ inline void uploadCommands(volatile uint32_t* target,const std::vector<Command>&
   if(aligned)for(;i+1<count;i+=2)
    *reinterpret_cast<volatile MMIO64*>(target+i)=uint64_t(packed[i])|(uint64_t(packed[i+1])<<32);
   for(;i<count;i++)target[i]=packed[i];
+  // The consumer checks bit 511 for every opcode. A short command can reuse
+  // a slot formerly occupied by compact mask data or an invalid descriptor.
+  if(count<16)target[15]=packed[15];
   target+=16;
  }
 }
@@ -89,6 +94,7 @@ inline void uploadPackedCommand(volatile uint32_t* target,const PackedCommand& p
   for(;i+1<count;i+=2)
    *reinterpret_cast<volatile MMIO64*>(target+i)=uint64_t(packed[i])|(uint64_t(packed[i+1])<<32);
   if(i<count)target[i]=packed[i];
+  if(count<16)target[15]=packed[15];
  }
 }
 inline void uploadCommand(volatile uint32_t* target,const Command& c,bool wc){
@@ -115,7 +121,7 @@ struct Frame {
  std::map<const uint32_t*,uint32_t> textureOffsets;
  Outcome failure=Outcome::SubmitFailed;
  bool valid=true,active=false,transportError=false,recyclePublished=false,allowIndexed=true;
- bool segmented=false,hashed=false;
+ bool segmented=false,hashed=false,compact=false;
  unsigned deadlineMs=100;
  uint8_t* stencil=nullptr;
  uint64_t uploadUs=0,waitUs=0,copyUs=0;
@@ -127,10 +133,10 @@ struct Frame {
   // An abandoned producer must never reuse bytes still owned by the FPGA.
   if(active){poisonedSession=frameSession;++failedFrames;}
   failure=Outcome::SubmitFailed;commands.clear();packedCommands.clear();textures.clear();textureOffsets.clear();stencil=nullptr;valid=true;active=false;transportError=false;recyclePublished=false;
-  published=0;segmented=false;hashed=false;commandCapacity=segmentedAvailable()?MaxSegmentedCommands:MaxCommands;uploadUs=waitUs=copyUs=0;allowIndexed=true;
+  published=0;segmented=false;hashed=false;compact=false;commandCapacity=segmentedAvailable()?MaxSegmentedCommands:MaxCommands;uploadUs=waitUs=copyUs=0;allowIndexed=true;
   canonicalizedColors=0;
  }
- size_t commandCount()const{return recyclePublished?published+packedCommands.size():commands.size();}
+ size_t commandCount()const{return compact?published:recyclePublished?published+packedCommands.size():commands.size();}
  void append(const Command& c){
   if(commandCount()>=commandCapacity){valid=false;failure=Outcome::CommandCapacity;}
   else if(recyclePublished)packedCommands.push_back(pack(c));
@@ -266,19 +272,25 @@ struct Frame {
   }
   textures.swap(packed);
  }
- bool start(){
-  if(active)return true;
+ bool start(const std::vector<uint32_t>* compactWords=nullptr){
+  if(active)return compactWords?false:true;
   if(!valid || !available() || textures.size()>TextureBytes/4)return false;
+  if(compactWords && (!compactAvailable() || compactWords->size()<16 ||
+     compactWords->size()>0x7f000/4 || (compactWords->size()&15) ||
+     (*compactWords)[0]!=0x31305443 || (*compactWords)[7]<384 ||
+     (*compactWords)[7]>MaxSegmentedCommands))return false;
+  compact=compactWords!=nullptr;
   // Reserve full descriptor capacity before starting. Texture-heavy frames
   // keep the Device arena rather than regressing F3D3's admission capacity.
   const bool useWC=writeCombined && textures.size()*4<=TextureBytes-MaxCommands*64;
-  segmented=segmentedAvailable();
+  segmented=!compact && segmentedAvailable();
   // F3DB preserves the ordinary arena contract. Explicit segmented mode
   // takes precedence when both opt-ins are set, and retains direct indexing.
-  hashed=!segmented && hashingAvailable();
-  commandBase=(segmented || useWC)?((Textures+uint32_t(textures.size()*4)+63)&~63u):
+  hashed=!compact && !segmented && hashingAvailable();
+  commandBase=compact?(writeCombined?PaddedCommands:Commands):
+      (segmented || useWC)?((Textures+uint32_t(textures.size()*4)+63)&~63u):
       writeCombined && fastCommandsEnabled?PaddedCommands:Commands;
-  commandCapacity=segmented?segmentedCapacity(commandBase):useWC?std::min<size_t>(MaxCommands,(0x3fe00000u-commandBase)/64):MaxCommands;
+  commandCapacity=compact?MaxSegmentedCommands:segmented?segmentedCapacity(commandBase):useWC?std::min<size_t>(MaxCommands,(0x3fe00000u-commandBase)/64):MaxCommands;
   if(commandCapacity<384 || commands.size()>commandCapacity){valid=false;return false;}
   started=std::chrono::steady_clock::now();deadline=started+std::chrono::milliseconds(deadlineMs);
   frameSession=control[2];mailbox=control+(Mailbox-0x3fc00000)/4;
@@ -303,7 +315,23 @@ struct Frame {
    if(stencil)for(unsigned j=0;j<4;j++)value|=uint32_t(stencil[4*i+j]&3u)<<(8*j);
    control[(StencilInput-0x3fc00000)/4+i]=value;
   }
-  mailbox[15]=commandBase;mailbox[2]=0;mailbox[3]=frameSession;mailbox[0]=segmented?SegmentedMagic:hashed?HashedMagic:Magic;
+  if(compact){
+   // Entire arena is immutable before the sequence is published. Padding
+   // pages are discontinuous; never copy across their visible-plane gaps.
+   for(size_t offset=0;offset<compactWords->size();){
+    const uint32_t address=commandAddress(commandBase,offset/16);
+    const size_t count=std::min(compactWords->size()-offset,
+      commandBase==PaddedCommands?size_t((0x10000-(address&0xffff))/4):compactWords->size());
+    auto target=commandBase==Commands?control+(address-0x3fc00000)/4:publication+(address-Output)/4;
+    if(writeCombined && commandBase==PaddedCommands)
+     std::memcpy(const_cast<uint32_t*>(target),compactWords->data()+offset,count*4);
+    else for(size_t i=0;i<count;i++)target[i]=(*compactWords)[offset+i];
+    offset+=count;
+   }
+   published=(*compactWords)[7];mailbox[14]=compactWords->size()*4;
+  }
+  mailbox[15]=commandBase;mailbox[2]=compact?(0x80000000u|uint32_t(published)):0;
+  mailbox[3]=frameSession;mailbox[0]=compact?CompactMagic:segmented?SegmentedMagic:hashed?HashedMagic:Magic;
   barrier();mailbox[1]=sequence;barrier();active=true;
   uploadUs=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count();
   return true;
@@ -322,6 +350,7 @@ struct Frame {
   poisonedSession=frameSession;transportError=true;active=false;++failedFrames;return false;
  }
  void publish(){
+  if(compact)return;
   if(!active || !ownershipHealthy())return;
   if(mailbox[4]==sequence){transportError=true;return;}
   const auto t=std::chrono::steady_clock::now();
@@ -349,6 +378,13 @@ struct Frame {
   // Always close and drain a started producer, including a late capacity or
   // span-admission failure. The partial output is never copied on failure.
   barrier();mailbox[2]=0x80000000u|uint32_t(published);barrier();
+  return finishSubmission(destination,stride);
+ }
+ bool submitCompact(const std::vector<uint32_t>& words,uint32_t* destination,size_t stride){
+  if(!start(&words))return false;
+  return finishSubmission(destination,stride);
+ }
+ bool finishSubmission(uint32_t* destination,size_t stride){
   const auto waiting=std::chrono::steady_clock::now();
   while(mailbox[4]!=sequence){
    if(!ownershipHealthy())return false;

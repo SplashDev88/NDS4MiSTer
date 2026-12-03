@@ -7,6 +7,22 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
+
+
+def validate_renderer_capabilities(kit, manifest):
+    required = manifest.get('required_renderer_capabilities', [])
+    if not required:
+        return
+    try:
+        result = subprocess.run([str(kit / 'support/nds_hybrid_3d_service'),
+                                 '--build-capabilities'], check=True,
+                                capture_output=True, text=True, timeout=5)
+        available = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise ValueError('Cannot verify renderer movie support') from error
+    if not isinstance(available, dict) or any(available.get(name) != 1 for name in required):
+        raise ValueError('Renderer is missing required movie decoders; reinstall the complete package')
 
 
 def sha(path):
@@ -36,6 +52,7 @@ def main():
         relative=Path(name)
         if relative.is_absolute() or '..' in relative.parts:raise ValueError('Invalid package path')
         if sha(kit/relative)!=expected:raise ValueError('Mismatched package file: '+name)
+    validate_renderer_capabilities(kit, manifest)
     if args.validate_only:
         print('FMV_AUTO_PACKAGE_VALIDATION_PASS');return 0
     # Supervisor performs the normal exclusive-owner, firmware, memory,

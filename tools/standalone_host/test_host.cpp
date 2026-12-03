@@ -821,15 +821,16 @@ R"({
     host.spi.history.clear();
     host.action(2); // Yes.
     assert(!host.reset_confirm && !host.system_menu && host.cursor == 0);
-    assert(host.status == REQUIRED_STATUS &&
-           host.full_status == (std::array<uint16_t, 8>{REQUIRED_STATUS}));
+    // Exact first-install bytes from supervisor.initialize_settings().
+    assert(host.status == 0x4420 &&
+           host.full_status == (std::array<uint16_t, 8>{0x4420}));
     for (const auto &t : host.spi.history) {
       assert(t.command != 0x53);
       if (t.command == 0x1e) assert(!(t.words[0] & 1));
     }
     {
       Host reloaded(root.string(), (root / "roms").string(), root / "sd");
-      assert(reloaded.full_status == (std::array<uint16_t, 8>{REQUIRED_STATUS}));
+      assert(reloaded.full_status == (std::array<uint16_t, 8>{0x4420}));
     }
     host.full_status = before_reset;
     host.status = before_status;

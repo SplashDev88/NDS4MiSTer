@@ -72,6 +72,15 @@ class DatabaseTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unmanaged"):
                 self.build(package({name: b"user data"}))
 
+    def test_release106_support_files_without_admitting_user_state(self):
+        shipped = {feed.PREFIX + "packet_memory.py": b"# owned packet driver lifecycle\n",
+                   feed.PREFIX + "RELEASE_NOTES.txt": b"NDS4MiSTer v1.0.6\n"}
+        db = self.build(package(shipped))
+        self.assertTrue(set(shipped).issubset(db["files"]))
+        for name in ("packet_memory.json", "PERF8_CHANGELOG.txt", "personal_notes.txt"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unmanaged"):
+                self.build(package({feed.PREFIX + name: b"not a shipped release file"}))
+
     def test_reject_unsafe_paths_and_case_collisions(self):
         for name in ("/absolute", "../escape", "Scripts/.NDS/../escape", "Scripts//bad",
                      "Scripts/.NDS/support/bad\\name", "Scripts/.NDS/support/a:b"):

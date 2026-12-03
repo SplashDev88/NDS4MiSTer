@@ -40,7 +40,7 @@ def assemble(source, mode, progress=lambda n: None):
     profile = select_profile(registry, header, raw)
     require(profile is not None, 'no game-code/ARM9-CRC32 hook profile')
     require(source.size == profile['source_size'] and
-            source.sha256(progress) == profile['source_sha256'],
+            source.sha256(progress) in (profile['source_sha256'], profile.get('wii_u_vc_sha256')),
             'unqualified NSMB cartridge identity')
     require([offset, entry, address, length] == profile['arm9_layout'] and
             digest(raw) == profile['arm9_sha256'], 'unexpected NSMB ARM9 code/layout')

@@ -1,0 +1,63 @@
+{
+  "manifest": {
+    "schema_version": 1,
+    "title": "Mario Kart DS (USA, Australia) (En,Fr,De,Es,It) rev 0",
+    "game_code": "AMCE",
+    "revision": 0,
+    "header_bytes": 352,
+    "header_sha1": "a804fde97be47f0d7ac06bbf966d342b07daecbb",
+    "rom_sha256": "0ea8a91a0ae3e9db26337c25a6a8568f6737fa36c1e0761988c0fa0ecbf210ed",
+    "arm9_sha256": "403f7db12cdb7ce21b9bf9fa98a2b407600375a22986972646b480b3c950b352",
+    "arm9_crc32": "a37fafa7",
+    "arm9_code_settings_offset": "0xb4c",
+    "delivery": "relocated_arm9",
+    "patches": [
+      {
+        "id": "figure8-frame-budget-with-logic-markers-diagnostic",
+        "cpu": "arm9",
+        "target": "arm9.bin/main",
+        "section_base": "0x2000000",
+        "section_bss_bytes": 0,
+        "section_sha256": "88c6fa365a25b82e0db270a2d295628d57c55b2799cdae4d88a6f457b8abab86",
+        "addr": "0x2037778",
+        "mode": "arm",
+        "expect": "000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13e54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a",
+        "replace": "002098e5b010d2e1000051e30a00000a420c50e30210a033010041e20110a0e33d54ffeb001098e5015085e2b010d1e1010055e10100a0e3f7ffff3a",
+        "enabled": false,
+        "hook": "0x01ffffa0",
+        "scratch_bytes": 88,
+        "notes": "Diagnostic update begin/end wrapper; retains private.3 wait patch. Native validation and overhead unknown. Never a performance patch.",
+        "edits": [
+          {
+            "offset": 227192,
+            "before": "000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13e54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a",
+            "after": "002098e5b010d2e1000051e30a00000a420c50e30210a033010041e20110a0e33d54ffeb001098e5015085e2b010d1e1010055e10100a0e3f7ffff3a"
+          },
+          {
+            "offset": 298340,
+            "before": "32ff2fe1",
+            "after": "8ddcfeeb"
+          },
+          {
+            "offset": 299432,
+            "before": "32ff2fe1",
+            "after": "7cdbfeeb"
+          }
+        ],
+        "settings_word": 2912,
+        "output_sha256": "d79dad7169e230a111201d7269a37b44e1ead7c455678d2f76266e3b542de21c",
+        "itcm_extension": {
+          "settings_offset": 2892,
+          "arena_offset": 61480,
+          "entry_address": 33554336,
+          "table_before": "0080ff01a07f00000000000000007e02e000000000000000",
+          "text": "70402de908d04de244408fe2005094e5015085e2005084e530409fe5005084e5081084e50c2084e500508de508408de2700094e832ff2fe100509de50c409fe5045084e508d08de27040bde81eff2fe12003000400000000"
+        }
+      }
+    ],
+    "scope": "Disabled diagnostic recipe. Explicit isolated kit only; no native qualification."
+  },
+  "patch_ids": [
+    "figure8-frame-budget-with-logic-markers-diagnostic"
+  ]
+}

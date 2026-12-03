@@ -25,7 +25,7 @@ TOP_FILES = {
     "Kickstart.sh", "NDS_Standalone.rbf", "SHA256SUMS", "auto_movies.py",
     "clock_control.py", "install_layout.py", "manifest.json",
     "nds_standalone_host", "nds_standalone_host.sha256", "supervisor.py",
-    "video_target.py", "defaults/NDS_speed.cfg",
+    "video_target.py", "packet_memory.py", "RELEASE_NOTES.txt", "defaults/NDS_speed.cfg",
 }
 
 

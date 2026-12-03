@@ -27,6 +27,8 @@ struct State {
     std::set<std::string> fail_map;
     bool fail_publication_device = false;
     bool fail_stat = false;
+    bool fail_packet_after_unmap = false;
+    unsigned packet_replacements = 0;
     std::map<int, std::string> opened;
     std::vector<std::string> attempts;
     std::vector<Map> active;
@@ -91,6 +93,36 @@ struct TestOps {
             ++state->maps_completed;
         }
         return pointer;
+    }
+    void* map_readonly_at(void* address, std::size_t bytes, int fd, off_t offset)
+    {
+        const auto device = state->opened.at(fd);
+        require(device == "/dev/nds_mem_input_nc", "unexpected packet device");
+        require((::fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY,
+                "packet device opened writable");
+        require(bytes == memory::PacketBytes &&
+                offset == memory::PhysicalBase + memory::PacketOffset,
+                "packet mapping escaped its aperture");
+        const auto owner = std::find_if(state->active.begin(), state->active.end(),
+            [address](const State::Map& map) {
+                return map.device == "/dev/mem" &&
+                    map.physical == memory::PhysicalBase &&
+                    map.size == memory::ControlBytes &&
+                    static_cast<std::byte*>(map.pointer) + memory::PacketOffset == address;
+            });
+        require(owner != state->active.end(), "MAP_FIXED target is not owned");
+        if (state->fail_map.count(device)) { errno = EPERM; return MAP_FAILED; }
+        if (state->fail_packet_after_unmap) {
+            require(::munmap(address, bytes) == 0, "failed-map hole setup");
+            errno = ENOMEM;
+            return MAP_FAILED;
+        }
+        // active tracks owned reservations; this replacement splits the
+        // underlying VMA, while the same owner still releases its full span.
+        auto* result = ::mmap(address, bytes, PROT_READ, MAP_SHARED | MAP_FIXED,
+                              fd, offset - memory::PhysicalBase);
+        if (result != MAP_FAILED) ++state->packet_replacements;
+        return result;
     }
     int unmap(void* address, std::size_t bytes)
     {
@@ -173,6 +205,49 @@ try {
     baseline.backing = path;
     physical_case(baseline, false, true, "/dev/nds_mem_wc");
     physical_case(baseline, true, false, "/dev/mem");
+    auto packet = baseline;
+    packet.available.insert("/dev/nds_mem_input_nc");
+    {
+        Mapping mapping("/dev/mem", false, TestOps{&packet});
+        auto* const before = static_cast<std::byte*>(mapping.data());
+        mapping.enable_uncached_packets();
+        mapping.enable_uncached_packets();
+        require(mapping.data() == before && mapping.packets_uncached() &&
+                mapping.write_combined() && packet.packet_replacements == 1,
+                "packet replacement changed base, WC or idempotence");
+        auto* const slot = before + memory::PacketOffset;
+        const int source = ::open(path, O_RDWR);
+        std::uint32_t value = 0x1234abcd, found = 0;
+        require(source >= 0 && ::pwrite(source, &value, 4, memory::PacketOffset) == 4,
+                "packet fixture write");
+        std::memcpy(&found, slot, 4);
+        require(found == value, "packet replacement offset mismatch");
+        value = 0x98765432;
+        require(::pwrite(source, &value, 4,
+                        memory::PacketOffset + memory::PacketBytes - 4) == 4,
+                "packet fixture tail write");
+        std::memcpy(&found, slot + memory::PacketBytes - 4, 4);
+        require(found == value, "packet replacement tail mismatch");
+        ::close(source);
+        require(::mprotect(slot, memory::PacketBytes, PROT_READ | PROT_WRITE) == -1 &&
+                errno == EACCES, "packet VMA can become writable");
+        *reinterpret_cast<std::uint32_t*>(before + memory::PacketOffset - 4) = 1;
+        *reinterpret_cast<std::uint32_t*>(slot + memory::PacketBytes) = 2;
+    }
+    check_released(packet);
+    for (unsigned fault = 0; fault < 3; ++fault) {
+        auto failed = baseline;
+        if (fault) failed.available.insert("/dev/nds_mem_input_nc");
+        if (fault == 1) failed.fail_map.insert("/dev/nds_mem_input_nc");
+        if (fault == 2) failed.fail_packet_after_unmap = true;
+        bool caught = false;
+        try {
+            Mapping mapping("/dev/mem", false, TestOps{&failed});
+            mapping.enable_uncached_packets();
+        } catch (const std::runtime_error&) { caught = true; }
+        require(caught, "packet mapping failure did not abort startup");
+        check_released(failed);
+    }
     auto fallback = baseline;
     fallback.available.erase("/dev/nds_mem_wc");
     physical_case(fallback, false, false, "/dev/mem");
@@ -201,6 +276,10 @@ try {
                 "file-backed lifecycle contract changed");
         require(file_state.attempts == std::vector<std::string>{path} &&
                 mapping.mode_message().empty(), "file-backed mode touched devices");
+        bool caught = false;
+        try { mapping.enable_uncached_packets(); }
+        catch (const std::runtime_error&) { caught = true; }
+        require(caught, "packet NC accepted file-backed memory");
     }
     check_released(file_state);
     file_state.fail_stat = true;
@@ -223,11 +302,17 @@ try {
     require(!memory::disable_write_combining(nullptr) &&
             !memory::disable_write_combining("0") &&
             memory::disable_write_combining("1"), "A/B choice parsing");
+    require(!memory::enable_packet_nc(nullptr) && !memory::enable_packet_nc("0") &&
+            memory::enable_packet_nc("1"), "packet NC choice parsing");
     for (const char* invalid : {"", "2", "yes", "false", "1x"}) {
         rejected = false;
         try { memory::disable_write_combining(invalid); }
         catch (const std::runtime_error&) { rejected = true; }
         require(rejected, "ambiguous A/B mode was accepted");
+        rejected = false;
+        try { memory::enable_packet_nc(invalid); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected, "ambiguous packet NC mode was accepted");
     }
     std::cout << "H3D_MEMORY_MAPPING_TEST_PASS\n";
 } catch (const std::exception& error) {

@@ -1,0 +1,9 @@
+Private v1.0.6 frame-wait restoration
+
+Restores the Nov29 single-wait over-budget behavior at threshold 16896 microseconds. Original ROMs remain unchanged; delivery relocates a verified expanded ARM9 in a virtual stream. Full cartridge/ARM9 hashes and old/new instruction guards must match. Normal frames and additional VBlank waits keep their original semantics.
+
+Exact versions: USA/Australia rev0, Europe rev0, Japan rev0, Korea rev0, Japan Wii U Virtual Console (header revision 0). Each is checked with 192 paired ARM instruction cases. The local 2026.11.14 release catalog lists no separate physical retail rev1 or rev2. USA/Europe Wii U reissues are unavailable and their guest wait remains unchanged. Demos and modified ROMs are excluded.
+
+The shared ARM paired texture optimization continues to cover all retail region IDs and revision values. The USA prepared header also retains its previously qualified approximate-factor renderer profile. Other regions retain exact interpolation.
+
+Native measurements and version coverage: evidence/combined-v106-restore-20261202 in the development workspace. Results apply to the tested scene; timing changes can alter AI and screen publication cadence.

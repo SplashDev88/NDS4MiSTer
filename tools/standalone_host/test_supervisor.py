@@ -73,4 +73,13 @@ class RecoveryTests(unittest.TestCase):
    self.assertTrue((s.RUNTIME/'recovery.json').exists())
  def test_recovery_restarts_main_then_loads_menu(self):self.recovery_case(False)
  def test_recovery_reuses_main_then_loads_menu(self):self.recovery_case(True)
+ def test_recovery_releases_packet_driver_after_stopping_helper(self):
+  events=[];old={'pid':234,'epoch':'a'};state={'packet_input_module':{'owned':True}}
+  def release(value):
+   self.assertIs(value,state)
+   self.assertEqual(events[-1],'helper stop')
+   events.append('packet driver released')
+  with tempfile.TemporaryDirectory() as d, patch.object(s,'KIT',Path(d)), patch.object(s,'SD_ROOT',Path(d)), patch.object(s,'kill',side_effect=lambda p:events.append('kill')), patch.object(s.fcntl,'flock'), patch.object(s.subprocess,'run',side_effect=lambda *a,**k:events.append('helper stop')), patch.object(s,'mains',return_value=[old]), patch.object(s,'core_name',return_value='MENU'), patch.object(s,'alive',return_value=False), patch.object(s,'cmd',side_effect=lambda *a:events.append('load menu')), patch.object(s.packet_memory,'release',side_effect=release):
+   s.recover(state)
+  self.assertEqual(events,['kill','helper stop','packet driver released','load menu'])
 if __name__=='__main__':unittest.main()

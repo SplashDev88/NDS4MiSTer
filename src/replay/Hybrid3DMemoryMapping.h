@@ -17,6 +17,8 @@ constexpr std::size_t ControlBytes = 0x100000;
 constexpr std::size_t PublicationBytes = WindowBytes - ControlBytes;
 constexpr off_t PhysicalBase = 0x3fc00000;
 constexpr off_t PublicationPhysicalBase = PhysicalBase + ControlBytes;
+constexpr std::size_t PacketOffset = 0x10000;
+constexpr std::size_t PacketBytes = 0x40000;
 
 // Private A/B control: no renderer, pacing, diagnostic or clock changes.
 inline bool disable_write_combining(const char* value)
@@ -24,6 +26,13 @@ inline bool disable_write_combining(const char* value)
     if (!value || std::strcmp(value, "0") == 0) return false;
     if (std::strcmp(value, "1") == 0) return true;
     throw std::runtime_error("NDS4MISTER_H3D_DISABLE_WC must be 0 or 1");
+}
+
+inline bool enable_packet_nc(const char* value)
+{
+    if (!value || std::strcmp(value, "0") == 0) return false;
+    if (std::strcmp(value, "1") == 0) return true;
+    throw std::runtime_error("NDS4MISTER_PACKET_NC must be 0 or 1");
 }
 
 struct PosixMappingOps {
@@ -38,6 +47,11 @@ struct PosixMappingOps {
     int unmap(void* address, std::size_t bytes)
     {
         return ::munmap(address, bytes);
+    }
+    void* map_readonly_at(void* address, std::size_t bytes, int fd, off_t offset)
+    {
+        return ::mmap(address, bytes, PROT_READ, MAP_SHARED | MAP_FIXED,
+                      fd, offset);
     }
 };
 
@@ -89,6 +103,27 @@ class BasicMapping {
         std::size_t size() const { return bytes_; }
         int error() const { return error_; }
 
+        bool replace_packets_readonly()
+        {
+            if (address_ == MAP_FAILED || bytes_ < PacketOffset + PacketBytes) {
+                error_ = EINVAL;
+                return false;
+            }
+            const int fd = ops_.open("/dev/nds_mem_input_nc",
+                                     O_RDONLY | O_SYNC | O_CLOEXEC);
+            if (fd < 0) { error_ = errno; return false; }
+            auto* target = static_cast<std::byte*>(address_) + PacketOffset;
+            // MAP_FIXED replaces pages inside this object's OWN reservation.
+            // It does not create a second VMA alias to the Device pages. On
+            // failure, abort startup; Region destruction releases the entire
+            // reservation, including any hole left by a failed replacement.
+            void* mapped = ops_.map_readonly_at(
+                target, PacketBytes, fd, PhysicalBase + PacketOffset);
+            error_ = mapped == MAP_FAILED ? errno : 0;
+            ops_.close(fd);
+            return mapped != MAP_FAILED;
+        }
+
     private:
         Ops& ops_;
         void* address_ = MAP_FAILED;
@@ -108,7 +143,8 @@ public:
             return;
         }
 
-        // Only header/policy/packet pages retain Device attributes. Never map
+        // Header/policy and initially packet pages use Device attributes.
+        // The opt-in packet overlay replaces only its owned pages. Never map
         // the pixel pages here: a second WC VMA for those physical pages would
         // leave an ARM memory-type alias, even if we avoid its old pointer.
         if (!control_.map("/dev/mem", ControlBytes, PhysicalBase))
@@ -140,6 +176,16 @@ public:
         return physical_ ? publication_.data() : nullptr;
     }
     bool write_combined() const { return wc_device_ != nullptr; }
+    void enable_uncached_packets()
+    {
+        if (!physical_)
+            throw std::runtime_error("packet NC mapping requires physical memory");
+        if (packet_nc_) return;
+        if (!control_.replace_packets_readonly())
+            mapping_error("map read-only H3D input packets", control_.error());
+        packet_nc_ = true;
+    }
+    bool packets_uncached() const { return packet_nc_; }
     std::string mode_message() const
     {
         if (!physical_) return {};
@@ -167,6 +213,7 @@ private:
     Region publication_;
     bool physical_ = false;
     bool forced_device_ = false;
+    bool packet_nc_ = false;
     const char* wc_device_ = nullptr;
     int fallback_error_ = 0;
 };

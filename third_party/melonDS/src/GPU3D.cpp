@@ -790,6 +790,9 @@ void MatrixTranslate(s32* m, s32* s)
 void GPU3D::UpdateClipMatrix() noexcept
 {
     if (!ClipMatrixDirty) return;
+#if NDS4MISTER_GEOMETRY_TIMERS
+    GeometryProfile::Scope timer(GeometryTimers,GeometryStage::Matrix);
+#endif
     ClipMatrixDirty = false;
 
     MatrixMult4x4To(ClipMatrix, ProjMatrix, PosMatrix);
@@ -1102,6 +1105,9 @@ int ClipAgainstPlane(const GPU3D& gpu, Vertex* vertices, int nverts, int clipsta
 template<bool attribs>
 int ClipPolygon(GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
 {
+#if NDS4MISTER_GEOMETRY_TIMERS
+    GeometryProfile::Scope timer(gpu.GeometryTimers,GeometryStage::Clipping);
+#endif
     // clip.
     // for each vertex:
     // if it's outside, check if the previous and next vertices are inside
@@ -1143,6 +1149,9 @@ bool ClipCoordsEqual(Vertex* a, Vertex* b)
 
 void GPU3D::SubmitPolygon() noexcept
 {
+#if NDS4MISTER_GEOMETRY_TIMERS
+    GeometryProfile::Scope timer(GeometryTimers,GeometryStage::Polygon);
+#endif
     if (UseLightingResultReuse && PolygonMode == 1 && TrySubmitOrthographicQuad<4096>())
         return;
 
@@ -1181,6 +1190,12 @@ void GPU3D::SubmitPolygon() noexcept
     normalZ = ((s64)(v0->Position[0]-v1->Position[0]) * (v2->Position[1]-v1->Position[1]))
         - ((s64)(v0->Position[1]-v1->Position[1]) * (v2->Position[0]-v1->Position[0]));
 
+#if NDS4MISTER_CULL_NORMAL_CLZ
+    const u32 normalShift = NDS4MiSTerGXNormalShift(normalX, normalY, normalZ);
+    normalX >>= normalShift;
+    normalY >>= normalShift;
+    normalZ >>= normalShift;
+#else
     while ((((normalX>>31) ^ (normalX>>63)) != 0) ||
            (((normalY>>31) ^ (normalY>>63)) != 0) ||
            (((normalZ>>31) ^ (normalZ>>63)) != 0))
@@ -1189,6 +1204,7 @@ void GPU3D::SubmitPolygon() noexcept
         normalY >>= 4;
         normalZ >>= 4;
     }
+#endif
 
     dot = ((s64)v1->Position[0] * normalX) + ((s64)v1->Position[1] * normalY) + ((s64)v1->Position[3] * normalZ);
 
@@ -1571,6 +1587,9 @@ void GPU3D::SubmitPolygon() noexcept
 
 void GPU3D::SubmitVertex() noexcept
 {
+#if NDS4MISTER_GEOMETRY_TIMERS
+    GeometryProfile::Scope timer(GeometryTimers,GeometryStage::Vertex);
+#endif
     if (ExternalGeometryDiscardActive)
     {
         // The frame is already obsolete, but the coordinate registers,
@@ -1731,6 +1750,9 @@ void GPU3D::SubmitVertex() noexcept
 // Preserve the qualified Beta12 arithmetic as the path for other games.
 void GPU3D::CalculateLightingUncached() noexcept
 {
+#if NDS4MISTER_GEOMETRY_TIMERS
+    GeometryProfile::Scope timer(GeometryTimers,GeometryStage::Lighting);
+#endif
     if ((TexParam >> 30) == 2)
     {
         TexCoords[0] = RawTexCoords[0] + (((s64)Normal[0]*TexMatrix[0] + (s64)Normal[1]*TexMatrix[4] + (s64)Normal[2]*TexMatrix[8]) >> 21);
@@ -1849,6 +1871,9 @@ void GPU3D::CalculateLighting() noexcept
 
 void GPU3D::CalculateLighting(u32 normalKey) noexcept
 {
+#if NDS4MISTER_GEOMETRY_TIMERS
+    GeometryProfile::Scope timer(GeometryTimers,GeometryStage::Lighting);
+#endif
     if ((TexParam >> 30) == 2)
     {
         TexCoords[0] = RawTexCoords[0] + (((s64)Normal[0]*TexMatrix[0] + (s64)Normal[1]*TexMatrix[4] + (s64)Normal[2]*TexMatrix[8]) >> 21);
@@ -2272,6 +2297,23 @@ bool GPU3D::ExternalCommandsEmpty() const noexcept
     return ExternalBatchRead == ExternalBatchCount && CmdPIPE.IsEmpty();
 }
 
+static inline void TransformTextureCoordinatesMode1(const s16* raw, const s32* matrix, s16* out)
+{
+    // Only bits 12..27 survive the shift and s16 store. Unsigned operations
+    // preserve the ARM scalar path's modulo-32 overflow without C++ signed UB.
+    const u32 s = u32(raw[0]), t = u32(raw[1]);
+    const u32 x = s*u32(matrix[0]) + t*u32(matrix[4]) + u32(matrix[8]) + u32(matrix[12]);
+    const u32 y = s*u32(matrix[1]) + t*u32(matrix[5]) + u32(matrix[9]) + u32(matrix[13]);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    // One alias-safe paired store; no cached matrix state to invalidate.
+    const u32 xy = ((x >> 12) & 0xffffu) | ((y << 4) & 0xffff0000u);
+    memcpy(out, &xy, sizeof(xy));
+#else
+    out[0] = s16(x >> 12);
+    out[1] = s16(y >> 12);
+#endif
+}
+
 void GPU3D::ExecuteCommand() noexcept
 {
     CmdFIFOEntry entry = ExternalCommandReplay &&
@@ -2291,6 +2333,9 @@ void GPU3D::ExecuteCommand() noexcept
     NDS4MiSTerGXExecuted++;
 #endif
     const u8 c = entry.Command;
+#if NDS4MISTER_GEOMETRY_TIMERS
+    GeometryProfile::Scope matrix_timer(GeometryTimers,GeometryStage::Matrix,c>=0x10 && c<=0x1c);
+#endif
 
     // The H3B owner has already validated and normalized every external GX
     // command before it reaches this FIFO. Mario Kart's measured stream spends
@@ -2328,8 +2373,13 @@ void GPU3D::ExecuteCommand() noexcept
             RawTexCoords[1] = entry.Param >> 16;
             if ((TexParam >> 30) == 1 && !TextureMatrixKnownIdentity)
             {
-                TexCoords[0] = (RawTexCoords[0]*TexMatrix[0] + RawTexCoords[1]*TexMatrix[4] + TexMatrix[8] + TexMatrix[12]) >> 12;
-                TexCoords[1] = (RawTexCoords[0]*TexMatrix[1] + RawTexCoords[1]*TexMatrix[5] + TexMatrix[9] + TexMatrix[13]) >> 12;
+                if (UsePairedTextureCoordinates)
+                    TransformTextureCoordinatesMode1(RawTexCoords, TexMatrix, TexCoords);
+                else
+                {
+                    TexCoords[0] = (RawTexCoords[0]*TexMatrix[0] + RawTexCoords[1]*TexMatrix[4] + TexMatrix[8] + TexMatrix[12]) >> 12;
+                    TexCoords[1] = (RawTexCoords[0]*TexMatrix[1] + RawTexCoords[1]*TexMatrix[5] + TexMatrix[9] + TexMatrix[13]) >> 12;
+                }
             }
             else
             {
@@ -2597,8 +2647,13 @@ void GPU3D::ExecuteCommand() noexcept
             RawTexCoords[1] = entry.Param >> 16;
             if ((TexParam >> 30) == 1)
             {
-                TexCoords[0] = (RawTexCoords[0]*TexMatrix[0] + RawTexCoords[1]*TexMatrix[4] + TexMatrix[8] + TexMatrix[12]) >> 12;
-                TexCoords[1] = (RawTexCoords[0]*TexMatrix[1] + RawTexCoords[1]*TexMatrix[5] + TexMatrix[9] + TexMatrix[13]) >> 12;
+                if (UsePairedTextureCoordinates)
+                    TransformTextureCoordinatesMode1(RawTexCoords, TexMatrix, TexCoords);
+                else
+                {
+                    TexCoords[0] = (RawTexCoords[0]*TexMatrix[0] + RawTexCoords[1]*TexMatrix[4] + TexMatrix[8] + TexMatrix[12]) >> 12;
+                    TexCoords[1] = (RawTexCoords[0]*TexMatrix[1] + RawTexCoords[1]*TexMatrix[5] + TexMatrix[9] + TexMatrix[13]) >> 12;
+                }
             }
             else
             {
@@ -3395,7 +3450,14 @@ void GPU3D::WriteExternalNormalizedCommandTriple(
     // These three commands cannot affect GX stack/test counters. Keep
     // command order, trace emission, geometry-enable and FIFO-tail behavior.
     // Only amortize queue admission when all entries fit without compaction.
-    if (ExternalCommandReplay && UseSpriteRasterSpans &&
+    // P020 extends the already-qualified Portrait admission path to retail
+    // MKDS's existing paired-coordinate policy. This only batches queue
+    // bookkeeping; command execution and every fallback remain unchanged.
+    if (ExternalCommandReplay && (UseSpriteRasterSpans
+#if NDS4MISTER_MKDS_BATCH_TRIPLES
+        || UsePairedTextureCoordinates
+#endif
+        ) &&
         (packedCommands & 0x00E0E0E0u) == 0x00202020u &&
         CmdPIPE.IsEmpty() && ExternalBatch.size() - ExternalBatchCount >= 3)
     {

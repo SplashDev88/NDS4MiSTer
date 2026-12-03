@@ -18,6 +18,7 @@
 
 #include <limits>
 #include "GPU3D_Soft.h"
+#include "../../../tools/fpga3d/compact_renderer.h"
 #include "../../../tools/fpga3d/packed_perspective.h"
 #include "NDS4MiSTerBackgroundRows.h"
 #include "NDS4MiSTerBackgroundSpans.h"
@@ -231,11 +232,13 @@ SoftRenderer3D::SoftRenderer3D(melonDS::GPU3D& gpu3D, SoftRenderer& parent) noex
         const char* value = std::getenv(name);
         return value && std::strcmp(value, "1") == 0;
     };
+    PositionalDamageProbe = enabled("NDS4MISTER_POSITIONAL_DAMAGE_PROBE");
     DisabledEffectBits =
         (enabled("NDS4MISTER_DISABLE_3D_AA") ? (1u << 4) : 0) |
         (enabled("NDS4MISTER_DISABLE_3D_EDGE") ? (1u << 5) : 0) |
         (enabled("NDS4MISTER_DISABLE_3D_FOG") ? (1u << 7) : 0);
-    DropShadows = enabled("NDS4MISTER_DISABLE_3D_SHADOWS");
+    DropShadowsRequested = enabled("NDS4MISTER_DISABLE_3D_SHADOWS");
+    DropShadows = DropShadowsRequested;
     if (const char* choice = std::getenv("NDS4MISTER_NEUTRAL_WHITE"))
         NeutralWhiteOverride = std::strcmp(choice, "auto") == 0 ? -1 :
             (std::strcmp(choice, "1") == 0 ? 1 : 0);
@@ -1675,7 +1678,11 @@ void SoftRenderer3D::RenderShadowMaskScanline(
         if (!RunDepthTest(fnDepthTest, DepthBuffer[pixeladdr], z, dstattr))
             stencilBuffer[256*(y&0x1) + x] = 1;
 
-        if (dstattr & 0xF)
+        if ((dstattr & 0xF)
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            && LowerLayerBufferSize
+#endif
+           )
         {
             pixeladdr += BufferSize;
             if (!RunDepthTest(fnDepthTest, DepthBuffer[pixeladdr], z, AttrBuffer[pixeladdr]))
@@ -1702,7 +1709,11 @@ void SoftRenderer3D::RenderShadowMaskScanline(
         if (!RunDepthTest(fnDepthTest, DepthBuffer[pixeladdr], z, dstattr))
             stencilBuffer[256*(y&0x1) + x] = 1;
 
-        if (dstattr & 0xF)
+        if ((dstattr & 0xF)
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            && LowerLayerBufferSize
+#endif
+           )
         {
             pixeladdr += BufferSize;
             if (!RunDepthTest(fnDepthTest, DepthBuffer[pixeladdr], z, AttrBuffer[pixeladdr]))
@@ -1729,7 +1740,11 @@ void SoftRenderer3D::RenderShadowMaskScanline(
         if (!RunDepthTest(fnDepthTest, DepthBuffer[pixeladdr], z, dstattr))
             stencilBuffer[256*(y&0x1) + x] = 1;
 
-        if (dstattr & 0xF)
+        if ((dstattr & 0xF)
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            && LowerLayerBufferSize
+#endif
+           )
         {
             pixeladdr += BufferSize;
             if (!RunDepthTest(fnDepthTest, DepthBuffer[pixeladdr], z, AttrBuffer[pixeladdr]))
@@ -2863,6 +2878,10 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
         if (polygon->IsShadow)
         {
             u8 stencil = stencilBuffer[256*(y&0x1) + x];
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            // Backing-only stencil coverage cannot affect the visible layer.
+            if (!LowerLayerBufferSize) stencil &= 1u;
+#endif
             if (!stencil)
                 continue;
             if (!(stencil & 0x1))
@@ -2965,6 +2984,10 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
         if (polygon->IsShadow)
         {
             u8 stencil = stencilBuffer[256*(y&0x1) + x];
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            // Backing-only stencil coverage cannot affect the visible layer.
+            if (!LowerLayerBufferSize) stencil &= 1u;
+#endif
             if (!stencil)
                 continue;
             if (!(stencil & 0x1))
@@ -3056,6 +3079,10 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
         if (polygon->IsShadow)
         {
             u8 stencil = stencilBuffer[256*(y&0x1) + x];
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            // Backing-only stencil coverage cannot affect the visible layer.
+            if (!LowerLayerBufferSize) stencil &= 1u;
+#endif
             if (!stencil)
                 continue;
             if (!(stencil & 0x1))
@@ -4098,6 +4125,10 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
         if (false)
         {
             u8 stencil = stencilBuffer[256*(y&0x1) + x];
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            // Backing-only stencil coverage cannot affect the visible layer.
+            if (!LowerLayerBufferSize) stencil &= 1u;
+#endif
             if (!stencil)
                 continue;
             if (!(stencil & 0x1))
@@ -4210,6 +4241,10 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
         if (false)
         {
             u8 stencil = stencilBuffer[256*(y&0x1) + x];
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            // Backing-only stencil coverage cannot affect the visible layer.
+            if (!LowerLayerBufferSize) stencil &= 1u;
+#endif
             if (!stencil)
                 continue;
             if (!(stencil & 0x1))
@@ -4301,6 +4336,10 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
         if (false)
         {
             u8 stencil = stencilBuffer[256*(y&0x1) + x];
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            // Backing-only stencil coverage cannot affect the visible layer.
+            if (!LowerLayerBufferSize) stencil &= 1u;
+#endif
             if (!stencil)
                 continue;
             if (!(stencil & 0x1))
@@ -5256,6 +5295,9 @@ int SoftRenderer3D::SetupRenderPolygons(Polygon** polygons, int npolys, bool cle
     LowerLayerBufferSize = SingleLayerAAOff && !AlternateRowsRequested &&
         !QuarterRequested && !TinyRequested && !(EffectiveDispCnt & (1u << 4))
         ? 0 : BufferSize;
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+    const bool singleLayerShadows = GPU3D.NativeShadowSingleLayerEligible();
+#endif
     RectangleTextureXCount = 0;
     const bool prepareTextureX = UseRectangleTextureX && !FpgaEmitting &&
         !AlternateRows && !Quarter && !Tiny;
@@ -5268,10 +5310,13 @@ int SoftRenderer3D::SetupRenderPolygons(Polygon** polygons, int npolys, bool cle
         if (polygons[i]->Degenerate) continue;
         if (DropShadows &&
             (polygons[i]->IsShadowMask || polygons[i]->IsShadow)) continue;
-        // Keep the established two-layer stencil semantics for every frame
-        // containing shadow geometry. Ordinary AA-off frames have no final
-        // consumer of lower colors, depth or attributes.
+        // Default retains the established two-layer stencil semantics.
+        // The experimental native AA-off path retains top-layer stencil and
+        // shadows, but has no displayed consumer of backing-layer pixels.
         if (polygons[i]->IsShadowMask || polygons[i]->IsShadow)
+#if NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+            if (!singleLayerShadows)
+#endif
             LowerLayerBufferSize = BufferSize;
         SetupPolygon(&PolygonList[j], polygons[i], textureBinding);
         if (prepareTextureX) PrepareRectangleTextureX(&PolygonList[j]);
@@ -5435,11 +5480,20 @@ bool SoftRenderer3D::RasterBandQueueSafe(int npolys) const
     bool boundaryPrevIsShadowMask[RasterBandCount] {};
     u32 activePolygonMask[PolygonMaskWords] {};
     bool canonicalPrevIsShadowMask = PrevIsShadowMask;
+#if NDS4MISTER_SHADOW_WEIGHTED_BANDS
+    int nextBoundary = 0;
+#endif
     for (int y = 0; y < VisibleScanlines; ++y)
     {
+#if NDS4MISTER_SHADOW_WEIGHTED_BANDS
+        if (y == RasterBandBoundaries[nextBoundary])
+            boundaryPrevIsShadowMask[nextBoundary++] =
+                canonicalPrevIsShadowMask;
+#else
         if ((y % RasterBandLines) == 0)
             boundaryPrevIsShadowMask[y / RasterBandLines] =
                 canonicalPrevIsShadowMask;
+#endif
 
         for (u16 i = ScanlineEndOffsets[y];
              i < ScanlineEndOffsets[y + 1]; ++i)
@@ -5471,11 +5525,20 @@ bool SoftRenderer3D::RasterBandQueueSafe(int npolys) const
     std::fill_n(activePolygonMask, ActivePolygonMaskWords, 0);
     bool workerPrevIsShadowMask = PrevIsShadowMask;
     bool stencilParityInitialized[2] {true, true};
+#if NDS4MISTER_SHADOW_WEIGHTED_BANDS
+    int band = 0;
+#endif
     for (int y = 0; y < VisibleScanlines; ++y)
     {
+#if NDS4MISTER_SHADOW_WEIGHTED_BANDS
+        if (y != 0 && y == RasterBandBoundaries[band + 1])
+        {
+            ++band;
+#else
         const int band = y / RasterBandLines;
         if (y != 0 && (y % RasterBandLines) == 0)
         {
+#endif
             if (boundaryPrevIsShadowMask[band]) return false;
             workerPrevIsShadowMask = false;
             stencilParityInitialized[0] = false;
@@ -5923,6 +5986,8 @@ bool SoftRenderer3D::TryFpgaFrame()
     if (!FullFrameCompletion || AlternateRows || Quarter || Tiny)
         return trace.finish(Outcome::NotFullFrame);
     if (!CurrentPolygonCount) return trace.finish(Outcome::Empty);
+    const bool compactFrame=fpga3d::compactAvailable() &&
+        CurrentPolygonCount>=128 && CurrentPolygonCount<=768;
     if (GPU3D.RowDepthRectanglesEnabled() && CurrentPolygonCount >= 128)
     {
         // These rectangles cost less to draw on the ARM than to encode as
@@ -5960,12 +6025,18 @@ bool SoftRenderer3D::TryFpgaFrame()
     for(int i=0;i<CurrentPolygonCount;i++)
     {
         const auto& rp=PolygonList[i];const auto& ps=rp.PixelState;
+        // The initial compact hardware trial retains the original software
+        // renderer for shadow frames while the shared consumer's lower-layer
+        // stencil discrepancy is unresolved. Shadows are never omitted.
+        if(compactFrame && (rp.PolyData->IsShadow || rp.PolyData->IsShadowMask))
+            return trace.finish(Outcome::ShadowMode);
         needsToon|=ps.BlendMode==2 && !rp.PolyData->IsShadowMask;
         if(ps.Wireframe) return trace.finish(Outcome::Wireframe);
         if(rp.PolyData->IsShadow && !(ps.BlendMode&1)) return trace.finish(Outcome::ShadowMode);
         if(!rp.PolyData->IsShadowMask && ps.TextureEnabled && !ps.TexturePixels) return trace.finish(Outcome::TextureMissing);
     }
-    constexpr size_t rawBudget=fpga3d::TextureBytes-fpga3d::MaxCommands*64;
+    const size_t rawBudget=compactFrame?fpga3d::TextureBytes:
+        fpga3d::TextureBytes-fpga3d::MaxCommands*64;
     std::vector<fpga3d::Frame::TextureUse> textureUses;
     if(fpga3d::adaptiveAdmission)
     {
@@ -5974,7 +6045,8 @@ bool SoftRenderer3D::TryFpgaFrame()
         // scenes retain lossless indexed admission; no feature is disabled.
         // FFIII battles reuse a small set of textures that fit after lossless
         // packing. Cap the decoded size before spending time preparing it.
-        const size_t preflightBudget=fpga3d::ffiiiIndexedTextures ? 2*rawBudget : rawBudget;
+        const size_t preflightBudget=compactFrame?4*rawBudget:
+            fpga3d::ffiiiIndexedTextures ? 2*rawBudget : rawBudget;
         std::map<const u32*,size_t> unique;
         size_t bytes=0;
         for(int i=0;i<CurrentPolygonCount;i++)
@@ -6050,25 +6122,37 @@ bool SoftRenderer3D::TryFpgaFrame()
         FpgaFrame.append(fpga3d::edge(DepthBuffer[0],AttrBuffer[0],GPU3D.RenderEdgeTable));
     if(needsToon)for(unsigned half=0;half<2;half++)
         FpgaFrame.append(fpga3d::toon(half,GPU3D.RenderToonTable));
-    FpgaFrame.startStream();
-    PrepareFpgaSpanCache();
     FpgaEmitting=true;
-    for(int y=0;y<192 && FpgaFrame.valid && !FpgaFrame.transportError;y++)
+    if(compactFrame)
     {
-        const auto offset=FirstPixelOffset+y*ScanlineWidth;
-        FpgaFrame.append(fpga3d::clear(y,ColorBuffer[offset],DepthBuffer[offset],(AttrBuffer[offset]&16)!=0,
-            AttrBuffer[offset],EffectiveDispCnt));
-        RenderScanline(y,PolygonList,ActivePolygonMask,PrevIsShadowMask,StencilBuffer,
-            0,256,FinalPassMinX,FinalPassMaxX);
-        const bool fogClear=(EffectiveDispCnt&(1u<<7)) && (GPU3D.RenderClearAttr1&(1u<<15));
-        const unsigned first=fogClear?0:std::min(FinalPassMinX[y],FinalPassMaxX[y]);
-        const unsigned end=fogClear?256:FinalPassMaxX[y];
-        FpgaFrame.append(fpga3d::flush(y,first,end));
-        FpgaFrame.publish();
+        BuildScanlinePolygonLists(CurrentPolygonCount);
+        if(!fpga3d::CompactRenderer::build(*this,FpgaCompact,true))
+        {
+            FpgaFrame.valid=false;FpgaFrame.failure=Outcome::CommandCapacity;
+        }
+    }
+    else
+    {
+        FpgaFrame.startStream();
+        PrepareFpgaSpanCache();
+        for(int y=0;y<192 && FpgaFrame.valid && !FpgaFrame.transportError;y++)
+        {
+            const auto offset=FirstPixelOffset+y*ScanlineWidth;
+            FpgaFrame.append(fpga3d::clear(y,ColorBuffer[offset],DepthBuffer[offset],(AttrBuffer[offset]&16)!=0,
+                AttrBuffer[offset],EffectiveDispCnt));
+            RenderScanline(y,PolygonList,ActivePolygonMask,PrevIsShadowMask,StencilBuffer,
+                0,256,FinalPassMinX,FinalPassMaxX);
+            const bool fogClear=(EffectiveDispCnt&(1u<<7)) && (GPU3D.RenderClearAttr1&(1u<<15));
+            const unsigned first=fogClear?0:std::min(FinalPassMinX[y],FinalPassMaxX[y]);
+            const unsigned end=fogClear?256:FinalPassMaxX[y];
+            FpgaFrame.append(fpga3d::flush(y,first,end));
+            FpgaFrame.publish();
+        }
     }
     FpgaEmitting=false;
     trace.next(fpga3d::Stage::Submit);
-    if(FpgaFrame.submit(ColorBuffer+FirstPixelOffset,ScanlineWidth))
+    if(compactFrame?FpgaFrame.submitCompact(FpgaCompact.words,ColorBuffer+FirstPixelOffset,ScanlineWidth):
+       FpgaFrame.submit(ColorBuffer+FirstPixelOffset,ScanlineWidth))
     {
         if (fpga3d::completedFrames==1 || fpga3d::completedFrames%600==0)
             std::fprintf(stderr,"FPGA3D span_cache_hits=%u polygons=%d reused_commands=%u\n",
@@ -6179,12 +6263,20 @@ void SoftRenderer3D::RenderPolygonsDualCore(
             }
         }
     }
-    // The existing shadow/stencil gate was proved at fixed 48-line
-    // boundaries. Preserve that layout for every shadow-bearing frame.
-    // Publish the complete plan before waking either raster worker.
+    // Publish a complete, stencil-checked plan before waking either worker.
+    // P019 admits weighted shadow bands only for the existing CRC-qualified
+    // USA MKDS policy intersection, at native resolution with AA off. The
+    // ordinary four-band path remains the fallback for rejected proposals.
+    bool allowShadowWeights = false;
+#if NDS4MISTER_SHADOW_WEIGHTED_BANDS
+    allowShadowWeights = GPU3D.PairedTextureCoordinatesEnabled() &&
+        GPU3D.ApproximateFactorsEnabled() && !AlternateRows && !Quarter &&
+        !Tiny && !(EffectiveDispCnt & (1u << 4));
+#endif
     for (int band = 0; band <= RasterBandCount; ++band)
         RasterBandBoundaries[band] = band * RasterBandLines;
-    if (WeightedRasterBands && bandQueueRequested && !frameHasShadow)
+    if (WeightedRasterBands && bandQueueRequested &&
+        (!frameHasShadow || allowShadowWeights))
     {
         u32 tileWork[RasterWorkTileCount] {};
         if (RasterTileHistoryValid)
@@ -6199,11 +6291,24 @@ void SoftRenderer3D::RenderPolygonsDualCore(
         NDS4MiSTerBalancedRasterBands(tileWork, RasterBandBoundaries);
         for (s32& boundary : RasterBandBoundaries) boundary *= RasterWorkTileLines;
     }
-    const bool bandQueueSafe =
+    bool bandQueueSafe =
         bandQueueRequested && RasterBandQueueSafe(polygonsPrepared);
+#if NDS4MISTER_SHADOW_WEIGHTED_BANDS
+    if (!bandQueueSafe && bandQueueRequested && frameHasShadow &&
+        WeightedRasterBands && allowShadowWeights)
+    {
+        // A proposed cut may cross a stencil dependency even though the old
+        // fixed cuts were safe. Check that old plan before falling back to
+        // adaptive two-way rendering; never weaken the ordering proof.
+        for (int band = 0; band <= RasterBandCount; ++band)
+            RasterBandBoundaries[band] = band * RasterBandLines;
+        bandQueueSafe = RasterBandQueueSafe(polygonsPrepared);
+    }
+#endif
     const bool bandQueueFrame = bandQueueSafe;
     CollectRasterTileCosts =
-        WeightedRasterBands && bandQueueFrame && !frameHasShadow;
+        WeightedRasterBands && bandQueueFrame &&
+        (!frameHasShadow || allowShadowWeights);
     if (!CollectRasterTileCosts) RasterTileHistoryValid = false;
     else std::fill_n(RasterTileCosts, RasterWorkTileCount, 0);
     // AA edge coverage advances only for depth/alpha-accepted pixels.
@@ -6530,6 +6635,7 @@ void SoftRenderer3D::FinishRendering()
 
 u32 SoftRenderer3D::CurrentEffectMask() noexcept
 {
+    DropShadows = DropShadowsRequested || GPU3D.ShadowOmissionEnabled();
     if (!GraphicsControl.attached()) return DisabledEffectBits;
     // One atomic snapshot chooses both options for this frame. The host's
     // saved/menu setting takes precedence over the legacy experiment variable.
@@ -6630,7 +6736,8 @@ void SoftRenderer3D::PrepareBackgroundRows(bool textureChanged, bool forceRecove
         if (positional)
             BackgroundSpans->preparePositions(GPU3D, EffectiveDispCnt, [&](const Polygon& p) {
                 return !textureChanged || TextureCache.HasDecodedTexture(p.TexParam, p.TexPalette);
-            });
+            }, PositionalDamageProbe && GPU3D.IsPositionalDamageProbeEligible() &&
+                GPU3D.IntegralTextureSpansEnabled());
         else
             BackgroundSpans->prepare(GPU3D, EffectiveDispCnt, !textureChanged);
         std::copy(BackgroundSpans->reusable.begin(), BackgroundSpans->reusable.end(), BackgroundReuse);
@@ -6697,6 +6804,7 @@ void SoftRenderer3D::RenderFrame()
     SolidSpans = SolidSpansOverride < 0 ? GPU3D.SolidSpansEnabled() :
         SolidSpansOverride != 0;
     const bool previousRenderOff = RenderOff;
+    const bool previousDropShadows = DropShadows;
     const u32 nextDispCnt = GPU3D.RenderDispCnt & ~CurrentEffectMask();
     // Neutral-white shading has a separate cartridge policy and requires AA Off.
     NeutralWhite = NeutralWhiteOverride < 0 ?
@@ -6708,7 +6816,8 @@ void SoftRenderer3D::RenderFrame()
     const bool effectsChanged = nextDispCnt != EffectiveDispCnt;
     EffectiveDispCnt = nextDispCnt;
     UpdateAlternateRows();
-    const bool qualityChanged = effectsChanged || previousAlternateRows != AlternateRows ||
+    const bool qualityChanged = effectsChanged || previousDropShadows != DropShadows ||
+        previousAlternateRows != AlternateRows ||
         previousRenderOff != RenderOff || previousQuarter != Quarter || previousTiny != Tiny;
     if (previousRenderOff != RenderOff) {
         SparseClearStateValid = false;
@@ -6796,8 +6905,10 @@ void SoftRenderer3D::RestartFrame()
 {
     SetupRenderThread();
     const bool previousRenderOff = RenderOff;
+    const bool previousDropShadows = DropShadows;
     const u32 next = GPU3D.RenderDispCnt & ~CurrentEffectMask();
-    if (next != EffectiveDispCnt || previousRenderOff != RenderOff) FrameIdentical = false;
+    if (next != EffectiveDispCnt || previousRenderOff != RenderOff ||
+        previousDropShadows != DropShadows) FrameIdentical = false;
     if (previousRenderOff != RenderOff) {
         SparseClearStateValid = false;
         RasterTileHistoryValid = false;

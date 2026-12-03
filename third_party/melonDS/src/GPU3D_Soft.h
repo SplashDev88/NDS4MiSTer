@@ -24,6 +24,7 @@
 #include "NDS4MiSTer_FastDivide.h"
 #include "Platform.h"
 #include "../../../tools/fpga3d/transport.h"
+#include "../../../tools/fpga3d/compact_producer.h"
 #include "../../../src/common/GraphicsControl.h"
 #include <algorithm>
 #include <thread>
@@ -31,6 +32,8 @@
 #if defined(__arm__) && defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
+
+namespace fpga3d { struct CompactRenderer; }
 
 namespace melonDS
 {
@@ -1314,6 +1317,7 @@ class NDS4MiSTerBackgroundSpanCache;
 
 class SoftRenderer3D : public Renderer3D
 {
+    friend struct fpga3d::CompactRenderer;
 public:
     bool DumpCompletedInputs(const char* path) const;
     void RecordPalettePhase215();
@@ -2696,6 +2700,7 @@ private:
     u32 UploadTextureMapping[4] {}, UploadPaletteMapping[8] {};
     bool UseTextureCache;
     fpga3d::Frame FpgaFrame;
+    fpga3d::CompactProducer FpgaCompact;
     fpga3d::Admission FpgaAdmission;
     fpga3d::Profile FpgaProfile;
     bool FpgaEmitting = false;
@@ -2820,7 +2825,8 @@ private:
     u32 DisabledEffectBits = 0;
     u32 EffectiveDispCnt = 0;
     // Zero prevents access to the invisible AA backing layer. A frame with
-    // AA or shadow geometry retains the original physical layer offset.
+    // AA retains the original physical layer offset. Shadow geometry does too
+    // unless the experimental native shadow single-layer path is built in.
     bool SingleLayerAAOff = true;
     u32 LowerLayerBufferSize = BufferSize;
     bool AlternateRowsRequested = false;
@@ -2841,6 +2847,7 @@ private:
     void SkipPolygonRow(RendererPolygon* rp, s32 y, bool& prevIsShadowMask);
     void DuplicateAlternateRows(bool attributes);
     bool DropShadows = false;
+    bool DropShadowsRequested = false;
     nds4mister::GraphicsControl GraphicsControl;
     u32 CurrentEffectMask() noexcept;
     bool RenderOff = false;
@@ -2853,6 +2860,7 @@ private:
     std::unique_ptr<NDS4MiSTerBackgroundSpanCache> BackgroundSpans;
     bool AvoidEmptyPerspectiveBatches = true; // Scalar tails need no empty SIMD batch.
     bool UseBackgroundSpans = true; // The existing exact-header background policy scopes this path.
+    bool PositionalDamageProbe = false;
     bool BackgroundSpanFrame = false;
     bool BackgroundSpansActive = false;
     s16 BackgroundDirtyStart[192] {};

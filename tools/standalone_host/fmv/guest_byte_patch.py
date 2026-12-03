@@ -496,6 +496,47 @@ def extend_itcm(source, header, raw, recipe):
     return image.finish()
 
 
+def extend_relocated_itcm(decoded, address, recipe):
+    """Reserve a diagnostic initializer in an exact, decoded ARM9 image.
+
+    This optional recipe is applied only after the whole ROM/ARM9 identity
+    and original edit bytes have passed admission. The existing second
+    autoload is shifted in the stored image, never changed or relocated in
+    emulated RAM. The final rebuilt ARM9 digest is still mandatory.
+    """
+    settings = recipe['settings_offset']
+    require(settings % 4 == 0 and 0 <= settings <= len(decoded)-24,
+            'Invalid diagnostic module settings')
+    table, end, blob = struct.unpack_from('<3I', decoded, settings)
+    table -= address
+    end -= address
+    blob -= address
+    require(settings+24 <= blob < table and table+24 == end == len(decoded),
+            'Diagnostic ARM9 autoload layout differs')
+    original_table = bytes.fromhex(recipe['table_before'])
+    require(len(original_table) == 24 and decoded[table:end] == original_table,
+            'Diagnostic autoload entries differ')
+    itcm, size, bss, second, second_size, second_bss = struct.unpack('<6I', original_table)
+    extension = bytes.fromhex(recipe['text'])
+    require(itcm == 0x01ff8000 and bss == 0 and size % 4 == 0 and
+            itcm+size == recipe['entry_address'] and extension and len(extension) % 4 == 0 and
+            size+len(extension) <= 32768 and blob+size+second_size == table and
+            second >= 0x02000000 and second+second_size+second_bss <= 0x100000000,
+            'Diagnostic initializer exceeds reserved ITCM or overlaps another initializer')
+    arena = recipe['arena_offset']
+    require(arena % 4 == 0 and 0 <= arena <= blob-4 and
+            not settings <= arena < settings+24 and
+            struct.unpack_from('<I', decoded, arena)[0] == itcm+size,
+            'Diagnostic ITCM arena limit differs')
+    growth = len(extension)
+    result = bytearray(decoded)
+    struct.pack_into('<I', result, arena, itcm+size+growth)
+    struct.pack_into('<II', result, settings, address+table+growth, address+end+growth)
+    struct.pack_into('<I', result, table+4, size+growth)
+    result[blob+size:blob+size] = extension
+    return result
+
+
 def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
     requested = set(patch_ids)
     report = {'state': 'unchanged', 'requested': sorted(requested), 'applied': [], 'reason': None}
@@ -562,6 +603,11 @@ def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
             if manifest['delivery'] == 'relocated_arm9':
                 # The SDK loader receives the expanded image and skips its boot-time decompressor.
                 struct.pack_into('<I', decoded, settings, 0)
+                if 'itcm_extension' in recipe:
+                    extension = recipe['itcm_extension']
+                    require(extension['settings_offset'] + 0x14 == settings,
+                            'Diagnostic extension names different module settings')
+                    decoded = extend_relocated_itcm(decoded, address, extension)
                 require(hashlib.sha256(decoded).hexdigest() == recipe['output_sha256'],
                         'Expanded ARM9 differs')
                 used = struct.unpack_from('<I', header, 0x80)[0]
@@ -731,8 +777,8 @@ def catalog_selection(source, catalog):
     require(type(catalog.get('catalog_version')) is int and catalog['catalog_version'] == 1 and
             set(catalog) == {'catalog_version', 'entries'}, 'Unknown guest catalog schema')
     entries = catalog['entries']
-    require(isinstance(entries, list) and 1 <= len(entries) <= 32, 'Invalid guest catalog entries')
-    seen = set(); selected = None
+    require(isinstance(entries, list) and 1 <= len(entries) <= 64, 'Invalid guest catalog entries')
+    seen = set(); matches = []
     header = source.read(0, 512)
     identity = (header[12:16].decode('ascii', errors='replace'), header[30],
                 hashlib.sha1(header[:352]).hexdigest())
@@ -752,7 +798,7 @@ def catalog_selection(source, catalog):
             value = manifest[name]
             require(isinstance(value, str) and len(value) == length and
                     all(c in '0123456789abcdef' for c in value), 'Invalid catalog hash')
-        key = (game, revision, digest)
+        key = (game, revision, digest, manifest['rom_sha256'])
         require(key not in seen, 'Ambiguous catalog identity'); seen.add(key)
         require(isinstance(ids, list) and ids and
                 all(isinstance(p, str) and p and p.strip() == p and ',' not in p and p != '@catalog'
@@ -763,8 +809,14 @@ def catalog_selection(source, catalog):
         defined = [p['id'] for p in patches]
         require(len(defined) == len(set(defined)) and set(ids) <= set(defined),
                 'Duplicate or unknown catalog patch IDs')
-        if key == identity:
-            selected = manifest, ids
+        if key[:3] == identity:
+            matches.append((manifest, ids))
+    # Reissues may retain the retail header and ARM9. Resolve them by the
+    # complete cartridge identity, never catalog order or a relaxed byte guard.
+    if len(matches) > 1:
+        rom_digest = source.sha256()
+        matches = [item for item in matches if item[0]['rom_sha256'] == rom_digest]
+    selected = matches[0] if len(matches) == 1 else None
     require(selected is not None, 'No matching guest catalog identity')
     return selected
 

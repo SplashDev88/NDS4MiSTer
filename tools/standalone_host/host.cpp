@@ -304,7 +304,7 @@ class Host {
   bool game_clock_checkpoint_pending = false;
   uint64_t game_clock_fallback_ms = 0;
   bool firmware_failed = false, firmware_error_dialog = false;
-  std::string firmware_error_title, firmware_error_text, personal_settings_notice;
+  std::string firmware_error_title, firmware_error_text;
   uint64_t next_firmware_poll = 0;
   // Opt-in troubleshooting only. No firmware bytes or personal profile fields.
   bool firmware_diagnostics = false;
@@ -1688,7 +1688,7 @@ class Host {
         rows[mainMenuRow(LID_CURSOR)] = lid_closed ? " Lid: Closed (Open)" : " Lid: Open (Close)";
       if (mainMenuRow(RESET_CURSOR) >= 0)
         rows[mainMenuRow(RESET_CURSOR)] = " Reset";
-      rows[14] = message.empty() ? personal_settings_notice : message;
+      rows[14] = message;
       rows[15] = (display_menu) ? "            back" : "            exit";
       selected = mainMenuRow(cursor);
       if (independent_outputs_supported && !display_menu)
@@ -1819,7 +1819,7 @@ class Host {
         cursor = accepted ? 0 : 2;
         if (accepted) {
           // Reset frontend options without pulsing reset; both engines stay on.
-          status = REQUIRED_STATUS;
+          status = DEFAULT_STATUS;
           full_status.fill(0);
           touch_rotation = TouchRotation::Normal;
           touch_range = 0;
@@ -2199,7 +2199,6 @@ class Host {
     // When leaving GUI, the caller has already held and durably flushed it.
     const auto personal = firmware ? nds_firmware::projectPersonalImage(firmware->image())
                                    : nds_firmware::readGamePersonalProfile(firmwarePath());
-    personal_settings_notice = personal.warning.empty() ? "" : " Built-in personal settings";
     if (!personal.warning.empty()) log(personal.warning);
     uploadAsset(4, nds_firmware::freebios7);
     uploadAsset(5, nds_firmware::freebios9);

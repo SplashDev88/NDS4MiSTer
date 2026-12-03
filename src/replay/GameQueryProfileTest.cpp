@@ -22,8 +22,65 @@ static GameQueryHeader load_header(const char* path)
 
 int main(int argc, char** argv)
 {
+    constexpr GameQueryIdentity logic_cartridges[] = {
+        {{{'A','M','C','E'}}, 0, 0x62424ee7u},
+        {{{'A','M','C','P'}}, 0, 0x6a9adf5fu},
+        {{{'A','M','C','J'}}, 0, 0x1d351005u},
+    };
+    for (const auto& id : logic_cartridges) {
+        const GameQuerySelection selected {GameQueryProfile::Fast, id, true};
+#if NDS4MISTER_LOGIC_MARKERS
+        check(mkds_logic_marker_profile(selected), "exact diagnostic identity");
+        check(!mkds_logic_marker_profile({GameQueryProfile::Fast, id, false}), "unknown diagnostic identity");
+        check(mkds_approximate_factors_profile(selected) == (id.code[3] == 'E'),
+              "diagnostic retains regional interpolation policy");
+        auto changed = id;
+        ++changed.revision;
+        check(!mkds_logic_marker_profile({GameQueryProfile::Fast, changed, true}), "diagnostic revision guard");
+        for (unsigned bit = 0; bit < 32; ++bit) {
+            changed = id;
+            changed.header_crc32 ^= 1u << bit;
+            check(!mkds_logic_marker_profile({GameQueryProfile::Fast, changed, true}), "diagnostic CRC guard");
+        }
+        for (unsigned byte = 0; byte < 4; ++byte) {
+            changed = id;
+            changed.code[byte] ^= 1;
+            check(!mkds_logic_marker_profile({GameQueryProfile::Fast, changed, true}), "diagnostic code guard");
+        }
+#else
+        check(!mkds_approximate_factors_profile(selected), "default helper excludes diagnostic header");
+#endif
+    }
     const std::uint8_t crc_example[] = {'1','2','3','4','5','6','7','8','9'};
     check(game_query_crc32(crc_example, sizeof(crc_example)) == 0xcbf43926u, "CRC32 vector");
+    const GameQueryIdentity conquest0 {{{'V','P','Y','T'}}, 0, 0xca3298a1u};
+    const GameQueryIdentity conquest1 {{{'V','P','Y','T'}}, 1, 0x8edad8bbu};
+    const GameQueryIdentity nsmb_prepared {{{'A','2','D','E'}}, 0, 0xb380db9bu};
+    for (const auto& id : {conquest0, conquest1, nsmb_prepared}) {
+        check(dawn_renderer_port_profile({GameQueryProfile::Fast,id,true}), "regional renderer profile");
+        check(!dawn_renderer_port_profile({GameQueryProfile::Fast,id,false}), "unidentified game");
+        auto changed = id;
+        ++changed.revision;
+        check(!dawn_renderer_port_profile({GameQueryProfile::Fast,changed,true}), "revision with wrong header");
+    }
+    for (const auto& id : GoldenSunCartridges)
+        check(!dawn_renderer_port_profile({GameQueryProfile::Fast,id,true}), "Golden Sun uses its own display path");
+    constexpr GameQueryIdentity regionalPorts[] = {
+#include "replay/DawnRendererPortCartridges.inc"
+        {{{'Y','G','X','E'}},0,0x1be14a3eu},
+        {{{'Y','G','X','P'}},0,0x05635a2bu},
+        {{{'Y','G','X','J'}},0,0x63c7d103u},
+    };
+    for (const auto& id : regionalPorts) {
+        const GameQuerySelection selected {GameQueryProfile::Fast,id,true};
+        check(dawn_renderer_port_profile(selected), "combined build lost regional renderer");
+        check(!mkds_paired_texcoord_profile(selected), "regional renderer inherited Mario Kart arithmetic");
+    }
+    for (const auto& id : {GameQueryIdentity{{{'A','C','B','E'}},0,0xa9935ea4u},
+                          GameQueryIdentity{{{'Y','R','9','E'}},0,0x89d2e308u}}) {
+        check(castlevania_sibling_render_profile({GameQueryProfile::Fast,id,true}), "combined build lost Castlevania renderer");
+        check(!mkds_paired_texcoord_profile({GameQueryProfile::Fast,id,true}), "Castlevania inherited Mario Kart arithmetic");
+    }
     const GameQueryIdentity known {{{'A','C','V','E'}}, 0, 0xc51a7d99u};
     const GameQueryIdentity copRetail {{{'B','D','U','E'}}, 0, 0x496d8bb7u};
     const GameQueryIdentity copPrepared {{{'B','D','U','E'}}, 0, 0x5987715bu};
@@ -50,6 +107,60 @@ int main(int argc, char** argv)
     check(!matches_game_cartridge({GameQueryProfile::Fast, otherBowser, true}, BowserRectangleCartridges),
           "different Bowser header");
     const GameQueryIdentity kart {{{'A','M','C','E'}}, 0, 0x388c990cu};
+    // This mirrors live GPU3D policy selection, which P018 intersects without
+    // adding a geometry member. Keep other games/regions/revisions excluded.
+    const auto shadowSingleLayerProfile = [](const GameQuerySelection& selected) {
+        return mkds_paired_texcoord_profile(selected) &&
+            (mkds_approximate_factors_profile(selected) ||
+             gta_approximate_factors_profile(selected) ||
+             matches_game_cartridge(selected, CopStreetCartridges));
+    };
+    for (char region : {'E','P','J','K'}) for (unsigned revision=0;revision<256;++revision)
+    for (auto crc : {0x388c990cu,0x04eee567u,0x13579bdfu}) {
+        const GameQueryIdentity id {{{'A','M','C',std::uint8_t(region)}},std::uint8_t(revision),crc};
+        check(shadowSingleLayerProfile({GameQueryProfile::Fast,id,true})==
+              (region=='E' && revision==0 && crc!=0x13579bdfu),
+              "native shadow profile escaped qualified MKDS identity");
+        check(!shadowSingleLayerProfile({GameQueryProfile::Fast,id,false}),
+              "unidentified cartridge admitted native shadow profile");
+    }
+    for (const auto& id : {known, nsmb_prepared, copRetail, copPrepared,
+                          GameQueryIdentity{{{'Y','G','X','E'}},0,0x1be14a3eu}})
+        check(!shadowSingleLayerProfile({GameQueryProfile::Fast,id,true}),
+              "other game admitted native shadow profile");
+    unsigned pairedCases = 0;
+    for (char region : {'E','P','J','K'}) for (unsigned revision=0;revision<256;++revision) {
+        GameQueryIdentity identity {{{'A','M','C',std::uint8_t(region)}},std::uint8_t(revision),0x13579bdfu};
+        check(mkds_paired_texcoord_profile({GameQueryProfile::Fast,identity,true}), "Mario Kart revision not selected");
+        check(!dawn_renderer_port_profile({GameQueryProfile::Fast,identity,true}) &&
+              !castlevania_sibling_render_profile({GameQueryProfile::Fast,identity,true}), "Mario Kart inherited another renderer profile");
+        check(!mkds_paired_texcoord_profile({GameQueryProfile::Fast,identity,false}), "unidentified Mario Kart selected");
+        identity.header_crc32 ^= 0xffffffffu;
+        check(mkds_paired_texcoord_profile({GameQueryProfile::Fast,identity,true}), "Mario Kart reissue header rejected");
+        ++pairedCases;
+    }
+    for (const char* code : {"A2DE","ACVE","A39E","A39J","AM3P","AMCQ","BMCJ","AMDE","AAAA"}) {
+        for(unsigned revision=0;revision<256;++revision) {
+            GameQueryIdentity identity {{{std::uint8_t(code[0]),std::uint8_t(code[1]),std::uint8_t(code[2]),std::uint8_t(code[3])}},std::uint8_t(revision),0x388c990cu};
+            check(!mkds_paired_texcoord_profile({GameQueryProfile::Fast,identity,true}), "non-retail-Kart code selected");
+        }
+    }
+    std::cout << "MKDS_PAIRED_TEXCOORD_PROFILE_PASS regions=4 revision_combinations=" << pairedCases
+              << " unidentified_off=1 other_games_off=1 demos_off=1 reissue_headers=1\n";
+    for (const auto crc : {0x388c990cu, 0x04eee567u}) {
+        auto prepared = kart; prepared.header_crc32 = crc;
+        check(mkds_approximate_factors_profile({GameQueryProfile::Fast,prepared,true}), "tested Kart delivery factors on");
+        check(mkds_paired_texcoord_profile({GameQueryProfile::Fast,prepared,true}), "tested Kart delivery paired arithmetic on");
+        check(!mkds_approximate_factors_profile({GameQueryProfile::Fast,prepared,false}), "unidentified Kart delivery off");
+        for (unsigned bit=0; bit<32; ++bit) {
+            auto wrong=prepared; wrong.header_crc32 ^= 1u<<bit;
+            check(!mkds_approximate_factors_profile({GameQueryProfile::Fast,wrong,true}), "changed Kart delivery off");
+        }
+        for (unsigned revision=1; revision<256; ++revision) {
+            auto wrong=prepared; wrong.revision=revision;
+            check(!mkds_approximate_factors_profile({GameQueryProfile::Fast,wrong,true}), "unqualified Kart delivery revision off");
+        }
+    }
     check(mkds_approximate_factors_profile({GameQueryProfile::Fast,kart,true}), "tested Kart factors on");
     check(!mkds_approximate_factors_profile({GameQueryProfile::Fast,kart,false}), "unidentified Kart factors off");
     check(!mkds_approximate_factors_profile({GameQueryProfile::Fast,known,true}), "Dawn factors off");
@@ -66,7 +177,7 @@ int main(int argc, char** argv)
         auto changed=kart;changed.revision=revision;
         check(!mkds_approximate_factors_profile({GameQueryProfile::Fast,changed,true}), "unqualified Kart revision off");
     }
-    std::cout << "MKDS_APPROX_PROFILE_PASS retail_profiles=1 mutations=1307 unidentified_off=1 other_games_off=1\n";
+    std::cout << "MKDS_APPROX_PROFILE_PASS retail_profiles=1 prepared_profiles=1 mutations=1881 unidentified_off=1 other_games_off=1\n";
     const GameQueryIdentity gta_regions[] = {
         {{{'Y','G','X','E'}}, 0, 0x1be14a3eu},
         {{{'Y','G','X','P'}}, 0, 0x05635a2bu},
@@ -410,8 +521,38 @@ int main(int argc, char** argv)
           "prepared Portrait USA retains its qualified gameplay policy");
     for (unsigned i = 14; i < 17; ++i)
         check(!portrait_sprite_raster_profile({GameQueryProfile::Fast, movies[i], true}),
-              "regional movie support does not broaden gameplay policy");
+              "regional Portrait keeps its existing query policy");
     std::cout << "MOVIE_RECEIVER_PROFILE_PASS qualified_headers=17 unknown_off=1 reset_default_off=1\n";
+
+    constexpr GameQueryIdentity siblings[] = {
+        {{{'A','C','B','E'}}, 0, 0xa9935ea4u}, {{{'A','C','B','E'}}, 0, 0x2b8de1e5u},
+        {{{'A','C','B','P'}}, 0, 0x986730bcu}, {{{'A','C','B','P'}}, 0, 0x6a6a7703u},
+        {{{'A','C','B','J'}}, 0, 0x1f4abb85u}, {{{'A','C','B','J'}}, 0, 0xc16c5c05u},
+        {{{'A','C','B','J'}}, 1, 0x7fea1d6fu}, {{{'A','C','B','J'}}, 1, 0x903e2dbeu},
+        {{{'Y','R','9','E'}}, 0, 0x89d2e308u}, {{{'Y','R','9','E'}}, 0, 0x483c0674u},
+        {{{'Y','R','9','P'}}, 0, 0x937e153fu}, {{{'Y','R','9','P'}}, 0, 0xa1ec237au},
+        {{{'Y','R','9','J'}}, 0, 0x6e9bc11du}, {{{'Y','R','9','J'}}, 0, 0x2858119fu},
+        {{{'Y','R','9','K'}}, 0, 0xc52083bcu}, {{{'Y','R','9','K'}}, 0, 0x445983c3u},
+    };
+    for (const auto& id : siblings) {
+        check(castlevania_sibling_render_profile({GameQueryProfile::Fast, id, true}),
+              "Portrait and Ecclesia retail and movie-prepared headers select renderer caches");
+        check(!castlevania_sibling_render_profile({GameQueryProfile::Fast, id, false}),
+              "unidentified cartridges keep default caches");
+        for (unsigned bit = 0; bit < 32; ++bit) {
+            auto changed = id;
+            changed.header_crc32 ^= 1u << bit;
+            check(!castlevania_sibling_render_profile({GameQueryProfile::Fast, changed, true}),
+                  "changed Castlevania header keeps generic rendering");
+        }
+        auto changed = id;
+        ++changed.revision;
+        check(!castlevania_sibling_render_profile({GameQueryProfile::Fast, changed, true}),
+              "new cartridge revision must be qualified separately");
+    }
+    check(!castlevania_sibling_render_profile({GameQueryProfile::Fast, known, true}),
+          "Dawn retains its own renderer policy");
+    std::cout << "CASTLEVANIA_SIBLING_RENDER_PASS retail=8 prepared=8\n";
 
     // Optional private fixtures stay outside the source tree and release.
     if (argc == 3 || argc == 5 || argc == 6) {

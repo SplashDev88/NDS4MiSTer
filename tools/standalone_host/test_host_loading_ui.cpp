@@ -45,7 +45,6 @@ struct HostTest {
 
     host.menu = true;
     host.independent_outputs_supported = true;
-    host.personal_settings_notice.clear();
     host.cursor = Host::TOUCH_RANGE_CURSOR;
     host.message = "old notice";
     host.action(2);

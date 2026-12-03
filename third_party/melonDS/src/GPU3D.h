@@ -26,6 +26,7 @@
 
 #include "Savestate.h"
 #include "FIFO.h"
+#include "NDS4MiSTerGeometryProfile.h"
 
 namespace melonDS
 {
@@ -115,6 +116,23 @@ public:
         UseLightingResultReuse = enabled;
         LightingCacheValid = 0;
     }
+    // Session-scoped host quality policy; never changes emulated GX state.
+    void SetShadowOmissionEnabled(bool enabled) noexcept
+    {
+        if (UseShadowOmission != enabled) RenderFrameIdentical = false;
+        UseShadowOmission = enabled;
+    }
+    bool ShadowOmissionEnabled() const noexcept { return UseShadowOmission; }
+    // Exact paired arithmetic is a host policy, not emulated DS state.
+    // It defaults off and is reselected when the service identifies a cartridge.
+    void SetPairedTextureCoordinatesEnabled(bool enabled) noexcept
+    {
+        UsePairedTextureCoordinates = enabled;
+    }
+    bool PairedTextureCoordinatesEnabled() const noexcept
+    {
+        return UsePairedTextureCoordinates;
+    }
     // An external replay owner supplies the authoritative GX command stream;
     // no emulated CPU or DMA channel consumes FIFO IRQ/DMA side effects.
     void SetExternalCommandReplay(bool enabled) noexcept
@@ -158,6 +176,8 @@ public:
     {
         return UseIntegralTextureSpans;
     }
+    void SetPositionalDamageProbeEligible(bool eligible) noexcept { PositionalDamageProbeEligible = eligible; }
+    bool IsPositionalDamageProbeEligible() const noexcept { return PositionalDamageProbeEligible; }
     void SetRectangleTextureXEnabled(bool enabled) noexcept { UseRectangleTextureX = enabled; }
     bool RectangleTextureXEnabled() const noexcept { return UseRectangleTextureX; }
     enum class BackgroundReuseMode : u8 { Off, Rows, DrawPositions };
@@ -178,6 +198,19 @@ public:
     bool CompressedPaletteRangeEnabled() const noexcept { return UseCompressedPaletteRange; }
     void SetTextureOpacityEnabled(bool enabled) noexcept { UseTextureOpacity = enabled; }
     bool TextureOpacityEnabled() const noexcept { return UseTextureOpacity; }
+    // Intrusive diagnostics must not change production geometry code or layout.
+#if NDS4MISTER_GEOMETRY_TIMERS
+    static constexpr bool GeometryTimersCompiled = true;
+    GeometryProfile GeometryTimers;
+    void SetGeometryTimersEnabled(bool enabled) noexcept { GeometryTimers.enabled = enabled; }
+    bool GeometryTimersEnabled() const noexcept { return GeometryTimers.enabled; }
+    GeometryStageTotals GeometryTimerTotals() const noexcept { return GeometryTimers.totals; }
+#else
+    static constexpr bool GeometryTimersCompiled = false;
+    void SetGeometryTimersEnabled(bool) noexcept {}
+    bool GeometryTimersEnabled() const noexcept { return false; }
+    GeometryStageTotals GeometryTimerTotals() const noexcept { return {}; }
+#endif
     // Session profile set before rendering starts; defaults off for unknown games.
     void SetSolidSpansEnabled(bool enabled) noexcept { UseSolidSpans = enabled; }
     bool SolidSpansEnabled() const noexcept { return UseSolidSpans; }
@@ -192,6 +225,15 @@ public:
     }
     bool NeutralWhiteEnabled() const noexcept { return UseNeutralWhite; }
     bool ApproximateFactorsEnabled() const noexcept { return UseApproximateFactors; }
+    // P018 is qualified only where the existing cartridge policies intersect:
+    // paired coordinates select retail MKDS, approximate factors narrow that
+    // to the CRC-guarded USA rev0 profile. Neither policy alone is sufficient.
+    // Reusing session policies keeps the geometry layout unchanged. Profile
+    // expansion must requalify this intersection, including offline traces.
+    bool NativeShadowSingleLayerEligible() const noexcept
+    {
+        return UsePairedTextureCoordinates && UseApproximateFactors;
+    }
 
     // Keep Portrait's admitted raster and scheduling choices separate from
     // Dawn's texture history and other replay policies.
@@ -392,6 +434,7 @@ public:
     bool ExternalGeometryDiscardTainted = false;
     bool HighResolutionCoordinatesEnabled = true;
     bool UseIntegralTextureSpans = false;
+    bool PositionalDamageProbeEligible = false;
     bool UseSpriteRasterSpans = false;
     bool UseTextureRangeHashReuse = false;
     bool UseCompressedPaletteRange = false;
@@ -442,6 +485,11 @@ public:
     u16 RenderXPos = 0;
 
     bool AbortFrame = false;
+#if defined(NDS4MISTER_GEOMETRY_POLICY_PADDING) && NDS4MISTER_GEOMETRY_POLICY_PADDING
+    // Session policy fits in the padding before Timestamp. Preserve the
+    // established offsets/alignment of hot polygon and vertex data below.
+    bool UseShadowOmission = false;
+#endif
 
     u64 Timestamp = 0;
 
@@ -469,6 +517,10 @@ public:
     u32 LightingCacheMask = 0;
     bool TextureMatrixKnownIdentity = false;
     bool UseLightingResultReuse = false;
+#if !defined(NDS4MISTER_GEOMETRY_POLICY_PADDING) || !NDS4MISTER_GEOMETRY_POLICY_PADDING
+    bool UseShadowOmission = false;
+#endif
+    bool UsePairedTextureCoordinates = false;
 
     bool UseShininessTable = false;
     u8 ShininessTable[128] {};

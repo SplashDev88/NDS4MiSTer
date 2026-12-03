@@ -794,6 +794,37 @@ void test_full_four_slot_order()
     }
 }
 
+void test_diagnostic_logic_marker_admission()
+{
+    for (unsigned tag = 0; tag < 4; ++tag) {
+        for (unsigned mutation = 0; mutation < 5; ++mutation) {
+            Fixture fixture;
+            Record record {12u | (tag << 8), 1, 0x12345678ffffffffull};
+            if (mutation == 1) record.metadata |= 1u << 16;
+            if (mutation == 2) record.metadata |= RecordScanlineValid;
+            if (mutation == 3) record.metadata |= 4u << 8;
+            if (mutation == 4) record.data = 0;
+            fixture.publish(1, 1, FlagFrameEnd, {record});
+            Consumer consumer(fixture.bytes, MappingBytes);
+            if (!consumer.initialize(fixture.session)) die("logic admission init");
+            PacketHeader header {};
+            std::vector<Record> copied;
+            const bool accepted = consumer.begin(header, copied);
+#if NDS4MISTER_LOGIC_MARKERS
+            const bool expected = mutation == 0;
+#else
+            const bool expected = false;
+#endif
+            if (accepted != expected) die("logic diagnostic/default-off admission");
+            if (accepted && (copied.size() != 1 ||
+                std::memcmp(&copied[0], &record, sizeof(record)) != 0))
+                die("logic marker lost high timestamp bits");
+            if (!accepted && !(consumer.local_faults() & FaultBadRecord))
+                die("logic marker rejection omitted fault");
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -814,6 +845,7 @@ int main(int argc, char** argv)
     test_session_change_before_ack();
     test_malformed_packets();
     test_full_four_slot_order();
+    test_diagnostic_logic_marker_admission();
     std::cout <<
         "H3D frame-packet consumer test\n"
         "known_rtl_crc32c: passed\n"

@@ -515,6 +515,11 @@ bool Consumer::validate_header(const PacketHeader& header) const
 bool Consumer::validate_record(const Record& record) const
 {
     const auto kind = record_kind(record);
+#if NDS4MISTER_LOGIC_MARKERS
+    if (kind == RecordKind::PerfLogicMarker)
+        return (record.metadata & 0xffff00ffu) == 12u &&
+               record_tag(record) <= 3u && record.data != 0;
+#endif
     if (kind == RecordKind::GxReadbackFence)
         return valid_readback_fence(record);
     if (kind == RecordKind::GxPacked) return true;

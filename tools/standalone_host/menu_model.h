@@ -22,6 +22,9 @@ inline constexpr uint16_t REQUIRED_STATUS = 1u << 10;
 inline constexpr uint16_t CRT_TIMING = 1u << 13;
 inline constexpr uint16_t INDEPENDENT_OUTPUTS = 1u << 14;
 inline constexpr uint16_t ANALOG_TOUCH = 1u << 15;
+// Match supervisor.initialize_settings(): Top/bottom, native analog Main,
+// independent outputs and both engines; rotation and the FPS counter are off.
+inline constexpr uint16_t DEFAULT_STATUS = REQUIRED_STATUS | INDEPENDENT_OUTPUTS | (1u << 5);
 inline uint16_t independentDisplayStatus(uint16_t value) {
   if (!(value & INDEPENDENT_OUTPUTS)) {
     // Import the physical panel previously shown by a single-screen layout.

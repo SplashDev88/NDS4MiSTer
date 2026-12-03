@@ -1,3 +1,4 @@
+#include "replay/MkdsBUpdateBatch.h"
 #include "../common/GraphicsControl.h"
 #include "Args.h"
 #include "GPU.h"
@@ -12,6 +13,14 @@
 #include "replay/FpgaCrashMonitor.h"
 #include "replay/Hybrid3DAbi.h"
 #include "replay/Hybrid3DFramePacket.h"
+#include "../../perf/GxPacketTrace.h"
+#if NDS4MISTER_LOGIC_MARKERS
+#include "../../perf/LogicMarkerCapture.h"
+#endif
+#include <fstream>
+#include <iomanip>
+#include <map>
+#include <set>
 #include "replay/Hybrid3DGxReadback.h"
 #include "replay/GxMatrixPrefix.h"
 #include "replay/GameQueryProfile.h"
@@ -856,9 +865,41 @@ public:
 
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_row_depth_rectangles(bool enabled) { row_depth_rectangles_ = enabled; }
+    void configure_paired_texcoords(bool enabled) { paired_texcoords_ = enabled; }
+    void configure_mkds_shadow_omission(bool enabled) {
+        if (nds_) throw std::logic_error("Shadow policy selected after initialization");
+        mkds_shadow_omission_ = matched_display_test_ && enabled;
+    }
+    void configure_mkds_b_batch(bool enabled) {
+        if (matched_display_test_ && enabled)
+            mkds_b_batch_ = std::make_unique<nds4mister::replay::MkdsBUpdateBatch>();
+    }
+#if NDS4MISTER_LOGIC_MARKERS
+    void configure_logic_capture(const char* prefix, std::uint32_t session)
+    {
+        if (nds_) throw std::logic_error("Logic capture selection after initialization");
+        logic_capture_ = std::make_unique<nds4mister::perf::LogicMarkerCapture>(
+            prefix, session, nds4mister::perf::LogicMarkerCapture::Origin::Hardware);
+        std::cerr << "LOGIC_CAPTURE_OPEN prefix=" << prefix << " session=" << session << '\n';
+    }
+#endif
+    void configure_gx_capture(const char* path, unsigned profile) {
+        std::cerr << "GX_CAPTURE_OPEN path=" << path << '\n';
+        perf_graphics_ = std::make_unique<nds4mister::GraphicsControl>();
+        if(!perf_graphics_->attached())throw std::runtime_error("GX capture needs pinned graphics control");
+        perf_graphics_word_ = nds4mister::perf::graphics_word(perf_graphics_->settings());
+        const auto on=[](const char* name){const char* p=std::getenv(name);return p&&std::strcmp(p,"1")==0;};
+        const unsigned effects=on("NDS4MISTER_DISABLE_3D_EDGE")|
+            (on("NDS4MISTER_DISABLE_3D_FOG")<<1)|((on("NDS4MISTER_DISABLE_3D_SHADOWS") || mkds_shadow_omission_)<<2);
+        gx_capture_ = std::make_unique<nds4mister::perf::AsyncGxPacketTraceWriter>(
+            path, profile, 256u*1024*1024, perf_graphics_word_, effects,
+            on("NDS_PERF_GX_CAPTURE_FIFO"));
+        std::cerr << "GX_CAPTURE_READY graphics=" << std::hex << perf_graphics_word_ << std::dec << '\n';
+    }
     void configure_pinball_2d(bool enabled) { pinball_2d_ = enabled; }
 
     void configure_draw_position_reuse(bool enabled) { draw_position_reuse_ = enabled; }
+    void configure_dawn_damage_probe(bool enabled) { dawn_damage_probe_ = enabled; }
 
     void configure_ffiii_display(bool enabled) { ffiii_display_ = enabled; }
 
@@ -880,6 +921,14 @@ public:
     {
         stop_replay_worker();
         stop_publication_worker();
+#if NDS4MISTER_LOGIC_MARKERS
+        if (logic_capture_) {
+            const bool valid = logic_capture_->finish(!faulted_.load(std::memory_order_relaxed));
+            std::cerr << "LOGIC_CAPTURE_END valid=" << valid
+                      << " rows=" << logic_capture_->rows()
+                      << " native_fps_qualified=0\n";
+        }
+#endif
 #ifdef NDS4MISTER_GEOMETRY_REPEAT_OBSERVER
         dump_geometry_observer();
 #endif
@@ -910,8 +959,16 @@ public:
 #endif
         dump_plane_samples();
         dump_full_video_samples();
+        if (mkds_b_batch_) std::cerr << "H3D_MKDS_B_BATCH completed=" << mkds_b_batch_->completed
+            << " committed=" << mkds_b_batch_->committed << " coalesced=" << mkds_b_batch_->coalesced
+            << " fallbacks=" << mkds_b_batch_->fallbacks << '\n';
         dump_pipeline_profile();
         write_texture_trace_dump();
+        if (gx_capture_) {
+            const bool complete=gx_capture_->finish(!faulted_.load(std::memory_order_relaxed));
+            std::cout << "GX_TRACE_CAPTURE complete=" << complete
+                << " failure=" << gx_capture_->failure() << " queue_peak=" << gx_capture_->queue_peak() << '\n';
+        }
     }
 
     bool initialize(std::uint32_t expected_session = 0)
@@ -1230,6 +1287,7 @@ public:
 
 private:
     friend void run_self_test();
+    friend int run_gx_trace_replay(const char*, const char*);
     friend void run_gx_readback_swap_self_test();
     friend void run_scanline_lifetime_test();
     friend void run_latest_plane_ack_test();
@@ -1334,6 +1392,15 @@ private:
         args.JIT = std::nullopt;
         nds_ = std::make_unique<melonDS::NDS>(std::move(args), nullptr);
         nds_->Reset();
+        const char* geometry_timers = std::getenv("NDS_PERF_GEOMETRY_TIMERS");
+        if (geometry_timers && std::strcmp(geometry_timers,"0") &&
+            std::strcmp(geometry_timers,"1"))
+            throw std::invalid_argument("NDS_PERF_GEOMETRY_TIMERS must be 0 or 1");
+        const bool geometry_timers_requested = geometry_timers &&
+            std::strcmp(geometry_timers,"1")==0;
+        if (geometry_timers_requested && !melonDS::GPU3D::GeometryTimersCompiled)
+            throw std::invalid_argument("Geometry timers require a diagnostic build with NDS4MISTER_GEOMETRY_TIMERS=ON");
+        nds_->GPU.GPU3D.SetGeometryTimersEnabled(geometry_timers_requested);
 #ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
         nds_->GPU.FmvReceiverEnabled = fmv_receiver_enabled_;
 #endif
@@ -1348,6 +1415,8 @@ private:
         nds_->GPU.GPU3D.SetEnabled(true, true);
         nds_->GPU.GPU3D.SetExternalCommandReplay(true);
         nds_->GPU.GPU3D.SetLightingResultReuseEnabled(lighting_result_reuse_);
+        nds_->GPU.GPU3D.SetShadowOmissionEnabled(mkds_shadow_omission_);
+        nds_->GPU.GPU3D.SetPairedTextureCoordinatesEnabled(paired_texcoords_);
         nds_->GPU.GPU3D.SetSolidSpansEnabled(solid_spans_);
         nds_->GPU.GPU3D.SetTextureRangeHashReuseEnabled(texture_range_hash_reuse_ || lighting_result_reuse_);
         nds_->GPU.GPU3D.SetCompressedPaletteRangeEnabled(compressed_palette_range_);
@@ -1369,6 +1438,7 @@ private:
         nds_->GPU.GPU3D.SetHighResolutionCoordinatesEnabled(false);
         nds_->GPU.GPU3D.SetIntegralTextureSpansEnabled(
             integral_texture_spans_ || raster_only_integral_texture_spans_);
+        nds_->GPU.GPU3D.SetPositionalDamageProbeEligible(dawn_damage_probe_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
         nds_->GPU.GPU3D.SetRowDepthRectanglesEnabled(row_depth_rectangles_);
@@ -1376,6 +1446,7 @@ private:
         nds_->GPU.BatchSpritePriorities = lighting_result_reuse_;
         nds_->GPU.GPU3D.SetFilterUnchangedTextureBlocks(cop_street_renderer_ || lighting_result_reuse_);
         matrix_prefix_.reset();
+        if (mkds_b_batch_) *mkds_b_batch_ = {};
 
         active_prefix_snapshot_ = nullptr;
         active_prefix_published_ = false;
@@ -1948,6 +2019,11 @@ private:
 
     bool apply_replay_packet(const ReplayPacket& packet)
     {
+        if (gx_capture_) {
+            if(nds4mister::perf::graphics_word(perf_graphics_->settings())!=perf_graphics_word_)
+                gx_capture_->invalidate();
+            gx_capture_->packet(packet.header, packet.records);
+        }
         timeline_replay_sequence_ = packet.header.packet_sequence;
         trace(TimelineLane::Replay, TimelineKind::ReplayBegin,
             packet.header.packet_sequence, packet.header.frame,
@@ -3135,7 +3211,7 @@ private:
             (record.data >> 32) == 0;
     }
 
-    bool apply_arm_video_write(const frame_packet::Record& record)
+    bool apply_arm_video_write(const frame_packet::Record& record, bool deferred_b = false)
     {
         const auto kind = frame_packet::record_kind(record);
         // The packet consumer has already validated every compact record. In
@@ -3143,7 +3219,7 @@ private:
         // every register/palette/OAM mutation that melonDS applies below.
         // Retain its inexpensive HBlank continuity check, and retain the full
         // reconstruction for the synchronous self-test/diagnostic path.
-        if (!arm_video_engine_b_only_ &&
+        if (!deferred_b && !arm_video_engine_b_only_ &&
             (!asynchronous_arm_video_replay_ ||
              kind == frame_packet::RecordKind::HBlank) &&
             !arm_video_shadow_.apply_compact_record(
@@ -3170,6 +3246,14 @@ private:
         const auto access = decode_io_access(event);
         if (!access)
             return fail(FaultBadEvent, "invalid ARM video byte enable");
+
+        if (mkds_b_batch_ && !deferred_b &&
+            nds4mister::replay::MkdsBUpdateBatch::selected(record))
+            return mkds_b_batch_->write(record,
+                nds_->GPU.GPU2D_B.DispCnt == nds4mister::replay::MkdsBUpdateBatch::RaceDisplay,
+                frame_packet::record_has_scanline(record) ?
+                    frame_packet::record_scanline(record) : arm_video_last_line_,
+                [this](const auto& r) { return apply_arm_video_write(r, true); });
 
         // Keep the Engine B display-control diagnostic at the architectural
         // write boundary.  The live failure can otherwise only tell us that
@@ -3462,6 +3546,10 @@ private:
             matched_next_line_ = line == 262 ? 0 : line + 1;
         }
 
+        if (line == 192 && mkds_b_batch_ && !mkds_b_batch_->blank(
+                [this](const auto& r) { return apply_arm_video_write(r, true); }))
+            return false;
+
         if (line == 0) {
             if (golden_sun_display_) {
                 restore_golden_sun_backdrop();
@@ -3477,6 +3565,11 @@ private:
                 arm_video_skipped_frames_ >=
                     (matched_display_test_ ? (matched_full_rate_ ? 1u : 2u) :
                         ReplayRenderCadence) - 1;
+            // Offline diagnostics reproduce the captured admission schedule.
+            // Extra derived captures can change later VRAM/capture contents;
+            // rendering skipped frames is not a valid live-image oracle.
+            if (perf_replay_admission_)
+                arm_video_render_this_frame_ = perf_replay_admission_->count(display_frame) != 0;
             // The opening book displays capture bank D on the lower LCD while
             // the upper LCD is black. Recompose when the game arms a capture.
             // Give direct writes a periodic refresh if captures stop. Skipped
@@ -3816,6 +3909,14 @@ private:
                 // skipped/partial next frame must never overwrite queued data.
                 nds_->GPU.GetRenderer().SetExternalFramebuffers(nullptr, nullptr,
                     direct_full_video_output_ && opaque_3d_seed_ && !golden_sun_display_ ? destination_index : -1);
+                if (gx_capture_) gx_capture_->picture(display_frame,
+                    arm_video_frames_[destination_index][0].data(),
+                    arm_video_frames_[destination_index][1].data());
+                if (perf_replay_observer_) perf_replay_observer_(perf_replay_context_, display_frame,
+                    arm_video_frames_[destination_index][0].data(),
+                    arm_video_frames_[destination_index][1].data(),
+                    nds_->GPU.GetRenderer().GetExternalRendererStageProfile(),
+                    nds_->GPU.GPU3D.RenderNumPolygons);
                 arm_video_frame_ = display_frame;
                 arm_video_frame_ready_ = true;
                 arm_video_completed_index_ = destination_index;
@@ -3867,12 +3968,26 @@ private:
 
     bool apply(const frame_packet::Record& record)
     {
+#if NDS4MISTER_LOGIC_MARKERS
+        // Diagnostic records must not flush geometry/VRAM, advance an
+        // architectural clock or become renderer register writes.
+        if (frame_packet::record_kind(record) == frame_packet::RecordKind::PerfLogicMarker) {
+            if (packet_saw_swap_ || !logic_capture_ ||
+                !logic_capture_->consume({record.metadata, record.address_or_aux, record.data}))
+                return fail(FaultBadEvent, "invalid or unconfigured diagnostic logic marker");
+            return true;
+        }
+#endif
         if (packet_timestamp_ >
             (std::numeric_limits<std::uint64_t>::max() >>
              nds_->ARM9ClockShift))
             return fail(FaultBadEvent, "record timestamp overflow");
         const auto timestamp = packet_timestamp_;
         const auto kind = frame_packet::record_kind(record);
+        if (mkds_b_batch_ && (kind == frame_packet::RecordKind::VramMap ||
+                (kind == frame_packet::RecordKind::GxRegister && record.address_or_aux == 0x04000304u)) &&
+            !mkds_b_batch_->flush([this](const auto& r) { return apply_arm_video_write(r, true); }))
+            return false;
         const bool scanline_ordered_write =
             kind == frame_packet::RecordKind::GxRegister ||
             kind == frame_packet::RecordKind::VramWrite ||
@@ -3891,6 +4006,10 @@ private:
             kind != frame_packet::RecordKind::VramWritePair)
             flush_external_vram_revisions();
         switch (kind) {
+#if NDS4MISTER_LOGIC_MARKERS
+        case frame_packet::RecordKind::PerfLogicMarker:
+            return fail(FaultBadEvent, "logic marker reached architectural replay");
+#endif
         case frame_packet::RecordKind::GxCommand: {
             // These are already normalized direct command-port writes. Match
             // Replay3D's proven fallback exactly: enqueue directly into
@@ -6123,6 +6242,7 @@ private:
     bool matched_full_rate_ = false;
     bool matched_recovery_skip_enabled_ = false;
     bool integral_texture_spans_ = false;
+    bool dawn_damage_probe_ = false;
 #ifdef NDS4MISTER_GEOMETRY_REPEAT_OBSERVER
     nds4mister::replay::GeometrySubmissionObserver geometry_observer_;
     void dump_geometry_observer() const {
@@ -6146,6 +6266,7 @@ private:
     bool raster_only_integral_texture_spans_ = false;
     bool regional_vram_replay_ = false;
     bool lighting_result_reuse_ = false;
+    bool paired_texcoords_ = false;
     bool texture_range_hash_reuse_ = false;
     bool compressed_palette_range_ = false;
     bool texture_opacity_ = false;
@@ -6155,6 +6276,8 @@ private:
     bool paired_a_cache_ = false;
     bool solid_spans_ = false;
     bool approximate_factors_ = false;
+    std::unique_ptr<nds4mister::replay::MkdsBUpdateBatch> mkds_b_batch_;
+    bool mkds_shadow_omission_ = false;
     bool opaque_3d_seed_ = false;
     bool zero_brightness_ = false;
 #ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
@@ -6236,6 +6359,9 @@ private:
     std::array<FullVideoSample, 128> full_video_samples_ {};
     std::uint64_t full_video_sample_total_ = 0;
     std::uint64_t packet_timestamp_ = 0;
+#if NDS4MISTER_LOGIC_MARKERS
+    std::unique_ptr<nds4mister::perf::LogicMarkerCapture> logic_capture_;
+#endif
     unsigned matrix_prefix_mode_ = 0;
     nds4mister::replay::GxMatrixPrefix matrix_prefix_;
     const gx_readback::Snapshot* active_prefix_snapshot_ = nullptr;
@@ -6268,6 +6394,14 @@ private:
     bool packet_pending_ = false;
     bool packet_saw_swap_ = false;
     frame_packet::PacketHeader packet_header_ {};
+    std::unique_ptr<nds4mister::perf::AsyncGxPacketTraceWriter> gx_capture_;
+    std::unique_ptr<nds4mister::GraphicsControl> perf_graphics_;
+    std::uint32_t perf_graphics_word_=0;
+    using PerfReplayObserver = void (*)(void*, std::uint32_t, const std::uint32_t*,
+        const std::uint32_t*, const melonDS::ExternalRendererStageProfile&, unsigned);
+    PerfReplayObserver perf_replay_observer_ = nullptr;
+    void* perf_replay_context_ = nullptr;
+    const std::set<std::uint32_t>* perf_replay_admission_ = nullptr;
     std::string texture_trace_path_;
     std::vector<frame_packet::Record> texture_trace_records_;
     std::vector<frame_packet::Record> completed_texture_trace_;
@@ -6493,6 +6627,240 @@ struct Fixture {
             &header->producer_sequence_reserved, sequence);
     }
 };
+
+// Offline replay uses private RAM, complete ordered packets from session reset,
+// and the production replay/renderer code. No /dev/mem, ROM or save is opened.
+// It follows recorded picture admission; throughput is NOT native game FPS.
+int run_gx_trace_replay(const char* path, const char* output)
+{
+    using namespace nds4mister::perf;
+    // Match live construction: primary raster inherits CPU0, secondary raster
+    // binds CPU1, and ordered replay runs on CPU1. Never silently claim affinity
+    // when a host cannot supply these CPUs. This flag affects offline replay only.
+    const char* affinity_value = std::getenv("NDS_PERF_REPLAY_AFFINITY");
+    const bool native_affinity = affinity_value && std::strcmp(affinity_value, "1") == 0;
+    struct AffinityRestore {
+#ifdef __linux__
+        cpu_set_t saved {};
+        bool active = false;
+        explicit AffinityRestore(bool enabled) {
+            if (enabled) {
+                if (pthread_getaffinity_np(pthread_self(), sizeof(saved), &saved))
+                    throw std::runtime_error("Cannot read offline replay affinity");
+                active = true;
+                bind_current_thread_to_cpu(0);
+            }
+        }
+        ~AffinityRestore() {
+            if (active) (void)pthread_setaffinity_np(pthread_self(), sizeof(saved), &saved);
+        }
+#else
+        explicit AffinityRestore(bool enabled) {
+            if (enabled) throw std::runtime_error("Native replay affinity requires Linux");
+        }
+#endif
+    } affinity_restore(native_affinity);
+    std::vector<TracePicture> expected;
+    std::set<std::uint32_t> admitted;
+    {
+        // Validate the complete file before execution, and recover the exact
+        // live derived-work schedule without changing architectural replay.
+        GxPacketTraceReader inventory(path);
+        if(inventory.version<3)
+            throw std::runtime_error("Legacy diagnostic trace hashes do not cover every RGB bit; recapture as version 3");
+        frame_packet::PacketHeader h{};
+        std::vector<frame_packet::Record> rec;
+        TracePicture p{};
+        for(unsigned kind; (kind=inventory.next(h,rec,p)); ) {
+            if(kind!=2)continue;
+            if(p.lcd_frame>UINT32_MAX || !admitted.insert(p.lcd_frame).second)
+                throw std::runtime_error("Invalid/duplicate live LCD picture");
+            expected.push_back(p);
+        }
+        if(expected.empty())throw std::runtime_error("GX trace has no live picture oracles");
+    }
+    GxPacketTraceReader reader(path);
+    // The live launcher owns a shared graphics word which disappears on stop.
+    // Recreate its recorded value privately; never fall back silently to AA-on.
+    struct ReplayEnvironment {
+        std::vector<std::pair<std::string,std::optional<std::string>>> prior;
+        std::string graphics_path;
+        void set(const char* key,const char* value) {
+            const char* old=std::getenv(key);
+            prior.emplace_back(key,old?std::optional<std::string>(old):std::nullopt);
+            if(::setenv(key,value,1))throw std::runtime_error("Cannot set replay environment");
+        }
+        ~ReplayEnvironment() {
+            for(auto it=prior.rbegin();it!=prior.rend();++it) {
+                if(it->second)::setenv(it->first.c_str(),it->second->c_str(),1);
+                else ::unsetenv(it->first.c_str());
+            }
+            if(!graphics_path.empty())::unlink(graphics_path.c_str());
+        }
+    } environment;
+    if(reader.version>=2) {
+        char temporary[]="/tmp/nds-gx-replay-graphics-XXXXXX";
+        const int fd=::mkstemp(temporary);
+        if(fd<0)throw std::runtime_error("Cannot create private replay graphics control");
+        environment.graphics_path=temporary;
+        const auto written=::write(fd,&reader.graphics_control,4);
+        ::close(fd);
+        if(written!=4)throw std::runtime_error("Cannot write replay graphics control");
+        environment.set("NDS4MISTER_GRAPHICS_CONTROL",temporary);
+        environment.set("NDS4MISTER_DISABLE_3D_EDGE",reader.effects&1?"1":"0");
+        environment.set("NDS4MISTER_DISABLE_3D_FOG",reader.effects&2?"1":"0");
+        environment.set("NDS4MISTER_DISABLE_3D_SHADOWS",reader.effects&4?"1":"0");
+    }
+    std::unique_ptr<FILE, decltype(&std::fclose)> csv_file(std::fopen(output,"wx"), &std::fclose);
+    if(!csv_file)throw std::runtime_error("GX replay CSV must be a new writable path");
+    frame_packet::PacketHeader first{};
+    std::vector<frame_packet::Record> records;
+    TracePicture oracle{};
+    if (reader.next(first, records, oracle) != 1)
+        throw std::runtime_error("GX trace does not start with a packet");
+    Fixture fixture(first.session, true, true, true);
+    Hybrid3DService service(fixture.bytes.data(), fixture.bytes.size(),
+        {}, false, false, true, false, true, false, nullptr, nullptr,
+        false, false, false, true, true, 0, true);
+    service.configure_paired_texcoords(reader.profile & 1);
+    // Offline diagnostic selection only. Live selection still requires the
+    // exact cartridge profile; trace comparison reports expected B changes.
+    if (const char* choice = std::getenv("NDS_PERF_MKDS_B_BATCH")) {
+        if (std::strcmp(choice, "0") && std::strcmp(choice, "1"))
+            throw std::runtime_error("Invalid offline MKDS B batch choice");
+        if (!std::strcmp(choice, "1") && reader.profile != 3)
+            throw std::runtime_error("MKDS B batch replay requires the recorded USA profile");
+        service.configure_mkds_b_batch(!std::strcmp(choice, "1"));
+    }
+    if (const char* choice = std::getenv("NDS_PERF_MKDS_DROP_SHADOWS")) {
+        if (std::strcmp(choice, "0") && std::strcmp(choice, "1"))
+            throw std::runtime_error("Invalid offline MKDS shadow policy choice");
+        const bool enabled = !std::strcmp(choice, "1");
+        if (enabled && (reader.profile != 3 || !(reader.effects & 4)))
+            throw std::runtime_error("MKDS shadow policy replay requires USA profile and recorded shadow cut");
+        service.configure_mkds_shadow_omission(enabled);
+        std::cerr << "GX_REPLAY_MKDS_SHADOW_POLICY enabled=" << enabled << '\n';
+    }
+    service.approximate_factors_ = reader.profile & 2;
+    service.perf_replay_admission_ = &admitted;
+    if (!service.initialize(first.session))
+        throw std::runtime_error("Offline GX initialization failed: " + service.error());
+    if (native_affinity) bind_current_thread_to_cpu(1);
+    std::cerr << "GX_REPLAY_AFFINITY production=" << native_affinity << '\n';
+    struct Row {
+        std::uint32_t frame;
+        std::uint64_t top, bottom;
+        unsigned polygons;
+        melonDS::ExternalRendererStageProfile cumulative;
+        std::uint64_t monotonic_ns, work_excluding_hash_ns, geometry_ns;
+        melonDS::GeometryStageTotals geometry_stages;
+    };
+    struct Context {
+        std::vector<Row> rows;
+        std::uint64_t hashing_ns=0, completed_work_ns=0;
+        std::chrono::steady_clock::time_point packet_started{};
+        Hybrid3DService* service=nullptr;
+    } context;
+    context.service=&service;
+    service.perf_replay_context_ = &context;
+    service.perf_replay_observer_ = [](void* opaque, std::uint32_t frame,
+        const std::uint32_t* top, const std::uint32_t* bottom,
+        const melonDS::ExternalRendererStageProfile& profile, unsigned polygons) {
+        auto& c=*static_cast<Context*>(opaque);
+        const auto begin=std::chrono::steady_clock::now();
+        const auto monotonic_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(begin.time_since_epoch()).count();
+        const auto work_excluding_hash_ns=c.completed_work_ns+
+            std::chrono::duration_cast<std::chrono::nanoseconds>(begin-c.packet_started).count()-c.hashing_ns;
+        const auto ht=pixel_hash(top,256*192), hb=pixel_hash(bottom,256*192);
+        c.hashing_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now()-begin).count();
+        c.rows.push_back({frame,ht,hb,polygons,profile,static_cast<std::uint64_t>(monotonic_ns),
+            work_excluding_hash_ns,c.service->geometry_flush_total_ns_,
+            c.service->nds().GPU.GPU3D.GeometryTimerTotals()});
+        if(c.rows.size()%256==0)
+            std::cerr<<"GX_REPLAY_PROGRESS lcd="<<frame<<" pictures="<<c.rows.size()<<'\n';
+    };
+    std::uint64_t work_ns=0, packets=0, record_count=0;
+    auto apply=[&](const frame_packet::PacketHeader& h) {
+        Hybrid3DService::ReplayPacket packet;
+        packet.header=h;packet.records=std::move(records);
+        // Private acknowledgement only: no physical display or shared device.
+        nds4mister::h3d::store_counter(&fixture.header->frame_ack_sequence,
+            &fixture.header->frame_ack_sequence_reserved,fixture.header->frame_publish_sequence);
+        const auto begin=std::chrono::steady_clock::now();
+        context.packet_started=begin;
+        const bool ok=service.apply_replay_packet(packet);
+        work_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now()-begin).count();
+        context.completed_work_ns=work_ns;
+        if(!ok)throw std::runtime_error("GX replay failed: "+service.error());
+        ++packets;record_count+=packet.records.size();
+        records=std::move(packet.records);
+    };
+    apply(first);
+    for (;;) {
+        const auto kind=reader.next(first,records,oracle);
+        if(!kind)break;
+        if(kind==1)apply(first);
+    }
+    std::map<std::uint32_t,const Row*> rendered;
+    for(const auto& row:context.rows)
+        if(!rendered.emplace(row.frame,&row).second)
+            throw std::runtime_error("Duplicate offline LCD frame");
+    std::size_t mismatch=0, missing=0;
+    for(const auto& p:expected) {
+        const auto at=rendered.find(static_cast<std::uint32_t>(p.lcd_frame));
+        if(at==rendered.end()){++missing;continue;}
+        mismatch+=at->second->top!=p.top_hash || at->second->bottom!=p.bottom_hash;
+    }
+    std::ostringstream out;
+    out<<"lcd_frame,top_hash,bottom_hash,polygons,texture_coherence_ns,clear_ns,raster_setup_ns,raster_wall_ns,primary_raster_ns,secondary_raster_ns,raster_join_ns,final_pass_ns,compose_a_ns,compose_b_ns,wait_3d_ns,monotonic_ns,work_excluding_hash_ns,geometry_flush_ns,geometry_timers_enabled";
+    const char* const geometry_names[]={"matrix","vertex","lighting","clipping","polygon"};
+    for(const auto* name:geometry_names)out<<",gx_"<<name<<"_exclusive_ns,gx_"<<name<<"_calls";
+    out<<'\n';
+    melonDS::ExternalRendererStageProfile previous{};
+    melonDS::GeometryStageTotals previous_stages{};
+    std::uint64_t previous_work=0, previous_geometry=0;
+    for(const auto& row:context.rows) {
+        const auto& p=row.cumulative;
+        out<<row.frame<<','<<std::hex<<std::setfill('0')<<std::setw(16)<<row.top<<','
+           <<std::setw(16)<<row.bottom<<std::dec<<','<<row.polygons
+           <<','<<p.ThreeDCoherenceNs-previous.ThreeDCoherenceNs
+           <<','<<p.ThreeDClearNs-previous.ThreeDClearNs
+           <<','<<p.ThreeDSetupNs-previous.ThreeDSetupNs
+           <<','<<p.ThreeDRasterNs-previous.ThreeDRasterNs
+           <<','<<p.ThreeDPrimaryRasterNs-previous.ThreeDPrimaryRasterNs
+           <<','<<p.ThreeDSecondaryRasterNs-previous.ThreeDSecondaryRasterNs
+           <<','<<p.ThreeDParallelJoinNs-previous.ThreeDParallelJoinNs
+           <<','<<p.ThreeDFinalPassNs-previous.ThreeDFinalPassNs
+           <<','<<p.CompositeANs-previous.CompositeANs
+           <<','<<p.CompositeBNs-previous.CompositeBNs
+           <<','<<p.Output3DNs-previous.Output3DNs
+           <<','<<row.monotonic_ns<<','<<row.work_excluding_hash_ns-previous_work
+           <<','<<row.geometry_ns-previous_geometry
+           <<','<<service.nds().GPU.GPU3D.GeometryTimersEnabled();
+        for(unsigned i=0;i<melonDS::GeometryStageTotals::Count;++i)
+            out<<','<<row.geometry_stages.exclusive_ns[i]-previous_stages.exclusive_ns[i]
+               <<','<<row.geometry_stages.calls[i]-previous_stages.calls[i];
+        out<<'\n';
+        previous_stages=row.geometry_stages;
+        previous_work=row.work_excluding_hash_ns; previous_geometry=row.geometry_ns;
+        previous=p;
+    }
+    const auto csv=out.str();
+    if(std::fwrite(csv.data(),1,csv.size(),csv_file.get())!=csv.size() ||
+       std::fflush(csv_file.get()))throw std::runtime_error("GX replay CSV write failed");
+    std::cout<<"GX_REPLAY packets="<<packets<<" records="<<record_count
+        <<" rendered_lcd_frames="<<context.rows.size()<<" live_oracles="<<expected.size()
+        <<" mismatches="<<mismatch<<" missing="<<missing<<" work_wall_ns="<<work_ns
+        <<" hash_observer_ns="<<context.hashing_ns<<" native_fps_claim=0\n";
+    std::cerr<<"GX_GEOMETRY_TIMERS enabled="<<service.nds().GPU.GPU3D.GeometryTimersEnabled();
+    for(unsigned i=0;i<melonDS::GeometryStageTotals::Count;++i)
+        std::cerr<<' '<<geometry_names[i]<<"_ns="<<previous_stages.exclusive_ns[i]
+                 <<' '<<geometry_names[i]<<"_calls="<<previous_stages.calls[i];
+    std::cerr<<'\n';
+    return mismatch||missing||expected.empty()||context.rows.empty()?3:0;
+}
 
 frame_packet::Record packet_record(
     frame_packet::RecordKind kind, std::uint8_t tag, std::uint8_t be,
@@ -8311,6 +8679,41 @@ void run_texture_remap_coherence_test()
 
 void run_self_test()
 {
+#if NDS4MISTER_LOGIC_MARKERS
+    {
+        // Deliberately leave nds_ uninitialized. A diagnostic marker must
+        // neither access the renderer nor flush pending architectural work.
+        Fixture fixture(123);
+        const auto original_bytes = fixture.bytes;
+        auto candidate = std::make_unique<Hybrid3DService>(fixture.bytes.data(), fixture.bytes.size());
+        char temporary[] = "/tmp/nds-service-logic-XXXXXX";
+        const char* directory = ::mkdtemp(temporary);
+        if (!directory) self_test_fail("logic capture fixture directory");
+        const std::string prefix = std::string(directory) + "/capture";
+        candidate->logic_capture_ = std::make_unique<nds4mister::perf::LogicMarkerCapture>(
+            prefix, 123, nds4mister::perf::LogicMarkerCapture::Origin::Fixture);
+        candidate->pending_geometry_commands_ = 3;
+        candidate->pending_external_vram_mask_ = 1;
+        candidate->packet_timestamp_ = 1234;
+        const std::array<unsigned, 4> tags {{0, 2, 3, 1}};
+        const std::array<unsigned, 4> values {{1, 1000000, 0x0203a0dc, 1}};
+        for (unsigned i = 0; i < tags.size(); ++i) {
+            const frame_packet::Record marker {12u | (tags[i] << 8), values[i],
+                                               0x12345678fffffffeull + i};
+            if (!candidate->apply(marker)) self_test_fail("service logic marker admission");
+        }
+        if (candidate->pending_geometry_commands_ != 3 || candidate->pending_external_vram_mask_ != 1 ||
+            candidate->packet_timestamp_ != 1234 || candidate->frames_published() != 0 ||
+            fixture.bytes != original_bytes || candidate->logic_capture_->rows() != 1 ||
+            !candidate->logic_capture_->finish(true))
+            self_test_fail("logic marker changed architecture or completion accounting");
+        candidate.reset();
+        if (std::remove((prefix+"-session123.csv").c_str()) ||
+            std::remove((prefix+"-session123.json").c_str()) || ::rmdir(directory))
+            self_test_fail("logic fixture cleanup");
+        std::cout << "H3D_LOGIC_MARKERS_PASS architecture_noop=1 source_cycles=1 completed=1\n";
+    }
+#endif
 #ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
     {
         // Normal LCDC writes also reach banks E-I. After a movie has allocated
@@ -10867,12 +11270,13 @@ void run_self_test()
         std::cout << "H3D_RASTER_SHADOW_BAND_ORACLE_PASS jobs="
                   << shadow_profile.ThreeDBandQueueJobs << '\n';
 
-        for (bool dual : {false, true}) {
+        for (bool dual : {false, true}) for (bool policy : {false, true}) {
             auto reference = make_renderer_nds(false, false);
             auto full = make_renderer_nds(false, false);
-            setenv("NDS4MISTER_DISABLE_3D_SHADOWS", "1", 1);
+            if (!policy) setenv("NDS4MISTER_DISABLE_3D_SHADOWS", "1", 1);
             auto reduced = make_renderer_nds(dual, true);
             unsetenv("NDS4MISTER_DISABLE_3D_SHADOWS");
+            reduced->GPU.GPU3D.SetShadowOmissionEnabled(policy);
             for (auto* nds : {reference.get(), reduced.get(), full.get()}) {
                 build_frame(*nds);
                 auto& g = nds->GPU.GPU3D;
@@ -10919,10 +11323,15 @@ void run_self_test()
             if (g.RenderNumPolygons != original_count ||
                 !g.RenderPolygonRAM[1]->IsShadowMask || !g.RenderPolygonRAM[2]->IsShadow)
                 self_test_fail("shadow reduction modified guest polygon list");
+            if (policy) {
+                g.SetShadowOmissionEnabled(false);
+                render_and_compare(*full, *reduced,
+                    "disabling shadow policy did not restore full rendering");
+            }
         }
         for (unsigned i = 0; i < 4; ++i)
             restore_environment(quality_names[i], saved_quality[i]);
-        std::cout << "H3D_GRAPHICS_QUALITY_SHADOW_ORACLE_PASS cases=2\n";
+        std::cout << "H3D_GRAPHICS_QUALITY_SHADOW_ORACLE_PASS cases=4\n";
 
         // A mask-only ordering can carry PrevIsShadowMask and parity-stencil
         // contents across a band boundary. It must remain on the established
@@ -11774,6 +12183,8 @@ void usage()
 {
     std::cerr <<
         "usage: nds_hybrid_3d_service [--memory FILE] [--max-events N]\n"
+        "       nds_hybrid_3d_service --build-capabilities\n"
+        "       nds_hybrid_3d_service --replay-gx-trace TRACE NEW_CSV\n"
         "       nds_hybrid_3d_service --self-test\n"
         "       nds_hybrid_3d_service --self-test-matched-display\n"
         "       nds_hybrid_3d_service --self-test-matched-catchup\n"
@@ -11787,6 +12198,26 @@ void usage()
 
 int main(int argc, char** argv)
 try {
+    if (argc == 4 && std::string_view(argv[1]) == "--replay-gx-trace")
+        return run_gx_trace_replay(argv[2], argv[3]);
+    // Packaging and launch validation must inspect the executable itself;
+    // a movie-enabled manifest cannot make an omitted decoder available.
+    if (argc == 2 && std::string_view(argv[1]) == "--build-capabilities") {
+        unsigned packed = 0, video = 0, vx = 0;
+#ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
+        packed = 1;
+#endif
+#ifdef NDS4MISTER_EXPERIMENTAL_FMV_VIDEO_DECODE
+        video = 1;
+#endif
+#ifdef NDS4MISTER_EXPERIMENTAL_FMV_VX_DECODE
+        vx = 1;
+#endif
+        std::cout << "{\"fmv_packed_color\":" << packed
+                  << ",\"fmv_video_decode\":" << video
+                  << ",\"fmv_vx_decode\":" << vx << "}\n";
+        return 0;
+    }
     std::string memory_path = "/dev/mem";
     std::uint64_t max_events = 0;
     bool self_test = false;
@@ -11889,6 +12320,14 @@ try {
     // not temporarily alias the live publisher with different ARM attributes.
     SingletonLock singleton;
     nds4mister::h3d::memory::Mapping mapping(memory_path, disable_wc);
+    // P039: explicitly requested, read-only packet pages only. Default off.
+    // The mapping replaces our owned Device pages; no second attribute alias.
+    if (nds4mister::h3d::memory::enable_packet_nc(
+            std::getenv("NDS4MISTER_PACKET_NC"))) {
+        mapping.enable_uncached_packets();
+        std::cout << "H3D: read-only Normal-NC packet slots enabled; "
+                     "Device control and ordered ownership retained" << std::endl;
+    }
     if (!mapping.mode_message().empty())
         std::cout << mapping.mode_message() << std::endl;
     auto& header = *static_cast<Header*>(mapping.data());
@@ -11897,7 +12336,7 @@ try {
     const char* timeline_requested = std::getenv("NDS4MISTER_STANDALONE_CAUSAL_TRACE");
     if (timeline_requested && std::strcmp(timeline_requested, "1") == 0)
         runtime_telemetry.timeline = std::make_unique<nds4mister::crash::CausalTimeline>();
-    nds4mister::crash::FpgaCrashMonitor crash_monitor(
+    auto crash_monitor = std::make_unique<nds4mister::crash::FpgaCrashMonitor>(
         &header, memory_path == "/dev/mem", &runtime_telemetry);
     std::unique_ptr<Hybrid3DService> service;
     std::uint64_t total_events = 0;
@@ -12041,6 +12480,8 @@ try {
             fpga3d::hashedTexturesEnabled=fpga_hash && std::strcmp(fpga_hash,"1")==0;
             const char* fpga_packed=std::getenv("NDS4MISTER_FPGA3D_PACKED_TEXTURES");
             fpga3d::packedTexturesEnabled=fpga_packed && std::strcmp(fpga_packed,"1")==0;
+            const char* fpga_compact=std::getenv("NDS4MISTER_FPGA3D_COMPACT");
+            fpga3d::compactEnabled=false;
             fpga3d::adaptiveAdmission=true;
             const char* unrestricted_fpga=std::getenv("NDS4MISTER_FPGA3D_ALL_SUPPORTED");
             fpga3d::textureTrafficGuard=!(unrestricted_fpga && std::strcmp(unrestricted_fpga,"1")==0);
@@ -12066,8 +12507,14 @@ try {
             bool raster_only_integral_texture_spans = false;
             bool regional_vram_replay = false;
             bool lighting_result_reuse = false;
+            bool paired_texcoords = false;
+#if NDS4MISTER_LOGIC_MARKERS
+            bool logic_marker_identity = false;
+#endif
             bool solid_spans = false;
             bool approximate_factors = false;
+            bool mkds_b_batch = false;
+            bool mkds_shadow_omission = false;
             bool opaque_3d_seed = false;
             bool zero_brightness = false;
             bool texture_range_hash_reuse = false;
@@ -12083,6 +12530,7 @@ try {
             bool golden_sun_display = false;
             bool ffiii_display = false;
             bool draw_position_reuse = false;
+            bool dawn_damage_probe = false;
             bool pinball_2d = false;
             bool row_depth_rectangles = false;
             bool cop_street_renderer = false;
@@ -12099,14 +12547,26 @@ try {
                     load_acquire(&header.fpga_session) != selected_session)
                     continue;
                 profile_session = selected_session;
+                // First compact trial is restricted to the already identified
+                // retail Dawn cartridges; other games retain their old policy.
+                fpga3d::compactEnabled=fpga_compact && std::strcmp(fpga_compact,"1")==0 &&
+                    nds4mister::replay::dawn_lighting_result_reuse_profile(selected);
                 row_depth_rectangles = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::BowserRectangleCartridges);
-                lighting_result_reuse =
+                const bool dawn_renderer = nds4mister::replay::castlevania_sibling_render_profile(selected) ||
+                    nds4mister::replay::dawn_renderer_port_profile(selected);
+                lighting_result_reuse = dawn_renderer ||
                     nds4mister::replay::dawn_lighting_result_reuse_profile(selected);
-                integral_texture_spans = nds4mister::replay::castlevania_integral_texture_profile(selected) ||
-                    nds4mister::replay::ecclesia_sprite_raster_profile(selected);
-                sprite_raster_spans = nds4mister::replay::portrait_sprite_raster_profile(selected) ||
-                    nds4mister::replay::ecclesia_sprite_raster_profile(selected);
+                // The ported integral renderer also covers NSMB and other games.
+                // Enable this new shortcut only for measured Dawn identities.
+                dawn_damage_probe = nds4mister::replay::dawn_lighting_result_reuse_profile(selected);
+                paired_texcoords = nds4mister::replay::mkds_paired_texcoord_profile(selected);
+#if NDS4MISTER_LOGIC_MARKERS
+                logic_marker_identity = nds4mister::replay::mkds_logic_marker_profile(selected);
+#endif
+                integral_texture_spans = dawn_renderer ||
+                    nds4mister::replay::castlevania_integral_texture_profile(selected);
+                sprite_raster_spans = dawn_renderer;
                 solid_spans = nds4mister::replay::ffta2_raster_only_profile(selected);
                 zero_brightness = nds4mister::replay::ffta2_raster_only_profile(selected);
                 texture_range_hash_reuse = nds4mister::replay::umk3_texture_range_hash_profile(selected);
@@ -12123,7 +12583,12 @@ try {
                     std::getenv("NDS4MISTER_PAIRED_A_CACHE"));
                 approximate_factors = nds4mister::replay::mkds_approximate_factors_profile(selected) ||
                     nds4mister::replay::gta_approximate_factors_profile(selected);
-                opaque_3d_seed = nds4mister::replay::dawn_opaque_3d_seed_profile(selected);
+                mkds_shadow_omission = nds4mister::replay::mkds_shadow_omission_profile(
+                    selected, std::getenv("NDS4MISTER_MKDS_DROP_SHADOWS"));
+                mkds_b_batch = nds4mister::replay::mkds_b_batch_profile(
+                    selected, std::getenv("NDS4MISTER_MKDS_B_BATCH"),
+                    std::getenv("NDS4MISTER_MKDS_B_BATCH_REGIONS"));
+                opaque_3d_seed = dawn_renderer || nds4mister::replay::dawn_opaque_3d_seed_profile(selected);
                 raster_only_sprite_spans = nds4mister::replay::ffta2_raster_only_profile(selected) ||
                     nds4mister::replay::dawn_regional_raster_only_profile(selected) ||
                     nds4mister::replay::umk3_sprite_raster_profile(selected) ||
@@ -12173,9 +12638,12 @@ try {
                     << " raster_only_integral_texture_spans=" << raster_only_integral_texture_spans
                     << " regional_vram_replay=" << regional_vram_replay
                     << " lighting_result_reuse=" << lighting_result_reuse
+                    << " paired_texcoords=" << paired_texcoords
                     << " solid_spans=" << solid_spans
                     << " approximate_factors=" << (approximate_factors || cop_street_renderer)
                     << " neutral_white_eligible=" << approximate_factors
+                    << " mkds_b_batch=" << mkds_b_batch
+                    << " mkds_drop_shadows=" << mkds_shadow_omission
                     << " opaque_3d_seed=" << opaque_3d_seed
                     << " zero_brightness=" << zero_brightness
                     << " texture_range_hash_reuse=" << texture_range_hash_reuse
@@ -12184,11 +12652,12 @@ try {
                     << " ncolor8_palette_expansion=" << ncolor8_palette_expansion
                     << " rectangle_texture_x=" << rectangle_texture_x
                     << " background_row_reuse=" << background_row_reuse
+                    << " fpga_compact=" << fpga3d::compactEnabled
                     << " background_span_reuse=" << background_row_reuse
                     << " golden_sun_display=" << golden_sun_display
                     << " draw_position_reuse=" << draw_position_reuse
                     << " ffiii_display=" << ffiii_display
-                    << " filter_unchanged_texture_blocks=" << cop_street_renderer
+                    << " filter_unchanged_texture_blocks=" << (cop_street_renderer || lighting_result_reuse)
                     << " row_depth_rectangles=" << row_depth_rectangles
                     << " pinball_2d=" << pinball_2d
                     << " paired_a_cache=" << paired_a_cache
@@ -12248,6 +12717,7 @@ try {
             candidate->configure_movie_receiver_before_initialize(fmv_receiver);
 #endif
             candidate->configure_golden_sun_display(golden_sun_display);
+            candidate->configure_dawn_damage_probe(dawn_damage_probe);
             fpga3d::ffiiiIndexedTextures = ffiii_display;
             if (ffiii_display) fpga3d::preparedTexturesEnabled = true;
             candidate->configure_ffiii_display(ffiii_display);
@@ -12255,7 +12725,29 @@ try {
             candidate->configure_pinball_2d(pinball_2d);
             candidate->configure_row_depth_rectangles(row_depth_rectangles);
             candidate->configure_cop_street_renderer(cop_street_renderer);
+            candidate->configure_paired_texcoords(paired_texcoords);
+            candidate->configure_mkds_b_batch(mkds_b_batch);
+            candidate->configure_mkds_shadow_omission(mkds_shadow_omission);
+            if (const char* path = std::getenv("NDS_PERF_LOGIC_CSV")) {
+#if NDS4MISTER_LOGIC_MARKERS
+                if (memory_path != "/dev/mem" || !matched_display ||
+                    !logic_marker_identity ||
+                    std::getenv("NDS_PERF_GX_CAPTURE"))
+                    throw std::runtime_error("Logic capture requires an exact diagnostic MKDS image and a separate native run");
+                candidate->configure_logic_capture(path, profile_session);
+#else
+                (void)path;
+                throw std::runtime_error("Logic capture requires NDS4MISTER_LOGIC_MARKERS=ON");
+#endif
+            }
+            if (const char* path = std::getenv("NDS_PERF_GX_CAPTURE")) {
+                if (!paired_texcoords || !matched_display)
+                    throw std::runtime_error("GX mission capture currently requires the MKDS matched profile");
+                candidate->configure_gx_capture(path, 1u | (approximate_factors ? 2u : 0u));
+            }
             const bool initialized = candidate->initialize(profile_session);
+            if(std::getenv("NDS_PERF_GX_CAPTURE"))
+                std::cerr << "GX_CAPTURE_SESSION session=" << profile_session << " initialized=" << initialized << '\n';
             if (memory_path == "/dev/mem") {
                 // Keep ordered intake/readbacks off replay's busy CPU1 queue.
                 // Retain an override for controlled baseline comparisons.
@@ -12274,6 +12766,9 @@ try {
     }
 
     intake_timer_slack.restore();
+    // The game has stopped. Diagnostic trace draining can take longer than
+    // the live watchdog window and must not create false stall reports.
+    crash_monitor.reset();
     service.reset();
     std::cout << "events_applied: " << total_events
               << "\nframes_published: " << total_frames

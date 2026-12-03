@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from guest_byte_patch import assemble, from_environment, replace_blz_windows, SELECTION_KEYS
+from guest_byte_patch import assemble, from_environment, replace_blz_windows, SELECTION_KEYS, extend_relocated_itcm
 from prepare import Source, VirtualRom, read_overlay
 
 
@@ -107,6 +107,30 @@ class RelocatedArm9Tests(unittest.TestCase):
 
 
 class ItcmExtensionTests(unittest.TestCase):
+    def test_relocated_extension_reserves_arena_and_preserves_other_initializers(self):
+        address, itcm, blob, table, settings = 0x02000000, 0x01ff8000, 128, 144, 32
+        data = bytearray(table + 24)
+        struct.pack_into('<I', data, 8, itcm+8)
+        struct.pack_into('<3I', data, settings, address+table, address+len(data), address+blob)
+        data[blob:table] = b'ITCMcodeDTCMdata'
+        struct.pack_into('<6I', data, table, itcm, 8, 0, 0x027e0000, 8, 16)
+        recipe = dict(settings_offset=settings, arena_offset=8, entry_address=itcm+8,
+                      table_before=data[table:].hex(), text=b'new!'.hex())
+        result = extend_relocated_itcm(data, address, recipe)
+        self.assertEqual(len(result), len(data)+4)
+        self.assertEqual(result[blob:table+4], b'ITCMcodenew!DTCMdata')
+        self.assertEqual(struct.unpack_from('<3I', result, settings),
+                         (address+table+4, address+len(data)+4, address+blob))
+        self.assertEqual(struct.unpack_from('<I', result, 8)[0], itcm+12)
+        self.assertEqual(struct.unpack_from('<6I', result, table+4),
+                         (itcm, 12, 0, 0x027e0000, 8, 16))
+        self.assertEqual(data[blob:table], b'ITCMcodeDTCMdata')
+        for field, value in [('arena_offset', settings), ('entry_address', itcm+12),
+                             ('table_before', '00'*24), ('text', '00'),
+                             ('text', '00'*32768)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                extend_relocated_itcm(data, address, dict(recipe, **{field: value}))
+
     def test_preserves_second_initializer_and_rejects_occupied_footer_space(self):
         from ndspy import _common
         base, itcm, dtcm = 0x02000000, 0x01ff8000, 0x027e0000
@@ -786,6 +810,31 @@ class CatalogTests(GuestPatchTests):
         env = self.environment(self.catalog(), '@catalog'); env['NDS_GUEST_PATCH_SHA256'] = '0'*64
         self.assertEqual(self.result(env)[0], self.raw)
 
+    def test_same_header_reissues_select_by_full_rom_in_either_order(self):
+        retail = self.catalog()['entries'][1]
+        reissue = copy.deepcopy(retail)
+        reissue['manifest']['rom_sha256'] = 'f'*64
+        reissue['manifest']['patches'][0]['expect'] = '00'*8
+        for entries in ([retail, reissue], [reissue, retail]):
+            env = self.environment(dict(catalog_version=1, entries=entries), '@catalog')
+            self.assertEqual(self.result(env)[0], self.expected())
+            self.assertEqual(self.decode(self.worker(env)), self.expected())
+        retail['manifest']['rom_sha256'] = 'e'*64
+        got, report = self.result(self.environment(dict(catalog_version=1, entries=[retail, reissue]), '@catalog'))
+        self.assertEqual(got, self.raw)
+        self.assertEqual(report['state'], 'skipped')
+
+    def test_catalog_accepts_64_unique_identities_but_rejects_65(self):
+        entries = [self.catalog()['entries'][1]]
+        for n in range(1, 65):
+            entry = copy.deepcopy(entries[0])
+            entry['manifest']['header_sha1'] = f'{n:040x}'
+            entries.append(entry)
+        self.assertEqual(self.result(self.environment(dict(catalog_version=1, entries=entries[:64]), '@catalog'))[0], self.expected())
+        got, report = self.result(self.environment(dict(catalog_version=1, entries=entries), '@catalog'))
+        self.assertEqual(got, self.raw)
+        self.assertEqual(report['reason'], 'Invalid guest catalog entries')
+
     def test_unmatched_wrong_revision_and_changed_rom_fall_back(self):
         for field, value in [('game_code', 'NOPE'), ('revision', 1),
                              ('header_sha1', 'f'*40), ('rom_sha256', 'f'*64)]:
@@ -801,7 +850,7 @@ class CatalogTests(GuestPatchTests):
         for key, value in [('catalog_version', 2), ('catalog_version', True),
                            ('entries', []), ('entries', 'bad'), ('extra', 1)]:
             c = self.catalog(); c[key] = value; cases.append(c)
-        c = self.catalog(); c['entries'] *= 17; cases.append(c)
+        c = self.catalog(); c['entries'] *= 33; cases.append(c)
         c = self.catalog(); c['entries'].append(copy.deepcopy(c['entries'][1])); cases.append(c)
         c = self.catalog(); c['entries'].append(None); cases.append(c)
         for ids in [[], ['one', 'one'], ['unknown'], [' one'], [None], 'one']:
