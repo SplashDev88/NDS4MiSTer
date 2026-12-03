@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from guest_byte_patch import assemble, from_environment, replace_blz_windows, SELECTION_KEYS, extend_relocated_itcm
+from guest_byte_patch import assemble, from_environment, replace_blz_windows, SELECTION_KEYS
 from prepare import Source, VirtualRom, read_overlay
 
 
@@ -107,30 +107,6 @@ class RelocatedArm9Tests(unittest.TestCase):
 
 
 class ItcmExtensionTests(unittest.TestCase):
-    def test_relocated_extension_reserves_arena_and_preserves_other_initializers(self):
-        address, itcm, blob, table, settings = 0x02000000, 0x01ff8000, 128, 144, 32
-        data = bytearray(table + 24)
-        struct.pack_into('<I', data, 8, itcm+8)
-        struct.pack_into('<3I', data, settings, address+table, address+len(data), address+blob)
-        data[blob:table] = b'ITCMcodeDTCMdata'
-        struct.pack_into('<6I', data, table, itcm, 8, 0, 0x027e0000, 8, 16)
-        recipe = dict(settings_offset=settings, arena_offset=8, entry_address=itcm+8,
-                      table_before=data[table:].hex(), text=b'new!'.hex())
-        result = extend_relocated_itcm(data, address, recipe)
-        self.assertEqual(len(result), len(data)+4)
-        self.assertEqual(result[blob:table+4], b'ITCMcodenew!DTCMdata')
-        self.assertEqual(struct.unpack_from('<3I', result, settings),
-                         (address+table+4, address+len(data)+4, address+blob))
-        self.assertEqual(struct.unpack_from('<I', result, 8)[0], itcm+12)
-        self.assertEqual(struct.unpack_from('<6I', result, table+4),
-                         (itcm, 12, 0, 0x027e0000, 8, 16))
-        self.assertEqual(data[blob:table], b'ITCMcodeDTCMdata')
-        for field, value in [('arena_offset', settings), ('entry_address', itcm+12),
-                             ('table_before', '00'*24), ('text', '00'),
-                             ('text', '00'*32768)]:
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                extend_relocated_itcm(data, address, dict(recipe, **{field: value}))
-
     def test_preserves_second_initializer_and_rejects_occupied_footer_space(self):
         from ndspy import _common
         base, itcm, dtcm = 0x02000000, 0x01ff8000, 0x027e0000

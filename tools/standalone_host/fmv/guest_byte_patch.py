@@ -496,47 +496,6 @@ def extend_itcm(source, header, raw, recipe):
     return image.finish()
 
 
-def extend_relocated_itcm(decoded, address, recipe):
-    """Reserve a diagnostic initializer in an exact, decoded ARM9 image.
-
-    This optional recipe is applied only after the whole ROM/ARM9 identity
-    and original edit bytes have passed admission. The existing second
-    autoload is shifted in the stored image, never changed or relocated in
-    emulated RAM. The final rebuilt ARM9 digest is still mandatory.
-    """
-    settings = recipe['settings_offset']
-    require(settings % 4 == 0 and 0 <= settings <= len(decoded)-24,
-            'Invalid diagnostic module settings')
-    table, end, blob = struct.unpack_from('<3I', decoded, settings)
-    table -= address
-    end -= address
-    blob -= address
-    require(settings+24 <= blob < table and table+24 == end == len(decoded),
-            'Diagnostic ARM9 autoload layout differs')
-    original_table = bytes.fromhex(recipe['table_before'])
-    require(len(original_table) == 24 and decoded[table:end] == original_table,
-            'Diagnostic autoload entries differ')
-    itcm, size, bss, second, second_size, second_bss = struct.unpack('<6I', original_table)
-    extension = bytes.fromhex(recipe['text'])
-    require(itcm == 0x01ff8000 and bss == 0 and size % 4 == 0 and
-            itcm+size == recipe['entry_address'] and extension and len(extension) % 4 == 0 and
-            size+len(extension) <= 32768 and blob+size+second_size == table and
-            second >= 0x02000000 and second+second_size+second_bss <= 0x100000000,
-            'Diagnostic initializer exceeds reserved ITCM or overlaps another initializer')
-    arena = recipe['arena_offset']
-    require(arena % 4 == 0 and 0 <= arena <= blob-4 and
-            not settings <= arena < settings+24 and
-            struct.unpack_from('<I', decoded, arena)[0] == itcm+size,
-            'Diagnostic ITCM arena limit differs')
-    growth = len(extension)
-    result = bytearray(decoded)
-    struct.pack_into('<I', result, arena, itcm+size+growth)
-    struct.pack_into('<II', result, settings, address+table+growth, address+end+growth)
-    struct.pack_into('<I', result, table+4, size+growth)
-    result[blob+size:blob+size] = extension
-    return result
-
-
 def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
     requested = set(patch_ids)
     report = {'state': 'unchanged', 'requested': sorted(requested), 'applied': [], 'reason': None}
@@ -603,11 +562,6 @@ def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
             if manifest['delivery'] == 'relocated_arm9':
                 # The SDK loader receives the expanded image and skips its boot-time decompressor.
                 struct.pack_into('<I', decoded, settings, 0)
-                if 'itcm_extension' in recipe:
-                    extension = recipe['itcm_extension']
-                    require(extension['settings_offset'] + 0x14 == settings,
-                            'Diagnostic extension names different module settings')
-                    decoded = extend_relocated_itcm(decoded, address, extension)
                 require(hashlib.sha256(decoded).hexdigest() == recipe['output_sha256'],
                         'Expanded ARM9 differs')
                 used = struct.unpack_from('<I', header, 0x80)[0]
