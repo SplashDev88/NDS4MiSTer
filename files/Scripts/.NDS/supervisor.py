@@ -5,6 +5,7 @@ No system binary/init changes. Bootstrap display settings are journaled/restored
 """
 from pathlib import Path
 import argparse, fcntl, hashlib, json, os, signal, subprocess, sys, time, shutil, tempfile, struct
+import packet_memory
 from video_target import restore_bootstrap, stage_bootstrap, startup_menu, save_target
 
 KIT = Path(__file__).resolve().parent
@@ -33,9 +34,10 @@ MAIN_PATHS = (
     "degauss/MiSTer_RA_Degauss",
     "ConsoleMode/MiSTer_ConsoleMode",
 )
-EXPECTED_HELPER = 'f219f79c0c88ded5b2304304bd49cfc559b22ef4e5d4f355cea1b3af13a30409'
+EXPECTED_HELPER = '0c192c077552aa7466bdcd5083f476b688a0b57a6976437bfb9444921e683394'
 EXPECTED_CORE = "0a6909e73f96d5f8503edc18f397019dd8e8fce4c93bf70738552a3d768983fa"
-EXPECTED_KICKSTART = "f034ccdf9fa70d01f0cc0c43c23fe60d488c6483e2908500b0b55c725046d18e"
+EXPECTED_KICKSTART = "dc09953f383ab273776a05d4ec7208bd197b77265c13c71b92f2b22e22f15919"
+EXPECTED_PACKET_MEMORY = "3d86541b63944186f254b23c75c623f5f0afa333637e834ec9385b2135d5d09a"
 EXPECTED_SPEED_ENV = {
     "NDS4MISTER_PARALLEL_CLEAR": "0",
     "NDS4MISTER_PARALLEL_FINAL_PASS": "1",
@@ -234,6 +236,7 @@ def recover(state):
             stderr=subprocess.DEVNULL,
             timeout=15,
         )
+        packet_memory.release(state)
         control = Path(state.get("graphics_control", ""))
         if control.parent == RUNTIME and control.name.startswith("nds-graphics-"):
             control.unlink(missing_ok=True)
@@ -293,6 +296,7 @@ def recover(state):
                     reason=state.get("reason", "normal exit"),
                     original_main=state.get("original_main"),
                     selected_core=str(target) if target else None,
+                    packet_input_module=state.get(packet_memory.KEY),
                     rejected_core=state.get("selected_core_rejected"),
                     message=state.get("selected_core_message"),
                 )
@@ -456,7 +460,8 @@ def preflight():
         prerequisite(path.exists(), "Missing MiSTer system file: " + str(path))
     for path, expected in ((CORE, EXPECTED_CORE), (HELPER, EXPECTED_HELPER),
                            (Path(KICK), EXPECTED_KICKSTART),
-                           (KIT / "clock_control.py", EXPECTED_CLOCK), wc_module()):
+                           (KIT / "clock_control.py", EXPECTED_CLOCK),
+                           (KIT / "packet_memory.py", EXPECTED_PACKET_MEMORY), wc_module()):
         prerequisite(path.is_file() and sha(path) == expected,
                      "Package checksum mismatch or missing file: " + path.name)
     manifest = json.loads((KIT / "manifest.json").read_text())
@@ -472,6 +477,7 @@ def preflight():
                      if x.startswith(b"vermagic=")), b"").decode("ascii", "replace")
     prerequisite(vermagic.split() and vermagic.split()[0] == os.uname().release,
                  "The included write-combining module does not match this kernel")
+    packet_memory.preflight(KIT, packet_memory.choice(os.environ) == "1")
     require_main()
     prerequisite(not Path("/tmp/nds-standalone-guard-ready").exists(),
                  "A standalone session or recovery is already active")
@@ -608,11 +614,23 @@ def main():
         fpga3d_choice = os.environ.get("NDS4MISTER_FPGA3D", "1")
         assert fpga3d_choice in ("0", "1"), "Invalid FPGA3D choice"
         env["NDS4MISTER_FPGA3D"] = fpga3d_choice
-        for option in ("NDS4MISTER_SOLID_SPANS",
+        # The helper additionally requires the exact qualified MKDS USA identity.
+        b_batch_choice = os.environ.get("NDS4MISTER_MKDS_B_BATCH", "1")
+        assert b_batch_choice in ("0", "1"), "Invalid MKDS lower-screen batching choice"
+        env["NDS4MISTER_MKDS_B_BATCH"] = b_batch_choice
+        shadow_choice = os.environ.get("NDS4MISTER_MKDS_DROP_SHADOWS", "0")
+        assert shadow_choice in ("0", "1"), "Invalid MKDS shadow choice"
+        env["NDS4MISTER_MKDS_DROP_SHADOWS"] = shadow_choice
+        b_regions_choice = os.environ.get("NDS4MISTER_MKDS_B_BATCH_REGIONS", "0")
+        assert b_regions_choice in ("0", "1"), "Invalid MKDS regional batching choice"
+        env["NDS4MISTER_MKDS_B_BATCH_REGIONS"] = b_regions_choice
+        for option in ("NDS4MISTER_PACKET_NC", "NDS4MISTER_SOLID_SPANS",
+                       "NDS4MISTER_POSITIONAL_DAMAGE_PROBE",
                        "NDS4MISTER_APPROX_FACTORS",
                        "NDS4MISTER_NEUTRAL_WHITE", "NDS4MISTER_OPAQUE3D_SEED", "NDS4MISTER_ZERO_BRIGHTNESS",
                        "NDS4MISTER_FPGA3D_HASH_TEXTURES",
                        "NDS4MISTER_FPGA3D_SEGMENTED",
+                       "NDS4MISTER_FPGA3D_COMPACT",
                        "NDS4MISTER_FPGA3D_PROFILE",
                        "NDS4MISTER_FPGA3D_ALL_SUPPORTED",
                        "NDS4MISTER_FPGA3D_FAST_COMMANDS",
@@ -631,6 +649,7 @@ def main():
         env["NDS4MISTER_GRAPHICS_CONTROL"] = control_name
         write()
         stage("start verified helper")
+        packet_memory.acquire(KIT, state, write, env["NDS4MISTER_PACKET_NC"] == "1")
         subprocess.run(
             ["sh", KICK, "start"],
             check=True,
@@ -641,6 +660,7 @@ def main():
         release_pid = int(Path("/tmp/nds-hybrid-3d-service.pid").read_text())
         actual_env = renderer_environment(release_pid)
         for key, value in EXPECTED_SPEED_ENV.items():
+            if key == "NDS4MISTER_PACKET_NC": value = env[key]
             assert actual_env.get(key) == value, (key, actual_env.get(key))
         assert actual_env.get("NDS4MISTER_TIMING_PROFILE", "0") == "0", "Timing profile must be off"
         assert Path("/dev/nds_mem_wc").exists(), "Expected write-combining device"

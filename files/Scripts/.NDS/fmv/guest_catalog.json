@@ -3771,6 +3771,236 @@
       "patch_ids": [
         "street-camera-position-tests"
       ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "title": "Mario Kart DS (Europe) (En,Fr,De,Es,It) rev 0",
+        "game_code": "AMCP",
+        "revision": 0,
+        "header_bytes": 352,
+        "header_sha1": "fbd2e9fc21b78262aa9641d35d33ce2c55402f45",
+        "rom_sha256": "d1dd7a96e6c8c912faac2e4accb83682de0f42bac34f1ad5313d6cb78fb8d225",
+        "arm9_sha256": "e07871c280dd69c6e30d9bb3cd440c228225e7da04b5f3aba09c7bb8895d43a1",
+        "arm9_crc32": "7df73400",
+        "arm9_code_settings_offset": "0xb4c",
+        "delivery": "relocated_arm9",
+        "patches": [
+          {
+            "id": "mkds-consume-vblank-P013-AMCP",
+            "cpu": "arm9",
+            "target": "arm9.bin/main",
+            "section_base": "0x2000000",
+            "section_bss_bytes": 0,
+            "section_sha256": "38b6f636ca920d3a3e7d540d8e51a7be14efd0811b72c2ea590577722f3b7857",
+            "addr": "0x2037658",
+            "mode": "arm",
+            "expect": "f0412de9cc119fe5cc219fe5003091e5c8119fe50040a0e1000053e3f870d2e1f860d1e10100000a0100a0e333ff2fe1a4019fe5970600eba0019fe5950600ebcf5dffeb98019fe5003090e5d810d3e5012011e202008103d800c3050500000a0210c1e3d810c3e5001090e5d800d1e50100c0e3d800c1e5000054e30400000a5c019fe5000090e5d800d0e5020010e20100001a0150a0e3000000ea0050a0e33c019fe5001090e5ba00d1e1010050e30700001a000055e30500000a6c1091e520019fe50320d1e50210d1e5821081e1001080e508019fe5004090e59c5fffebbc2094e5c08094e502c050e00030a0e3fa2ca0e30880c1e09c0281e09c1321e0981221e0e0209fe5b6ed03ebcc0084e5000055e31000000ac4809fe50050a0e3000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13e54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a80009fe5001090e5d800d1e5010080e3d800c1e5775fffeb68309fe55c209fe5003093e5c40083e5c81083e5f810d2e1010057e10100000a54009fe5444404eb3c009fe5f810d0e1010056e10100000a40009fe53e4404eb1c009fe5001090e5000051e3f041bd081eff2f010200a0e331ff2fe1f041bde81eff2fe1a4551702b4551702a8551702a055170240050004ea8200006c0000046c100004",
+            "replace": "f0412de9c8119fe5c8219fe5003091e5c4119fe50040a0e1000053e3f870d2e1f860d1e10100a01333ff2f11a4019fe5980600eba0019fe5960600ebd05dffeb98019fe5003090e5d810d3e5012011e202008103d800c3050500000a0210c1e3d810c3e5001090e5d800d1e50100c0e3d800c1e5000054e30400000a5c019fe5000090e5d800d0e5020010e20100001a0150a0e3000000ea0050a0e33c019fe5001090e5ba00d1e1010050e30700001a000055e30500000a6c1091e520019fe50320d1e50210d1e5821081e1001080e508019fe5004090e59d5fffebbc2094e5c08094e502c050e00030a0e3fa2ca0e30880c1e09c0281e0981221e0e4209fe5b8ed03ebcc0084e5d0809fe5000055e31300000a0050a0e3002098e5b010d2e1000051e30e00000a010041e20110a0e34154ffeb4361ffebb4109fe5f82f91e50120c2e3f82f81e54361ffeb001098e5015085e2b010d1e1010055e10100a0e3f1ffff3a001098e5d800d1e5010080e3d800c1e5765fffeb60309fe554209fe5003093e5c40083e5c81083e5f810d2e1010057e10100000a4c009fe5434404eb34009fe5f810d0e1010056e10100000a38009fe53d4404eb14009fe5001090e5000051e30200a01331ff2f11f041bde81eff2fe1a4551702b4551702a8551702a055170240050004ea8200006c0000046c10000400307e02",
+            "enabled": true,
+            "hook": null,
+            "scratch_bytes": 0,
+            "notes": "P013 European port of kept P009 timing behavior. Original504byte function02037658; exact full-ROM and ARM9 guards. Both short regional comparisons improved game progression/publications; see perf4 changelog. Disable regional fixes with NDS4MISTER_MKDS_REGION_FIX=0.",
+            "edits": [
+              {
+                "offset": 226904,
+                "before": "f0412de9cc119fe5cc219fe5003091e5c8119fe50040a0e1000053e3f870d2e1f860d1e10100000a0100a0e333ff2fe1a4019fe5970600eba0019fe5950600ebcf5dffeb98019fe5003090e5d810d3e5012011e202008103d800c3050500000a0210c1e3d810c3e5001090e5d800d1e50100c0e3d800c1e5000054e30400000a5c019fe5000090e5d800d0e5020010e20100001a0150a0e3000000ea0050a0e33c019fe5001090e5ba00d1e1010050e30700001a000055e30500000a6c1091e520019fe50320d1e50210d1e5821081e1001080e508019fe5004090e59c5fffebbc2094e5c08094e502c050e00030a0e3fa2ca0e30880c1e09c0281e09c1321e0981221e0e0209fe5b6ed03ebcc0084e5000055e31000000ac4809fe50050a0e3000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13e54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a80009fe5001090e5d800d1e5010080e3d800c1e5775fffeb68309fe55c209fe5003093e5c40083e5c81083e5f810d2e1010057e10100000a54009fe5444404eb3c009fe5f810d0e1010056e10100000a40009fe53e4404eb1c009fe5001090e5000051e3f041bd081eff2f010200a0e331ff2fe1f041bde81eff2fe1a4551702b4551702a8551702a055170240050004ea8200006c0000046c100004",
+                "after": "f0412de9c8119fe5c8219fe5003091e5c4119fe50040a0e1000053e3f870d2e1f860d1e10100a01333ff2f11a4019fe5980600eba0019fe5960600ebd05dffeb98019fe5003090e5d810d3e5012011e202008103d800c3050500000a0210c1e3d810c3e5001090e5d800d1e50100c0e3d800c1e5000054e30400000a5c019fe5000090e5d800d0e5020010e20100001a0150a0e3000000ea0050a0e33c019fe5001090e5ba00d1e1010050e30700001a000055e30500000a6c1091e520019fe50320d1e50210d1e5821081e1001080e508019fe5004090e59d5fffebbc2094e5c08094e502c050e00030a0e3fa2ca0e30880c1e09c0281e0981221e0e4209fe5b8ed03ebcc0084e5d0809fe5000055e31300000a0050a0e3002098e5b010d2e1000051e30e00000a010041e20110a0e34154ffeb4361ffebb4109fe5f82f91e50120c2e3f82f81e54361ffeb001098e5015085e2b010d1e1010055e10100a0e3f1ffff3a001098e5d800d1e5010080e3d800c1e5765fffeb60309fe554209fe5003093e5c40083e5c81083e5f810d2e1010057e10100000a4c009fe5434404eb34009fe5f810d0e1010056e10100000a38009fe53d4404eb14009fe5001090e5000051e30200a01331ff2f11f041bde81eff2fe1a4551702b4551702a8551702a055170240050004ea8200006c0000046c10000400307e02"
+              }
+            ],
+            "settings_word": 2912,
+            "output_sha256": "8c0c729dc39e4665052c70059c2832f9abe47621cb79173d797d2a7e85526a0d"
+          }
+        ],
+        "scope": "Private perf4: exact European rev0 regional pending-VBlank port; short Figure-8 checks, not full cup or native60 qualification."
+      },
+      "patch_ids": [
+        "mkds-consume-vblank-P013-AMCP"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "title": "Mario Kart DS (Japan) rev 0",
+        "game_code": "AMCJ",
+        "revision": 0,
+        "header_bytes": 352,
+        "header_sha1": "073dde38d9ba154b313aeb276d005ba850dfac0d",
+        "rom_sha256": "dc20205921af99f6b3bfd36a50d9bb0077799a1c432432cc984594d2da0c31ec",
+        "arm9_sha256": "16beec8899d32347de29214dc8de18db151cdc65475c1125eafeab2cd436a63b",
+        "arm9_crc32": "7bb6c18e",
+        "arm9_code_settings_offset": "0xb4c",
+        "delivery": "relocated_arm9",
+        "patches": [
+          {
+            "id": "figure8-frame-budget",
+            "cpu": "arm9",
+            "target": "arm9.bin/main",
+            "section_base": "0x2000000",
+            "section_bss_bytes": 0,
+            "section_sha256": "5b4a0d5b1994bcd2b26d0c87b59c0f3157cd4be19b583242df5f5de9aa0414ab",
+            "addr": "0x203777c",
+            "mode": "arm",
+            "expect": "000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13d54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a",
+            "replace": "002098e5b010d2e1000051e30a00000a420c50e30210a033010041e20110a0e33c54ffeb001098e5015085e2b010d1e1010055e10100a0e3f7ffff3a",
+            "enabled": false,
+            "hook": null,
+            "scratch_bytes": 0,
+            "notes": "Use a pending VBlank only after a single-wait update has worked for at least 16896 microseconds.",
+            "edits": [
+              {
+                "offset": 227196,
+                "before": "000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13d54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a",
+                "after": "002098e5b010d2e1000051e30a00000a420c50e30210a033010041e20110a0e33c54ffeb001098e5015085e2b010d1e1010055e10100a0e3f7ffff3a"
+              }
+            ],
+            "settings_word": 2912,
+            "output_sha256": "17a9185e6041b14a06034744bc2cbdbcac880910f45961cc13e3537e89d0ceb6"
+          }
+        ],
+        "scope": "Private frame-budget restoration; exact retail/reissue identity"
+      },
+      "patch_ids": [
+        "figure8-frame-budget"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "title": "Mario Kart DS (Korea) rev 0",
+        "game_code": "AMCK",
+        "revision": 0,
+        "header_bytes": 352,
+        "header_sha1": "ecdc35f52af5ed5ec0c842cf997c62ad661e71ba",
+        "rom_sha256": "011637e4dd39472ed590395687de08e020b82b7a97e01e60ea86e1c6597a1e7d",
+        "arm9_sha256": "3d5fc0bcdcb160b6400e30cd84d1868cf1593a0015ad1f5044cd728f00a39850",
+        "arm9_crc32": "82319564",
+        "arm9_code_settings_offset": "0xb4c",
+        "delivery": "relocated_arm9",
+        "patches": [
+          {
+            "id": "figure8-frame-budget",
+            "cpu": "arm9",
+            "target": "arm9.bin/main",
+            "section_base": "0x2000000",
+            "section_bss_bytes": 0,
+            "section_sha256": "469ced563d2ab5a6dbeae8eb1825eff0c4f3b64b3f22ccad9f7692c9959d580b",
+            "addr": "0x2037288",
+            "mode": "arm",
+            "expect": "000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e17955ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a",
+            "replace": "002098e5b010d2e1000051e30a00000a420c50e30210a033010041e20110a0e37855ffeb001098e5015085e2b010d1e1010055e10100a0e3f7ffff3a",
+            "enabled": false,
+            "hook": null,
+            "scratch_bytes": 0,
+            "notes": "Use a pending VBlank only after a single-wait update has worked for at least 16896 microseconds.",
+            "edits": [
+              {
+                "offset": 225928,
+                "before": "000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e17955ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a",
+                "after": "002098e5b010d2e1000051e30a00000a420c50e30210a033010041e20110a0e37855ffeb001098e5015085e2b010d1e1010055e10100a0e3f7ffff3a"
+              }
+            ],
+            "settings_word": 2912,
+            "output_sha256": "02f3f3814e991b7466b6d4ed94ecea5cb5b333e91324508dbecc6a6ca60e020f"
+          }
+        ],
+        "scope": "Private frame-budget restoration; exact retail/reissue identity"
+      },
+      "patch_ids": [
+        "figure8-frame-budget"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "title": "Mario Kart DS (USA, Australia) (En,Fr,De,Es,It) rev 0",
+        "game_code": "AMCE",
+        "revision": 0,
+        "header_bytes": 352,
+        "header_sha1": "a804fde97be47f0d7ac06bbf966d342b07daecbb",
+        "rom_sha256": "0ea8a91a0ae3e9db26337c25a6a8568f6737fa36c1e0761988c0fa0ecbf210ed",
+        "arm9_sha256": "403f7db12cdb7ce21b9bf9fa98a2b407600375a22986972646b480b3c950b352",
+        "arm9_crc32": "a37fafa7",
+        "arm9_code_settings_offset": "0xb4c",
+        "delivery": "relocated_arm9",
+        "patches": [
+          {
+            "id": "mkds-consume-vblank-P009",
+            "cpu": "arm9",
+            "target": "arm9.bin/main",
+            "section_base": "0x2000000",
+            "section_bss_bytes": 0,
+            "section_sha256": "88c6fa365a25b82e0db270a2d295628d57c55b2799cdae4d88a6f457b8abab86",
+            "addr": "0x2037658",
+            "mode": "arm",
+            "expect": "f0412de9cc119fe5cc219fe5003091e5c8119fe50040a0e1000053e3f870d2e1f860d1e10100000a0100a0e333ff2fe1a4019fe5970600eba0019fe5950600ebcf5dffeb98019fe5003090e5d810d3e5012011e202008103d800c3050500000a0210c1e3d810c3e5001090e5d800d1e50100c0e3d800c1e5000054e30400000a5c019fe5000090e5d800d0e5020010e20100001a0150a0e3000000ea0050a0e33c019fe5001090e5ba00d1e1010050e30700001a000055e30500000a6c1091e520019fe50320d1e50210d1e5821081e1001080e508019fe5004090e59c5fffebbc2094e5c08094e502c050e00030a0e3fa2ca0e30880c1e09c0281e09c1321e0981221e0e0209fe5b6ed03ebcc0084e5000055e31000000ac4809fe50050a0e3000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13e54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a80009fe5001090e5d800d1e5010080e3d800c1e5775fffeb68309fe55c209fe5003093e5c40083e5c81083e5f810d2e1010057e10100000a54009fe5444404eb3c009fe5f810d0e1010056e10100000a40009fe53e4404eb1c009fe5001090e5000051e3f041bd081eff2f010200a0e331ff2fe1f041bde81eff2fe18455170294551702885517028055170240050004ea8200006c0000046c100004",
+            "replace": "f0412de9c8119fe5c8219fe5003091e5c4119fe50040a0e1000053e3f870d2e1f860d1e10100a01333ff2f11a4019fe5980600eba0019fe5960600ebd05dffeb98019fe5003090e5d810d3e5012011e202008103d800c3050500000a0210c1e3d810c3e5001090e5d800d1e50100c0e3d800c1e5000054e30400000a5c019fe5000090e5d800d0e5020010e20100001a0150a0e3000000ea0050a0e33c019fe5001090e5ba00d1e1010050e30700001a000055e30500000a6c1091e520019fe50320d1e50210d1e5821081e1001080e508019fe5004090e59d5fffebbc2094e5c08094e502c050e00030a0e3fa2ca0e30880c1e09c0281e0981221e0e4209fe5b8ed03ebcc0084e5d0809fe5000055e31300000a0050a0e3002098e5b010d2e1000051e30e00000a010041e20110a0e34154ffeb4361ffebb4109fe5f82f91e50120c2e3f82f81e54361ffeb001098e5015085e2b010d1e1010055e10100a0e3f1ffff3a001098e5d800d1e5010080e3d800c1e5765fffeb60309fe554209fe5003093e5c40083e5c81083e5f810d2e1010057e10100000a4c009fe5434404eb34009fe5f810d0e1010056e10100000a38009fe53d4404eb14009fe5001090e5000051e30200a01331ff2f11f041bde81eff2fe18455170294551702885517028055170240050004ea8200006c0000046c10000400307e02",
+            "enabled": true,
+            "hook": null,
+            "scratch_bytes": 0,
+            "notes": "P009: allow a pending VBlank for interval 1 independently of elapsed work, then atomically consume its software IRQ bit. Other IRQ bits/IRQ enable state preserved; extra waits require fresh events. Original 504-byte function at 0x02037658; no new RAM. Quick changing-load game speed improved 90.446113/94.394689% to 98.660540/98.977855%; picture delivery is not unique FPS. Disable with NDS4MISTER_MKDS_FRAME_WAIT=0 when launching NDS.sh.",
+            "edits": [
+              {
+                "offset": 226904,
+                "before": "f0412de9cc119fe5cc219fe5003091e5c8119fe50040a0e1000053e3f870d2e1f860d1e10100000a0100a0e333ff2fe1a4019fe5970600eba0019fe5950600ebcf5dffeb98019fe5003090e5d810d3e5012011e202008103d800c3050500000a0210c1e3d810c3e5001090e5d800d1e50100c0e3d800c1e5000054e30400000a5c019fe5000090e5d800d0e5020010e20100001a0150a0e3000000ea0050a0e33c019fe5001090e5ba00d1e1010050e30700001a000055e30500000a6c1091e520019fe50320d1e50210d1e5821081e1001080e508019fe5004090e59c5fffebbc2094e5c08094e502c050e00030a0e3fa2ca0e30880c1e09c0281e09c1321e0981221e0e0209fe5b6ed03ebcc0084e5000055e31000000ac4809fe50050a0e3000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13e54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a80009fe5001090e5d800d1e5010080e3d800c1e5775fffeb68309fe55c209fe5003093e5c40083e5c81083e5f810d2e1010057e10100000a54009fe5444404eb3c009fe5f810d0e1010056e10100000a40009fe53e4404eb1c009fe5001090e5000051e3f041bd081eff2f010200a0e331ff2fe1f041bde81eff2fe18455170294551702885517028055170240050004ea8200006c0000046c100004",
+                "after": "f0412de9c8119fe5c8219fe5003091e5c4119fe50040a0e1000053e3f870d2e1f860d1e10100a01333ff2f11a4019fe5980600eba0019fe5960600ebd05dffeb98019fe5003090e5d810d3e5012011e202008103d800c3050500000a0210c1e3d810c3e5001090e5d800d1e50100c0e3d800c1e5000054e30400000a5c019fe5000090e5d800d0e5020010e20100001a0150a0e3000000ea0050a0e33c019fe5001090e5ba00d1e1010050e30700001a000055e30500000a6c1091e520019fe50320d1e50210d1e5821081e1001080e508019fe5004090e59d5fffebbc2094e5c08094e502c050e00030a0e3fa2ca0e30880c1e09c0281e0981221e0e4209fe5b8ed03ebcc0084e5d0809fe5000055e31300000a0050a0e3002098e5b010d2e1000051e30e00000a010041e20110a0e34154ffeb4361ffebb4109fe5f82f91e50120c2e3f82f81e54361ffeb001098e5015085e2b010d1e1010055e10100a0e3f1ffff3a001098e5d800d1e5010080e3d800c1e5765fffeb60309fe554209fe5003093e5c40083e5c81083e5f810d2e1010057e10100000a4c009fe5434404eb34009fe5f810d0e1010056e10100000a38009fe53d4404eb14009fe5001090e5000051e30200a01331ff2f11f041bde81eff2fe18455170294551702885517028055170240050004ea8200006c0000046c10000400307e02"
+              }
+            ],
+            "settings_word": 2912,
+            "output_sha256": "9b573c6de1aed82852e700d961eff950c9d7e7703f769d368d83d598a224921b"
+          }
+        ],
+        "scope": "Private perf3: USA retail rev0 only; quick Figure-8 qualification. Full cup, battle, replay and other tracks remain unqualified."
+      },
+      "patch_ids": [
+        "mkds-consume-vblank-P009"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "title": "Mario Kart DS (Japan) (Wii U Virtual Console) rev 0",
+        "game_code": "AMCJ",
+        "revision": 0,
+        "header_bytes": 352,
+        "header_sha1": "073dde38d9ba154b313aeb276d005ba850dfac0d",
+        "rom_sha256": "d349ac3bc870a28943b514775a4c40198bab853e8caae714f584d15cd4e5f490",
+        "arm9_sha256": "16beec8899d32347de29214dc8de18db151cdc65475c1125eafeab2cd436a63b",
+        "arm9_crc32": "7bb6c18e",
+        "arm9_code_settings_offset": "0xb4c",
+        "delivery": "relocated_arm9",
+        "patches": [
+          {
+            "id": "figure8-frame-budget",
+            "cpu": "arm9",
+            "target": "arm9.bin/main",
+            "section_base": "0x2000000",
+            "section_bss_bytes": 0,
+            "section_sha256": "5b4a0d5b1994bcd2b26d0c87b59c0f3157cd4be19b583242df5f5de9aa0414ab",
+            "addr": "0x203777c",
+            "mode": "arm",
+            "expect": "000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13d54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a",
+            "replace": "002098e5b010d2e1000051e30a00000a420c50e30210a033010041e20110a0e33c54ffeb001098e5015085e2b010d1e1010055e10100a0e3f7ffff3a",
+            "enabled": false,
+            "hook": null,
+            "scratch_bytes": 0,
+            "notes": "Use a pending VBlank only after a single-wait update has worked for at least 16896 microseconds.",
+            "edits": [
+              {
+                "offset": 227196,
+                "before": "000098e5b000d0e1000050e30a00009a0140a0e30400a0e10410a0e13d54ffeb001098e5010085e20008a0e1b010d1e12058a0e1010055e1f5ffff3a",
+                "after": "002098e5b010d2e1000051e30a00000a420c50e30210a033010041e20110a0e33c54ffeb001098e5015085e2b010d1e1010055e10100a0e3f7ffff3a"
+              }
+            ],
+            "settings_word": 2912,
+            "output_sha256": "17a9185e6041b14a06034744bc2cbdbcac880910f45961cc13e3537e89d0ceb6"
+          }
+        ],
+        "scope": "Private frame-budget restoration; exact retail/reissue identity"
+      },
+      "patch_ids": [
+        "figure8-frame-budget"
+      ]
     }
   ]
 }
