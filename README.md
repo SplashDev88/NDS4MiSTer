@@ -25,7 +25,7 @@ Compatibility, speed and sound vary by game. Full speed is not guaranteed, and g
   - GTA: Chinatown Wars — **17.91 → 19.42 FPS**
   - Mario Kart DS — **21.00 → 21.16 FPS**
 
-- Added **Downloader/update_all updater support** through a custom `downloader.ini` section.
+- Added **Downloader/update_all support** through a custom `downloader.ini` section.
 - Cleaned up the menu footer and corrected Reset Settings defaults.
 
 See the [release notes](docs/RELEASE_NOTES_V106.md) for details.
