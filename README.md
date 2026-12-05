@@ -10,7 +10,7 @@ Compatibility, speed and sound vary by game. Full speed is not guaranteed, and g
 
 ## What's new in 1.0.7
 
-- Fixed a controller bug that could cancel a held D-pad direction during a jump attack, including in Castlevania: Dawn of Sorrow.
+- Fixed a controller input queue overflow bug.
 
 See the [release notes](docs/RELEASE_NOTES_V107.md) for details.
 
