@@ -55,7 +55,7 @@
     "fmv/stream.py": "3c9304ee4aff9c2a6cea35b53011fdb39d81734009d33963c4f14713c70dc4a7",
     "fmv/stream_load.py": "2d45fe7735c4646266a11dfd6775a7157a9b732c875bf4db372b247ba0e81263",
     "install_layout.py": "cd1c009fdae0305ff50139a6495c4edfd76f00b34e01d2f1b9e246f2db54b4c5",
-    "nds_standalone_host": "a75ddc98e0bd2a869fe987bce3d73501cf6dd0da457727a8db050f0808c66783",
+    "nds_standalone_host": "67ce505e64d27a1842e8bc5cdd9ccd2e7e40c361b44a33ef8767b50e5eab5522",
     "supervisor.py": "2d151ea6e342671ea54f9086b8233ce7a9341abd96f0ee2f345ae07eb1411305",
     "support/modules/6.18.38-MiSTer/BUILD_PROVENANCE.json": "789485bc2b6d421cdca7b22d7eb6b000456b1b5b0167b598dd55e13571adf077",
     "support/modules/6.18.38-MiSTer/nds_mem_wc.ko": "c613e032ff795422453178d58bc89f5c282f3681ef0c5ecf303cb39807f81fe3",
@@ -70,13 +70,13 @@
     "support/modules/6.18.38-MiSTer/nds_mem_input_nc.ko": "4634cf157ac5f2ff43ec9f98a074ac19d8ab901150b8da680c055bfb16ace3fb",
     "support/modules/6.18.38-MiSTer/nds_mem_input_nc.ko.sha256": "51acd4ef32dbf742abba9cf54a5fb2d4190c268136dc9777ccdf469e1c53e723",
     "support/modules/nds_mem_input_nc.COPYING": "8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa",
-    "RELEASE_NOTES.txt": "d66dbc3229a4fe54477749883de7ed8e2c0adda795d05f86a8e39d150808b4ca"
+    "RELEASE_NOTES.txt": "67b321faf78812c5274fcdbaf30737108cc5739dfe75a0566e0a987e22ed5a49"
   },
   "automatic_movie_scope": "24 exact registered movie identities, including accelerated original movie decoding for Final Fantasy III USA, Europe and Japan revision 0.",
-  "base_manifest_sha256": "bcefdfd6d7cfa1580a20a070577c677a6a709dcfa405fd71d9dd4ad4764020ff",
-  "base_source_revision": "45e7aee7b0062cbd36503cb527210d4a6f3122b9",
-  "base_version": "v1.0.5",
-  "base_zip_sha256": "c91d62d5d86408a55e38cb2641008bfa46199b730caad9041a3f6ef1a8e41ce1",
+  "base_manifest_sha256": "31fe6ccaf07e11837107639b2f7dbb413759062dc867636f1940f0f1036f6947",
+  "base_source_revision": "aa9c7507e1bebaf90dc723b325901cd37c9aa076",
+  "base_version": "v1.0.6",
+  "base_zip_sha256": "09373d29654a488237a8a681b7ecd927ac6f9c63ded76ce68787e6b6334edf00",
   "build_configuration_fix": "Restore packed-color, MODSN3 and VX movie decoders, release ARM definitions and retained PGO inputs; reject missing movie support before launch.",
   "compatibility": {
     "dawn_no_touch_us_r0": "Verified existing automatic policies and guarded movie patches; boss seal sequence not exercised."
@@ -303,8 +303,8 @@
     "YF4E0"
   ],
   "helper_sha256": "0c192c077552aa7466bdcd5083f476b688a0b57a6976437bfb9444921e683394",
-  "host_sha256": "a75ddc98e0bd2a869fe987bce3d73501cf6dd0da457727a8db050f0808c66783",
-  "host_source_revision": "76fd09d143efa7cdcba30157f5c7f9ab3dad2302",
+  "host_sha256": "67ce505e64d27a1842e8bc5cdd9ccd2e7e40c361b44a33ef8767b50e5eab5522",
+  "host_source_revision": "87695d6158d8539dba68b6167d08d239c94680ff",
   "hps_clock_khz": 1000000,
   "included_changes": [
     "Portrait of Ruin and Order of Ecclesia renderer ports",
@@ -329,7 +329,7 @@
     "Slowdowns, stutter, audio hitches and graphical glitches remain possible",
     "Perf3 new timing/map changes are USA retail rev0 only; full cup, battle/replay, audio/input and native60 remain unqualified"
   ],
-  "launcher_sha256": "ed8814c1c5807ec17a96eac4f733bc780cb1086153218c4d831bd8e01279238f",
+  "launcher_sha256": "3924cb3e4a33b5bb60c622e3ea779e314ec7ced4a76d37b040fec045517d6c23",
   "mario_kart_coverage": {
     "catalog_date": "2026.11.14",
     "catalog_sha256": "6cb477b781dceb11fdef07fb5ee11ad9ff24da342271e323aeb26f7af20e85d2",
@@ -374,12 +374,12 @@
       "Mario Kart DS (Europe) (En,Fr,De,Es,It) (Wii U Virtual Console).nds",
       "Mario Kart DS (USA) (En,Fr,De,Es,It) (Wii U Virtual Console).nds"
     ],
-    "reference_catalog": "/Users/user/Documents/NDS4MISTER/evidence/gta-regions-20261117/nointro.dat",
+    "reference_catalog": "nointro.dat",
     "renderer": "Exact paired texture arithmetic remains enabled for all 256 revision values of AMCE/AMCP/AMCJ/AMCK; unrelated approximate factors remain USA rev0 only.",
     "retail_revisions": "All four catalogued physical retail releases are revision 0. No rev1/rev2 retail image is listed in this local catalog; unknown images retain the original wait."
   },
   "mario_kart_restoration": "USA P009/P011 and Europe P013 timing/map retained; P020 exact command admission; projected shadows enabled by default",
-  "menu_version": "v1.0.6",
+  "menu_version": "v1.0.7",
   "mkds_paired_texcoords": {
     "codes": [
       "AMCE",
@@ -390,7 +390,7 @@
     "demos": false,
     "revision_values": "0-255"
   },
-  "name": "NDS4MiSTer v1.0.6",
+  "name": "NDS4MiSTer v1.0.7",
   "nino_story_variants": [
     "NINO",
     "NINO_EN10"
@@ -407,9 +407,9 @@
       "sha256": "c3c2ce91b38eb0b7eb44255c1a61a59aada1ff519d39484c5a125ada894ee8dc"
     }
   ],
-  "package_revision": 35,
-  "packager_sha256": "02f3dbc63ee857972291987a088e64c4d1aff3b03f9f9dbd47eb8a168775fdc7",
-  "packaging_source_revision": "aa9c7507e1bebaf90dc723b325901cd37c9aa076",
+  "package_revision": 36,
+  "packager_sha256": "6cd272aa1747f4719a95c7efa2dd6e3cba2281d352dc5f7cac5153d2edcc29e4",
+  "packaging_source_revision": "87695d6158d8539dba68b6167d08d239c94680ff",
   "perf1": {
     "change": "Exact constant-time culling-normal shift; no effect cuts",
     "exact_replay_images": 2092,
@@ -894,7 +894,7 @@
           "candidate_publications_per_second": [
             58.424481109754225
           ],
-          "run": "/Users/user/Documents/NDS4MISTER/evidence/mkds-perf-mission-20261202/regression-p011-state/runs/20261202T172328Z-0109da1a",
+          "run": "20261202T172328Z-0109da1a",
           "scene": "bat",
           "verdict": "NO_CLEAR_CHANGE"
         },
@@ -907,7 +907,7 @@
           "candidate_publications_per_second": [
             52.050382236533466
           ],
-          "run": "/Users/user/Documents/NDS4MISTER/evidence/mkds-perf-mission-20261202/regression-p011-state/runs/20261202T172328Z-39315f9e",
+          "run": "20261202T172328Z-39315f9e",
           "scene": "fight",
           "verdict": "WIN"
         }
@@ -996,8 +996,8 @@
     "ACBJ1"
   ],
   "prepared_cache_budget_bytes": 2147483648,
-  "previous_private_beta": "v1.0.6-perf8",
-  "previous_private_zip_sha256": "f3e4939959875a6fd5ab75679aab5701669ed3eb77ef2688bde082bc57ef26ff",
+  "previous_private_beta": "v1.0.6 input fix",
+  "previous_private_zip_sha256": "f684c102809901428f310d9b7bc9578a40ff4804a456a379eb1675ffabfabc5d",
   "release_channel": "stable",
   "release_defaults": "defaults/NDS_speed.cfg; user preferences override it",
   "release_performance_preset_included": true,
@@ -1200,7 +1200,7 @@
     "NDS4MISTER_MKDS_REGION_FIX": "1",
     "NDS4MISTER_POSITIONAL_DAMAGE_PROBE": "1"
   },
-  "runtime_source_revision": "b2be4bb9a35b8e53d0b9e1aea1e4aef48d5561b9",
+  "runtime_source_revision": "87695d6158d8539dba68b6167d08d239c94680ff",
   "save_padding_fix": "Accept verified erased padding without truncating existing saves.",
   "settings_migration": "Automatic once from RC15, then RC14; existing .NDS files win",
   "shared_saves": true,
@@ -1211,12 +1211,12 @@
     "validation": "RESIDENT_EVIL_VALIDATION.json",
     "whole_game_fps_gain_claimed": false
   },
-  "source_revision": "aa9c7507e1bebaf90dc723b325901cd37c9aa076",
+  "source_revision": "87695d6158d8539dba68b6167d08d239c94680ff",
   "static_timing_clean": false,
   "supervisor_provenance": "Retained perf4 runtime policy; exact P020 helper pin; launcher now preserves shadows by default",
   "supervisor_sha256": "2d151ea6e342671ea54f9086b8233ce7a9341abd96f0ee2f345ae07eb1411305",
   "supervisor_source_revision": "5b30eb32f6bc269fd7fc4cc793a173c84070530e",
-  "tested_runtime_source_revision": "b2be4bb9a35b8e53d0b9e1aea1e4aef48d5561b9",
+  "tested_runtime_source_revision": "87695d6158d8539dba68b6167d08d239c94680ff",
   "touch_rotation_fix": {
     "behavior": "Matching touch/display CW or CCW labels; v1 saved settings preserve effective movement; explicit saves write v2",
     "source_commit": "85cb969"
@@ -1356,8 +1356,8 @@
   "update_feed": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/downloader/db.json",
   "user_dumps_included": false,
   "user_settings_included": false,
-  "validation_scope": "Exact retained perf8 renderer/FPGA/patches/supervisor/module/settings; version-only host rebuild; all file hashes and local Downloader integration. Existing named short component tests apply. No fresh whole-library or unique/native60 qualification.",
-  "version": "v1.0.6",
+  "validation_scope": "Controller input recovery and mapping tests. Same game runtime, FPGA and renderer as v1.0.6.",
+  "version": "v1.0.7",
   "video_setup": "Existing MiSTer.ini and user preferences retained; standard 720p/1080p HDMI required for grid",
   "zero_density_fog": {
     "cpu_reduction_percent": 12.927334154015725,
@@ -1862,6 +1862,9 @@
     "report": "P039_REPORT.json",
     "historical_only": true
   },
-  "corresponding_source_revision": "aa9c7507e1bebaf90dc723b325901cd37c9aa076",
-  "corresponding_source_url": "https://github.com/SplashDev88/NDS4MiSTer/tree/v1.0.6"
+  "corresponding_source_revision": "87695d6158d8539dba68b6167d08d239c94680ff",
+  "corresponding_source_url": "https://github.com/SplashDev88/NDS4MiSTer/tree/v1.0.7",
+  "release107": {
+    "fix": "Resynchronize held controller inputs after a dropped Linux input report."
+  }
 }
