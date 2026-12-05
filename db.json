@@ -1,5 +1,5 @@
 {
-  "base_files_url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/9a44be3e913e7c64d5631373a8bd07151b42afad/files/",
+  "base_files_url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/991ba4b5146be91c3fa74fb3fc34b9ff5091509e/files/",
   "db_id": "nds4mister",
   "default_options": {
     "filter": "all"
@@ -20,14 +20,14 @@
       ]
     },
     "Scripts/.NDS/RELEASE_NOTES.txt": {
-      "hash": "49cb869ee6b800b5a2488d6068e20cba",
-      "size": 792,
+      "hash": "9d311fa4510a14c52a98b50c7c902886",
+      "size": 66,
       "tags": [
         "nds4mister"
       ]
     },
     "Scripts/.NDS/SHA256SUMS": {
-      "hash": "0bc179b519f16c231733ef5a858568a4",
+      "hash": "994f24ee428cee0310a5477e87681769",
       "size": 9032,
       "tags": [
         "nds4mister"
@@ -559,21 +559,21 @@
       ]
     },
     "Scripts/.NDS/manifest.json": {
-      "hash": "77e4bd3fab49e9d66f707b6df8860b53",
-      "size": 77781,
+      "hash": "f7075685f66bc1b6c59ee820562fdcae",
+      "size": 77483,
       "tags": [
         "nds4mister"
       ]
     },
     "Scripts/.NDS/nds_standalone_host": {
-      "hash": "c43e873fd514468187ecab23ef099042",
-      "size": 2227244,
+      "hash": "199475517029b8c2a74504f8880f8834",
+      "size": 2227364,
       "tags": [
         "nds4mister"
       ]
     },
     "Scripts/.NDS/nds_standalone_host.sha256": {
-      "hash": "97abd7cf64155a0c48eba24540fc61af",
+      "hash": "e6cb8e618cdfd218e0004ea6bfcf846a",
       "size": 86,
       "tags": [
         "nds4mister"
@@ -671,7 +671,7 @@
       ]
     },
     "Scripts/NDS.sh": {
-      "hash": "0f431e029b9ca208f7e936a8d6587c27",
+      "hash": "d6597711505f4b043d8b9a3393060452",
       "size": 1756,
       "tags": [
         "nds4mister"
@@ -740,6 +740,6 @@
       ]
     }
   },
-  "timestamp": 1796337883,
+  "timestamp": 1796496340,
   "v": 1
 }
