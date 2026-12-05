@@ -151,6 +151,39 @@ static int motion_test_ioctl(int fd, unsigned long request, void *argument) {
 }
 
 struct HostTest {
+  static void recoverJumpAttack(const fs::path &root) {
+    const auto input = root / "input", kit = root / "kit", sd = root / "sd";
+    fs::create_directories(input);
+    fs::create_directories(kit);
+    const auto node = input / "event7";
+    auto &device = createNode(node, gamepad());
+    Host h(kit.string(), (sd / "games/NDS").string(), sd);
+    h.scan(input);
+    h.menu = false;
+    for (const int direction : {1, -1}) {
+      const unsigned forward = direction > 0 ? 1u : 2u;
+      emit(node, {{EV_ABS, ABS_HAT0X, direction}, {EV_KEY, BTN_SOUTH, 1},
+                  {EV_SYN, SYN_REPORT, 0}});
+      poll(h);
+      assert(h.lastjoy == (forward | (1u << 5)));
+      device.axes[ABS_HAT0X].value = direction;
+      device.held[BTN_WEST / Device::word_bits] |= 1ul << (BTN_WEST % Device::word_bits);
+      // Jump released and attack pressed during the overflow. Stale button
+      // and menu edges inside the discarded packet must not be replayed.
+      emit(node, {{EV_SYN, SYN_DROPPED, 0}, {EV_KEY, BTN_MODE, 1},
+                  {EV_ABS, ABS_HAT0X, 0}, {EV_SYN, SYN_REPORT, 0}});
+      poll(h);
+      assert(!h.menu && h.lastjoy == (forward | (1u << 7)));
+      emit(node, {{EV_KEY, BTN_WEST, 0}, {EV_SYN, SYN_REPORT, 0}});
+      poll(h);
+      assert(h.lastjoy == forward);
+      device.held.fill(0);
+      device.axes[ABS_HAT0X].value = 0;
+      emit(node, {{EV_SYN, SYN_DROPPED, 0}, {EV_SYN, SYN_REPORT, 0}});
+      poll(h);
+      assert(h.lastjoy == 0);
+    }
+  }
   static void xboxReport(const fs::path &root) {
     unsigned count = 0;
     for (unsigned product : {0x02e3, 0x0b00})
@@ -339,11 +372,13 @@ struct HostTest {
     fs::create_directories(input); fs::create_directories(kit);
     auto device = gamepad();
     device.held[BTN_SOUTH / Device::word_bits] |= 1ul << (BTN_SOUTH % Device::word_bits);
-    const auto node = input / "event0";createNode(node, device);
+    const auto node = input / "event0";
+    auto &connected = createNode(node, device);
     Host host(kit.string(), (dir / "sd/games/NDS").string(), dir / "sd");
     host.scan(input);host.menu = host.system_menu = true;host.cursor = 1;host.action(2);
     emit(node, {{EV_KEY, BTN_SOUTH, 1}, {EV_KEY, BTN_TRIGGER_HAPPY1, 1}, {EV_SYN, SYN_REPORT, 0}});
     poll(host);assert(host.mapping_step == 0 && !host.new_map[0]);
+    connected.held.fill(0); // The kernel snapshot must reflect the physical release.
     emit(node, {{EV_KEY, BTN_SOUTH, 0}, {EV_KEY, BTN_TRIGGER_HAPPY1, 0}, {EV_SYN, SYN_REPORT, 0}});
     poll(host);assert(host.mapping_step == 0);
     emit(node, {{EV_KEY, BTN_SOUTH, 1}, {EV_KEY, BTN_TRIGGER_HAPPY1, 1}, {EV_KEY, BTN_SOUTH, 2}, {EV_SYN, SYN_REPORT, 0}});
@@ -769,6 +804,7 @@ struct HostTest {
 int main() {
   char directory[] = "/tmp/nds-motion-input-XXXXXX";
   assert(mkdtemp(directory));
+  HostTest::recoverJumpAttack(fs::path(directory) / "jump-attack");
   HostTest::xboxReport(fs::path(directory) / "xbox-report");
   HostTest::mappingIsolation(fs::path(directory) / "mapping-isolation");
   HostTest::mappingCycles(fs::path(directory) / "mapping-cycles");

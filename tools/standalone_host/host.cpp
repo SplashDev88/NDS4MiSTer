@@ -263,7 +263,7 @@ struct Pad {
   std::array<int, ABS_CNT> mapping_rest{};
   std::array<bool, ABS_CNT> mapping_axis_ready{};
   bool mapping_pointer = false;
-  bool disconnected = false;
+  bool disconnected = false, input_dropped = false;
   int x = 0, y = 0;
   uint16_t analog = 0;
   unsigned mouse = 0, lastmouse = 0;
@@ -2806,32 +2806,18 @@ class Host {
       catch (const std::exception &e) { firmwareError("Cannot reset firmware", e.what()); }
     }
   }
-  void key(Pad &p, int code, bool down) {
-    if (code < 0 || code >= (int)p.pressed.size())
-      return;
-    auto held = [&](uint32_t m) {
-      unsigned lo = m & 65535, hi = m >> 16;
-      return (lo && lo < p.pressed.size() && p.pressed[lo]) ||
-             (hi && hi < p.pressed.size() && p.pressed[hi]);
-    };
-    const bool layout_was_held = held(p.map[VIDEO_LAYOUT_BUTTON]);
-    bool changed = p.pressed[code] != down;
-    p.pressed[code] = down;
-    if (!changed)
-      return;
-    if (!down && code == repeat_code && p.id == repeat_pad)
-      repeat_action = -1;
-    if (mapping_step >= 0) {
-      if (down) mappingPress(p, code);
-      return;
-    }
-    uint32_t oldmenu = p.menujoy;
+  static bool held(const Pad &p, uint32_t mapping) {
+    const unsigned lo = mapping & 65535, hi = mapping >> 16;
+    return (lo && lo < p.pressed.size() && p.pressed[lo]) ||
+           (hi && hi < p.pressed.size() && p.pressed[hi]);
+  }
+  static void rebuildButtons(Pad &p) {
     p.joy = 0;
     p.menujoy = 0;
     for (unsigned i = 0; i < GAME_BUTTON_COUNT; i++) {
-      if (held(p.map[i]))
+      if (held(p, p.map[i]))
         p.joy |= 1u << i;
-      if (held(p.menu_map[i]))
+      if (held(p, p.menu_map[i]))
         p.menujoy |= 1u << i;
     }
     static const int codes[13] = {
@@ -2841,20 +2827,34 @@ class Host {
     for (int i = 0; i < 13; i++)
       if (p.pressed[codes[i]])
         p.joy |= 1u << i;
-    if (held(p.map[MIC_BUTTON]) || p.pressed[KEY_F11]) p.joy |= MIC_MASK;
-    unsigned oldcombo = p.combo;
+    if (held(p, p.map[MIC_BUTTON]) || p.pressed[KEY_F11]) p.joy |= MIC_MASK;
     p.combo = 0;
     for (int i = 0; i < 2; i++) {
       unsigned keycode = p.system_map[21 + i] & 65535;
       if (keycode && keycode < p.pressed.size() && p.pressed[keycode])
         p.combo |= 1u << i;
     }
+  }
+  void key(Pad &p, int code, bool down) {
+    if (code < 0 || code >= (int)p.pressed.size() || p.pressed[code] == down)
+      return;
+    const bool layout_was_held = held(p, p.map[VIDEO_LAYOUT_BUTTON]);
+    p.pressed[code] = down;
+    if (!down && code == repeat_code && p.id == repeat_pad)
+      repeat_action = -1;
+    if (mapping_step >= 0) {
+      if (down) mappingPress(p, code);
+      return;
+    }
+    const uint32_t oldmenu = p.menujoy;
+    const unsigned oldcombo = p.combo;
+    rebuildButtons(p);
     if (down && (code == KEY_F12 || code == BTN_MODE ||
                  (p.combo == 3 && oldcombo != 3))) {
       action(4);
       return;
     }
-    if (!menu && down && !layout_was_held && held(p.map[VIDEO_LAYOUT_BUTTON])) {
+    if (!menu && down && !layout_was_held && held(p, p.map[VIDEO_LAYOUT_BUTTON])) {
       // Only update the live Video Layout field. No reset, config writes,
       // OSD traffic, or extra DS button bit is needed for this host action.
       changeDigitalLayout(1);
@@ -2935,6 +2935,51 @@ class Host {
     else if (code == KEY_EQUAL || code == KEY_KPPLUS)
       action(8);
   }
+  static int axisDirection(const input_absinfo &axis) {
+    const int64_t center = (int64_t(axis.minimum) + axis.maximum) / 2;
+    const int64_t deadzone = (int64_t(axis.maximum) - axis.minimum) / 4;
+    return axis.value < center - deadzone ? -1 : axis.value > center + deadzone ? 1 : 0;
+  }
+  void updateTouchStick(Pad &p, int code) {
+    const int rx = p.right_x, ry = p.right_y;
+    if ((code == rx || code == ry) &&
+        p.abs[code].maximum > p.abs[code].minimum) {
+      p.touch_analog_valid = true;
+      const auto &a = p.abs[code];
+      const int64_t range = int64_t(a.maximum) - a.minimum;
+      const int64_t offset = int64_t(a.value) * 2 - a.minimum - a.maximum;
+      // Ignore the inner 3% of each half-axis before rounding to the
+      // core's signed 8-bit coordinates. This also treats both center
+      // values of an even-sized range (DualSense 127/128) as neutral.
+      int value = offset * 100 >= -range * 3 && offset * 100 <= range * 3
+          ? 0 : std::clamp(int((int64_t(a.value) - a.minimum) * 255 / range) -
+                               128, -128, 127);
+      int shift = code == rx ? 0 : 8;
+      const auto previous = p.analog;
+      p.analog = (p.analog & ~(255 << shift)) | (uint8_t(value) << shift);
+      if (!menu && p.analog != previous)
+        touchAnalog(expandTouchAnalog(rotateTouchAnalog(p.analog, touch_rotation), touch_range));
+    }
+  }
+  void resyncButtons(Pad &p) {
+    // An evdev overrun can lose the only edge for a held D-pad direction.
+    // Reconstruct levels at SYN_REPORT without triggering menu actions.
+    std::array<unsigned char, (KEY_CNT + 7) / 8> keys{};
+    if (ioctl(p.fd, EVIOCGKEY(sizeof(keys)), keys.data()) >= 0) {
+      for (unsigned code = 0; code < KEY_CNT; ++code)
+        p.pressed[code] = (keys[code / 8] >> (code % 8)) & 1;
+    }
+    for (unsigned code = 0; code < ABS_CNT; ++code) {
+      auto &axis = p.abs[code];
+      if (axis.maximum <= axis.minimum || ioctl(p.fd, EVIOCGABS(code), &axis) < 0)
+        continue;
+      const int direction = axisDirection(axis);
+      p.pressed[0x300 + 2 * code] = direction < 0;
+      p.pressed[0x301 + 2 * code] = direction > 0;
+      updateTouchStick(p, code);
+    }
+    rebuildButtons(p);
+  }
   void resyncTouchpad(Pad &p) {
     p.touchpad.touching = p.touchpad.single = false;
     std::array<unsigned char, (KEY_CNT + 7) / 8> keys{};
@@ -3009,6 +3054,8 @@ class Host {
             message = "Input interrupted; define again";
             dirty = true;
           }
+          p.input_dropped = true;
+          if (repeat_pad == p.id) repeat_action = -1;
           p.joy = p.menujoy = p.combo = 0;
           p.pressed.fill(false);
           p.analog = 0;
@@ -3017,6 +3064,11 @@ class Host {
           spi.cmd(Spi::IO, 4, {uint16_t(8 | mouseButtons()), 0, 0});
           touchAnalog(0);
           p.x = p.y = 0;
+        } else if (p.input_dropped) {
+          if (e.type == EV_SYN && e.code == SYN_REPORT) {
+            resyncButtons(p);
+            p.input_dropped = false;
+          }
         } else if (e.type == EV_KEY && e.value != 2) {
           if (e.code >= BTN_LEFT && e.code <= BTN_MIDDLE) {
             unsigned bit = 1u << (e.code - BTN_LEFT);
@@ -3026,25 +3078,7 @@ class Host {
         } else if (e.type == EV_ABS) {
           if (e.code >= ABS_CNT) continue;
           p.abs[e.code].value = e.value;
-          int rx = p.right_x, ry = p.right_y;
-          if ((e.code == rx || e.code == ry) &&
-              p.abs[e.code].maximum > p.abs[e.code].minimum) {
-            p.touch_analog_valid = true;
-            auto a = p.abs[e.code];
-            const int64_t range = int64_t(a.maximum) - a.minimum;
-            const int64_t offset = int64_t(e.value) * 2 - a.minimum - a.maximum;
-            // Ignore the inner 3% of each half-axis before rounding to the
-            // core's signed 8-bit coordinates. This also treats both center
-            // values of an even-sized range (DualSense 127/128) as neutral.
-            int value = offset * 100 >= -range * 3 && offset * 100 <= range * 3
-                ? 0 : std::clamp(int((int64_t(e.value) - a.minimum) * 255 / range) -
-                                     128, -128, 127);
-            int shift = e.code == rx ? 0 : 8;
-            const auto previous = p.analog;
-            p.analog = (p.analog & ~(255 << shift)) | (uint8_t(value) << shift);
-            if (!menu && p.analog != previous)
-              touchAnalog(expandTouchAnalog(rotateTouchAnalog(p.analog, touch_rotation), touch_range));
-          }
+          updateTouchStick(p, e.code);
           if (mapping_step >= 0) {
             const auto &a = p.abs[e.code];
             const int64_t range = int64_t(a.maximum) - a.minimum;
@@ -3059,10 +3093,9 @@ class Host {
             if (range > 0) {
               // Keep normal gameplay's synthesized key state current without
               // feeding its resting trigger direction into the wizard.
-              const int center = (a.minimum + a.maximum) / 2;
-              const int dz = std::max(0, (a.maximum - a.minimum) / 4);
-              p.pressed[0x300 + e.code * 2] = e.value < center - dz;
-              p.pressed[0x301 + e.code * 2] = e.value > center + dz;
+              const int direction = axisDirection(a);
+              p.pressed[0x300 + e.code * 2] = direction < 0;
+              p.pressed[0x301 + e.code * 2] = direction > 0;
             }
             // Analog-only triggers map the pull direction, never their
             // resting endpoint. All further events wait for full release.
@@ -3072,11 +3105,9 @@ class Host {
           }
           // Preserve the existing axis codes and gameplay thresholds.
           if (p.abs[e.code].maximum > p.abs[e.code].minimum) {
-            auto a = p.abs[e.code];
-            int center = (a.minimum + a.maximum) / 2;
-            int dz = std::max(0, (a.maximum - a.minimum) / 4);
-            key(p, 0x300 + e.code * 2, e.value < center - dz);
-            key(p, 0x301 + e.code * 2, e.value > center + dz);
+            const int direction = axisDirection(p.abs[e.code]);
+            key(p, 0x300 + e.code * 2, direction < 0);
+            key(p, 0x301 + e.code * 2, direction > 0);
           }
         } else if (e.type == EV_REL) {
           if (e.code == REL_X)
