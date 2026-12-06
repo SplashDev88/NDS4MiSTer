@@ -74,13 +74,18 @@ def transfer_image(source, profile, emit, assembler, observe, prepared, recovery
     source.unchanged()
     if not recovery:
         emit(struct.pack('<Qii', size, 0, 9))
+    # Strange Journey's prepared movies expand a 128 MiB cartridge to a
+    # 256 MiB address space. The framed host has already filled it with FF.
+    omit_erased = qualified and profile['key'] in ('SJ', 'BMTJ')
+    erased = b'\xff'*CHUNK if omit_erased else b''
     at = 0
     for block in image.blocks(0, limit):
         require(0 < len(block) <= CHUNK and at <= limit-len(block), 'invalid prepared block')
-        emit(struct.pack('<Qii', at, len(block), 10))
-        emit(block)
-        if qualified:
-            observe(at, block)
+        if not omit_erased or block != erased[:len(block)]:
+            emit(struct.pack('<Qii', at, len(block), 10))
+            emit(block)
+            if qualified:
+                observe(at, block)
         at += len(block)
         emit(struct.pack('<Qii', size if recovery else at*size//limit, 0, 7))
         work.update(6000, 9700, at, limit)

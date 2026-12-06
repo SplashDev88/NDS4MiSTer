@@ -46,14 +46,17 @@ class Source:
             result.extend(part)
         return bytes(result)
 
-    def sha256(self, progress=lambda n: None):
+    def sha256(self, progress=lambda n: None, on_block=None):
         self.unchanged()
-        if self._sha256 is not None:
+        if self._sha256 is not None and on_block is None:
             return self._sha256
         h = hashlib.sha256()
         for at in range(0, self.size, CHUNK):
             size = min(CHUNK, self.size - at)
-            h.update(self.read(at, size))
+            block = self.read(at, size)
+            h.update(block)
+            if on_block is not None:
+                on_block(at, block)
             progress(at + size)
         self.unchanged()
         self._sha256 = h.hexdigest()

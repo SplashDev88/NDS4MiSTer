@@ -71,6 +71,72 @@ class ImageCacheTests(unittest.TestCase):
         self.assertTrue(complete)
         return bytes(output)
 
+    def test_lunar_cache_replays_only_verified_arm9_for_exact_source(self):
+        from stream import lunar_cache_plan, transfer_lunar
+        from load_progress import LoadProgress
+        raw = bytearray(self.raw)
+        raw[12:16] = b'ALKE'
+        struct.pack_into('<4I', raw, 0x20, 512, 0, 0, 32)
+        self.path.write_bytes(raw)
+        arm9 = b'X'*32
+        recipe = dict(id='edit', output_sha256=hashlib.sha256(arm9).hexdigest())
+        manifest = dict(schema_version=1, game_code='ALKE', revision=0, header_bytes=352,
+                        header_sha1=hashlib.sha1(raw[:352]).hexdigest(),
+                        rom_sha256=hashlib.sha256(raw).hexdigest(), arm9_sha256='1'*64,
+                        arm9_crc32='12345678', delivery='qualified_arm9_blz', patches=[recipe])
+        catalog = json.dumps(dict(catalog_version=1, entries=[dict(manifest=manifest, patch_ids=['edit'])])).encode()
+        catalog_path = self.path.with_suffix('.json')
+        catalog_path.write_bytes(catalog)
+        env = dict(NDS_ROM_STREAM_PATCHES='1', NDS_ROM_CACHE_DIR=str(self.root),
+                   NDS_GUEST_PATCH_MANIFEST=str(catalog_path), NDS_GUEST_PATCH_IDS='@catalog',
+                   NDS_GUEST_PATCH_SHA256=hashlib.sha256(catalog).hexdigest())
+
+        def run():
+            with self.path.open('rb') as f:
+                source = Source(f.fileno())
+                plan = lunar_cache_plan(source, env)
+                self.assertIsNotNone(plan)
+                pieces = []
+                transfer_lunar(source, plan, env, pieces.append, LoadProgress(pieces.append))
+                return self.decode(b''.join(pieces))
+
+        def assemble(source, manifest, ids, progress):
+            self.assertEqual(source.sha256(), manifest['rom_sha256'])
+            image = VirtualRom(source, source.size)
+            image.add(512, arm9)
+            return image.finish(), dict(state='applied_to_virtual_image')
+
+        with mock.patch('guest_byte_patch.assemble', side_effect=assemble) as prepare:
+            cold = run()
+            self.assertEqual(cold[512:544], arm9)
+            self.assertEqual(run(), cold)
+            self.assertEqual(prepare.call_count, 1)
+            data = next(self.root.glob('*.data'))
+            self.assertEqual(data.stat().st_size, len(arm9)+12)
+            data.write_bytes(data.read_bytes()[:-1]+b'?')
+            self.assertEqual(run(), cold)
+            self.assertEqual(prepare.call_count, 2)
+            changed = bytearray(raw)
+            changed[-1] ^= 1  # Same catalog header and original ARM9.
+            new = self.path.with_suffix('.new')
+            new.write_bytes(changed)
+            os.replace(new, self.path)
+            self.assertEqual(run(), bytes(changed))
+            self.assertEqual(prepare.call_count, 2)
+        with self.path.open('rb') as f:
+            source = Source(f.fileno())
+            self.assertIsNone(lunar_cache_plan(source, dict(env, NDS_ROM_CACHE_DIR='off')))
+            self.assertIsNone(lunar_cache_plan(source, dict(env, NDS_GUEST_PATCH_SHA256='0'*64)))
+
+    def test_strange_journey_cache_skips_only_erased_blocks(self):
+        for key in ('SJ', 'BMTJ'):
+            profile = dict(self.profile, key=key, output_size=2*262144)
+            expected = b''.join(self.assemble(self.source, profile).blocks())
+            wire = self.run_cache(profile=profile)
+            self.assertEqual(self.decode(wire), expected)
+            self.assertLess(len(wire), len(expected))
+            self.assertEqual(self.decode(self.run_cache(profile=profile)), expected)
+
     def test_same_size_and_expanded_images_hit_without_source_reads_or_assembly(self):
         for size in [4096, 8192]:
             p = dict(self.profile, output_size=size)

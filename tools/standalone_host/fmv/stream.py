@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Disposable ROM reader. Original ROMs and saves are always read-only here."""
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
 import struct
 import sys
-from prepare import Source, VirtualRom, assemble, profile_for
+from prepare import CHUNK, Source, VirtualRom, assemble, profile_for
 from load_progress import LoadProgress
 
 
@@ -18,6 +19,104 @@ def send(fd, data):
         if n <= 0:
             raise BrokenPipeError('ROM stream closed')
         data = data[n:]
+
+
+def lunar_cache_plan(source, environment):
+    if (environment.get('NDS_ROM_STREAM_PATCHES') != '1' or
+            environment.get('NDS_ROM_CACHE_DIR') in ('', 'off') or
+            source.size > 252*1024**2 or source.read(12, 4) not in (b'ALKE', b'ALKP', b'ALKJ')):
+        return None
+    from guest_byte_patch import select_environment
+    try:
+        manifest, ids, digest, catalog = select_environment(source, environment)
+    except (ValueError, KeyError, TypeError, IndexError, struct.error, OSError):
+        return None
+    recipes = manifest['patches']
+    if (not catalog or manifest.get('delivery') != 'qualified_arm9_blz' or len(recipes) != 1 or
+            ids != [recipes[0]['id']] or 'title_model' in recipes[0]):
+        return None
+    offset, _, _, length = struct.unpack('<4I', source.read(0x20, 16))
+    if not (512 <= offset and 0 < length <= CHUNK and offset + length <= source.size):
+        return None
+    return manifest, ids, digest, offset, length
+
+
+def prepare_lunar(source, plan, environment, progress):
+    from guest_byte_patch import assemble as assemble_guest
+    from prepared_cache import DEFAULT_ROOT, Store, Writer, cache_key, loader_identity, log
+    manifest, ids, digest, offset, length = plan
+    output_sha = manifest['patches'][0]['output_sha256']
+    root = environment.get('NDS_ROM_CACHE_DIR', str(DEFAULT_ROOT))
+    store = None
+    try:
+        try:
+            store = Store(root, cache_key(source, ['lunar-arm9-v1', digest, output_sha], loader_identity()))
+            entry = store.entry()
+            if entry:
+                file, _ = entry
+                with file:
+                    header = file.read(12)
+                    data = file.read(length)
+                    if (header == struct.pack('<QI', offset, length) and len(data) == length
+                            and not file.read(1) and hashlib.sha256(data).hexdigest() == output_sha):
+                        image = VirtualRom(source, source.size)
+                        image.add(offset, data)
+                        report = dict(state='applied_to_virtual_image', requested=ids, reason=None,
+                                      applied=[dict(id=ids[0], bytes=length)], cache='hit')
+                        return image.finish(), report
+                store.invalidate()
+        except (OSError, ValueError) as error:
+            log('Lunar cache unavailable: '+str(error))
+        image, report = assemble_guest(source, manifest, ids, progress)
+        if store and report['state'] == 'applied_to_virtual_image':
+            # Store only the authenticated compressed ARM9 program. All other
+            # bytes continue to come from the user's cartridge on every load.
+            if len(image.patches) == 1:
+                at, data = image.patches[0]
+                if at == offset and len(data) == length and hashlib.sha256(data).hexdigest() == output_sha:
+                    try:
+                        writer = Writer(store, length+12)
+                        try:
+                            writer.append(offset, data)
+                            writer.commit()
+                        finally:
+                            writer.abort()
+                    except (OSError, ValueError) as error:
+                        log('Lunar cache write skipped: '+str(error))
+        return image, report
+    finally:
+        if store:
+            store.close()
+
+
+def transfer_lunar(source, plan, environment, emit, work):
+    # The DS stays in reset until completion. Transfer and verify the original
+    # in one pass, then overlay the qualified ARM9 before releasing reset.
+    manifest, ids, catalog_digest, _, _ = plan
+    source.unchanged()
+    emit(struct.pack('<Qii', source.size, 0, 9))
+
+    def write(at, block):
+        emit(struct.pack('<Qii', at, len(block), 10))
+        emit(block)
+
+    def progress(done):
+        emit(struct.pack('<Qii', done, 0, 7))
+        work.update(0, 9000, done, source.size)
+
+    if source.sha256(progress, on_block=write) == manifest['rom_sha256']:
+        image, report = prepare_lunar(source, plan, environment, lambda n: None)
+        for offset, data in image.patches:
+            write(offset, data)
+    else:
+        report = dict(state='skipped', requested=ids, applied=[], reason='Cartridge identity differs')
+    source.unchanged()
+    report.update(catalog_version=1, manifest_sha256=catalog_digest,
+                  selected_identity={k: manifest[k] for k in ('game_code', 'revision', 'header_sha1')})
+    print('GUEST_PATCH_RESULT '+json.dumps(report, sort_keys=True), file=sys.stderr, flush=True)
+    emit(struct.pack('<Qii', 0, 0, 11))
+    work.update(9700, 9900)
+    emit(struct.pack('<Qii', source.size, 0, 8))
 
 
 def main():
@@ -46,6 +145,16 @@ def main():
             # accounts for the preparation half of the bar; avoid the old
             # artificial 30% -> 50% step after that check finishes.
             verification_end = 5000
+            plan = lunar_cache_plan(source, os.environ)
+            if plan is not None:
+                # Once transfer begins, an error must close the worker while
+                # reset is held. Never append a different protocol on failure.
+                try:
+                    transfer_lunar(source, plan, os.environ, lambda data: send(output_fd, data), work)
+                except Exception as error:
+                    print('GUEST_STREAM_READ_FAILED '+str(error), file=sys.stderr, flush=True)
+                    return 1
+                return 0
             image, report = from_environment(source, os.environ, progress)
             print('GUEST_PATCH_RESULT '+json.dumps(report, sort_keys=True), file=sys.stderr, flush=True)
             if (report['state'] == 'skipped' and

@@ -775,31 +775,31 @@ def catalog_selection(source, catalog):
     return selected
 
 
-def from_environment(source, environment, progress=lambda n: None):
-    """Explicit diagnostic selection; never enable a manifest by discovery.
+def select_environment(source, environment):
+    """Authenticate the selected manifest and resolve its cartridge entry."""
+    path, expected, selection = (environment.get(key, '') for key in SELECTION_KEYS)
+    require(path and expected and selection, 'Incomplete guest patch selection')
+    require(len(expected) == 64 and all(c in '0123456789abcdef' for c in expected),
+            'Invalid guest manifest SHA256')
+    patches = selection.split(',')
+    require(all(p and p.strip() == p for p in patches) and len(patches) == len(set(patches)),
+            'Invalid or duplicate guest patch IDs')
+    with Path(path).open('rb') as stream:
+        raw = stream.read(1024*1024+1)
+    require(len(raw) <= 1024*1024, 'Guest manifest is too large')
+    require(hashlib.sha256(raw).hexdigest() == expected, 'Guest manifest identity differs')
+    manifest = json.loads(raw, object_pairs_hook=unique_object)
+    require(isinstance(manifest, dict), 'Guest manifest must be an object')
+    catalog = 'catalog_version' in manifest
+    require(catalog == (selection == '@catalog'), 'Catalog requires explicit @catalog selection')
+    if catalog:
+        manifest, patches = catalog_selection(source, manifest)
+    return manifest, patches, expected, catalog
 
-    Pin the exact manifest in addition to its ROM/byte guards. This path may
-    select disabled candidates for a private experiment, but changes no release
-    defaults. It does not compose with movie preparation or its disk cache.
-    """
+
+def from_environment(source, environment, progress=lambda n: None):
     try:
-        path, expected, selection = (environment.get(key, '') for key in SELECTION_KEYS)
-        require(path and expected and selection, 'Incomplete guest patch selection')
-        require(len(expected) == 64 and all(c in '0123456789abcdef' for c in expected),
-                'Invalid guest manifest SHA256')
-        patches = selection.split(',')
-        require(all(p and p.strip() == p for p in patches) and len(patches) == len(set(patches)),
-                'Invalid or duplicate guest patch IDs')
-        with Path(path).open('rb') as stream:
-            raw = stream.read(1024*1024+1)
-        require(len(raw) <= 1024*1024, 'Guest manifest is too large')
-        require(hashlib.sha256(raw).hexdigest() == expected, 'Guest manifest identity differs')
-        manifest = json.loads(raw, object_pairs_hook=unique_object)
-        require(isinstance(manifest, dict), 'Guest manifest must be an object')
-        catalog = 'catalog_version' in manifest
-        require(catalog == (selection == '@catalog'), 'Catalog requires explicit @catalog selection')
-        if catalog:
-            manifest, patches = catalog_selection(source, manifest)
+        manifest, patches, expected, catalog = select_environment(source, environment)
         image, report = assemble(source, manifest, patches, progress)
         report['manifest_sha256'] = expected
         if catalog:
