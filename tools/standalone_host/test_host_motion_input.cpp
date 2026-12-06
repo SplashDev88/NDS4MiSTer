@@ -274,8 +274,12 @@ struct HostTest {
     poll(h);assert(h.mapping_step == 0);
     emit(chosen, {{EV_ABS, ABS_X, 250}, {EV_SYN, SYN_REPORT, 0}});
     poll(h);assert(!h.mapping_pending);
+    h.draw();
+    const auto prompt = h.osd_rows;
     emit(chosen, {{EV_KEY, BTN_SOUTH, 1}, {EV_SYN, SYN_REPORT, 0}});
     poll(h);assert(h.mapping_pending && h.new_map[0] == BTN_SOUTH);
+    h.draw();
+    assert(h.osd_rows == prompt);
     // Held entry key and held unchosen stick cannot block this button release.
     emit(chosen, {{EV_KEY, BTN_SOUTH, 0}, {EV_SYN, SYN_REPORT, 0}});
     poll(h);assert(h.mapping_step == 1);
@@ -292,14 +296,17 @@ struct HostTest {
     poll(h);assert(h.mapping_step == 1);
     emit(chosen, {{EV_ABS, ABS_X, 128}, {EV_SYN, SYN_REPORT, 0}});
     poll(h);assert(h.mapping_step == 2);
-    emit(keyboard, {{EV_KEY, KEY_ENTER, 0}, {EV_SYN, SYN_REPORT, 0},
-                    {EV_KEY, KEY_SPACE, 1}, {EV_SYN, SYN_REPORT, 0}});
+    // Skip is a keyboard command even while Enter is held on the keyboard
+    // used to open this page. A repeated Space must skip just one binding.
+    emit(keyboard, {{EV_KEY, KEY_SPACE, 1}, {EV_KEY, KEY_SPACE, 2}, {EV_SYN, SYN_REPORT, 0}});
     poll(h);assert(h.mapping_pending && h.mapping_step == 2);
     // Releasing the gamepad does not finish a keyboard Skip that is still held.
     emit(chosen, {{EV_ABS, ABS_X, 128}, {EV_SYN, SYN_REPORT, 0}});
     poll(h);assert(h.mapping_step == 2);
     emit(keyboard, {{EV_KEY, KEY_SPACE, 0}, {EV_SYN, SYN_REPORT, 0}});
     poll(h);assert(h.mapping_step == 3 && h.new_map[2] == 0);
+    emit(keyboard, {{EV_KEY, KEY_ENTER, 0}, {EV_SYN, SYN_REPORT, 0}});
+    poll(h);assert(h.mapping_step == 3);
     emit(chosen, {{EV_KEY, BTN_SOUTH, 1}, {EV_SYN, SYN_REPORT, 0}});
     poll(h);assert(h.mapping_pending);
     emit(keyboard, {{EV_KEY, KEY_ESC, 1}, {EV_SYN, SYN_REPORT, 0}});

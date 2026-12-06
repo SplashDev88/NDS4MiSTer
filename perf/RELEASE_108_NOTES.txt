@@ -1,7 +1,12 @@
 NDS4MiSTer v1.0.8
 
-- Improved dungeon rendering in Shin Megami Tensei: Strange Journey.
-- Improved battle and victory-screen performance in Radiant Historia.
-- Improved movement and combat performance in Lunar Knights. The US version reached about 55 FPS while walking and 53 FPS during sword attacks in the Forecourt.
-- Faster loading in Lunar Knights and Radiant Historia. Strange Journey also uses less SD card space for its movie cache.
-- These optimizations cover all eight known retail versions of the three games, including both Japanese revisions of Lunar Knights.
+- Modest speed and performance optimizations:
+
+  - Lunar Knights, walking through the Forecourt — 32.64 → 55.22 FPS
+  - Shin Megami Tensei: Strange Journey, Antlia dungeon — 23.45 → 41.10 FPS
+  - Radiant Historia, Granorgite battle (Push Assault) — 29.51 → 29.61 FPS
+
+- These changes cover all eight retail versions of the three games, including both Japanese revisions of Lunar Knights.
+- Lunar Knights and Radiant Historia load faster. Strange Journey uses less SD card space for its movie cache.
+- Fixed a black flash on the Radiant Historia victory screen after battle rewards appeared.
+- Fixed Space to skip in Define buttons and removed the flashing “Release all controls” prompt.

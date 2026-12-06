@@ -1617,9 +1617,7 @@ class Host {
       selected = 15;
     } else if (mapping_step >= 0) {
       frame.setTitle("Define buttons");
-      rows[3] = std::string(mapping_pending ? " Release: " : " Press: ") +
-                button_names[mapping_step];
-      if (!mapping_ready) rows[5] = " Release all controls";
+      rows[3] = std::string(" Press: ") + button_names[mapping_step];
       rows[7] = " Space/User: Skip";
       rows[8] = " Esc/OSD: Cancel";
     } else if (recent_clear_confirm) {
@@ -2681,9 +2679,14 @@ class Host {
       if (mapping_release_pad.empty()) return true; // Completed USER skip.
       for (const auto &p : pads)
         if (!p.disconnected && p.id == mapping_release_pad &&
-            p.path == mapping_release_path)
+            p.path == mapping_release_path) {
+          // An unassigned slot is a keyboard skip. Only Space itself has to
+          // come up, even if Enter or a modifier is still held.
+          if (new_map[button_slots[mapping_step]] == 0)
+            return !p.pressed[KEY_SPACE];
           return mappingKeysReleased(p) &&
               (mapping_release_axis < 0 || mappingAxisNeutral(p, mapping_release_axis));
+        }
       return false;
     }
     // Before a gesture, devices arm independently. A keyboard, second pad or
@@ -2738,7 +2741,7 @@ class Host {
     }
     // key() supplies fresh digital edges, and inputs() arms each analog axis
     // after release. Ignore aliases of a button held while entering the wizard.
-    if (!mappingKeysReleased(p, code)) return;
+    if (code != KEY_SPACE && !mappingKeysReleased(p, code)) return;
     if (code != KEY_SPACE && mapping_pad.empty()) {
       mapping_pad = p.id;
       mapping_path = p.path;
@@ -2751,7 +2754,6 @@ class Host {
           (code - 0x300) / 2 : code == BTN_TL2 ? ABS_Z : code == BTN_TR2 ? ABS_RZ : -1;
       mapping_pending = true;
       mapping_ready = false;
-      dirty = true;
     }
   }
   void mappingSkip() {
