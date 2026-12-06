@@ -49,6 +49,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/file.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -495,6 +496,7 @@ class Host {
   unsigned scroll_offset = 0;
   uint32_t lastjoy = ~0u;
   uint64_t nextscan = 0, nextbeat = 0;
+  int input_watch = -1;
   uint64_t reads = 0, writes = 0;
   uint64_t framebuffer_snapshot_sequence = 0;
   std::string message;
@@ -2519,9 +2521,12 @@ class Host {
       require(fdatasync(save) == 0, "save flush");
   }
   void scan(const fs::path &input_dir = "/dev/input") {
-    nextscan = ms() + 1500;
-    for (auto it = pads.begin(); it != pads.end();)
-      if (it->disconnected || !fs::exists(it->path)) {
+    for (auto it = pads.begin(); it != pads.end();) {
+      // Replugging can reuse eventN before the old descriptor is drained.
+      struct stat node{}, opened{};
+      if (it->disconnected || stat(it->path.c_str(), &node) < 0 ||
+          fstat(it->fd, &opened) < 0 || node.st_ino != opened.st_ino ||
+          node.st_dev != opened.st_dev) {
         if (mapping_step >= 0 &&
             ((it->id == mapping_pad && it->path == mapping_path) ||
              (mapping_pending && it->id == mapping_release_pad &&
@@ -2543,6 +2548,7 @@ class Host {
         it = pads.erase(it);
       } else
         ++it;
+    }
     for (auto &e : fs::directory_iterator(input_dir)) {
       auto path = e.path().string();
       if (e.path().filename().string().rfind("event", 0) != 0)
@@ -2661,6 +2667,11 @@ class Host {
           (p.touchpad.enabled ? " [touchpad mouse]" : ""));
       pads.push_back(p);
     }
+  }
+  void scanChangedInputs(const fs::path &dir = "/dev/input") {
+    char events[4096];
+    if (input_watch >= 0 && read(input_watch, events, sizeof(events)) > 0)
+      scan(dir);
   }
   static bool mappingAxisNeutral(const Pad &p, unsigned axis) {
     const auto &a = p.abs[axis];
@@ -3044,7 +3055,8 @@ class Host {
     uint32_t j = 0;
     for (auto &p : pads) {
       input_event e;
-      while (read(p.fd, &e, sizeof(e)) == sizeof(e)) {
+      ssize_t bytes;
+      while ((bytes = read(p.fd, &e, sizeof(e))) == sizeof(e)) {
         if (p.touchpad.enabled) {
           touchpadInput(p, e);
           continue;
@@ -3123,7 +3135,7 @@ class Host {
           mouseReport(p);
         }
       }
-      if (errno == ENODEV) {
+      if (bytes < 0 && errno == ENODEV) {
         p.disconnected = true;
         p.joy = 0;
         p.pressed.fill(false);
@@ -3245,6 +3257,7 @@ public:
     log(std::string(CORE_VERSION) + " standalone host ready status=" + std::to_string(status));
   }
   ~Host() {
+    if (input_watch >= 0) close(input_watch);
     for (auto &p : pads)
       close(p.fd);
     if (save >= 0) {
@@ -3253,6 +3266,15 @@ public:
     }
     if (heartbeat >= 0)
       close(heartbeat);
+  }
+  void watchInputs(const fs::path &dir = "/dev/input") {
+    input_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (input_watch >= 0 && inotify_add_watch(input_watch, dir.c_str(),
+            IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM) < 0) {
+      close(input_watch);
+      input_watch = -1;
+    }
+    scan(dir);
   }
   void load(const std::string &path) {
     log("loading " + path);
@@ -3267,6 +3289,7 @@ public:
       if (!running) throw std::runtime_error("ROM load interrupted");
       if (ms() >= next_main_check) {
         require(!live_main(), "another MiSTer process started");
+        scanChangedInputs();
         next_main_check = ms() + 500;
       }
       sector();
@@ -3431,6 +3454,7 @@ public:
       beat();
       if (ms() >= nextscan) {
         require(!live_main(), "another MiSTer process started");
+        nextscan = ms() + 1500;
         scan();
       }
       inputs();
@@ -3461,7 +3485,9 @@ public:
       std::vector<pollfd> fds;
       for (auto &p : pads)
         fds.push_back({p.fd, POLLIN, 0});
-      poll(fds.data(), fds.size(), 2);
+      fds.push_back({input_watch, POLLIN, 0});
+      if (poll(fds.data(), fds.size(), 2) > 0 && (fds.back().revents & POLLIN))
+        scanChangedInputs();
     }
     // Neutral input first; service delayed dirty-sector requests before handing
     // off.
@@ -3501,6 +3527,7 @@ int main(int argc, char **argv) {
     require(lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0, "host lock");
     require(running, "supervisor exited before host start");
     Host h(argv[1], argv[2]);
+    h.watchInputs();
     if (argc > 3 && strcmp(argv[3], "-"))
       h.load(argv[3]);
     h.run(argc > 4 ? atoi(argv[4]) : 0);

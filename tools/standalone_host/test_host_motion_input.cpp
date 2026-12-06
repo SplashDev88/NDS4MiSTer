@@ -151,6 +151,41 @@ static int motion_test_ioctl(int fd, unsigned long request, void *argument) {
 }
 
 struct HostTest {
+  static void hotplug(const fs::path &root) {
+    const auto dir = root / "input", node = dir / "event6";
+    fs::create_directories(dir);
+    fs::create_directories(root / "kit");
+    Host h((root / "kit").string(), (root / "sd/games/NDS").string(), root / "sd");
+    h.menu = false;
+    h.watchInputs(dir);
+    assert(h.input_watch >= 0 && h.pads.empty());
+    auto discover = [&] {
+      pollfd watch{h.input_watch, POLLIN, 0};
+      assert(::poll(&watch, 1, 100) == 1 && (watch.revents & POLLIN));
+      h.scanChangedInputs(dir);
+    };
+    createNode(node, gamepad());
+    discover();
+    assert(h.pads.size() == 1);
+    emit(node, {{EV_KEY, BTN_SOUTH, 1}, {EV_SYN, SYN_REPORT, 0}});
+    h.inputs();
+    assert(h.lastjoy == (1u << 5));
+    // The removal and creation can both arrive before the next host poll.
+    fs::remove(node);
+    createNode(node, gamepad());
+    discover();
+    assert(h.pads.size() == 1);
+    h.inputs();
+    assert(h.lastjoy == 0);
+    emit(node, {{EV_KEY, BTN_EAST, 1}, {EV_SYN, SYN_REPORT, 0}});
+    h.inputs();
+    assert(h.lastjoy == (1u << 4));
+    fs::remove(node);
+    discover();
+    h.inputs();
+    assert(h.pads.empty() && h.lastjoy == 0);
+    std::cout << "PASS immediate hot-plug, reused event node and held input release\n";
+  }
   static void recoverJumpAttack(const fs::path &root) {
     const auto input = root / "input", kit = root / "kit", sd = root / "sd";
     fs::create_directories(input);
@@ -811,6 +846,7 @@ struct HostTest {
 int main() {
   char directory[] = "/tmp/nds-motion-input-XXXXXX";
   assert(mkdtemp(directory));
+  HostTest::hotplug(fs::path(directory) / "hotplug");
   HostTest::recoverJumpAttack(fs::path(directory) / "jump-attack");
   HostTest::xboxReport(fs::path(directory) / "xbox-report");
   HostTest::mappingIsolation(fs::path(directory) / "mapping-isolation");
