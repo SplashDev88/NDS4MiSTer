@@ -1,18 +1,21 @@
-# NDS4MiSTer — v1.0.7
+# NDS4MiSTer — v1.0.8
 
 Experimental Nintendo DS core for the MiSTer FPGA.
 
-[**Download 1.0.7**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.7/NDS4MiSTer_v1.0.7_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
+[**Download 1.0.8**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.8/NDS4MiSTer_v1.0.8_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
 
 Compatibility, speed and sound vary by game. Full speed is not guaranteed, and graphics-heavy scenes can slow down even in games that otherwise run well.
 
 **How it differs from other cores:** NDS4MiSTer is a hybrid core, similar to [DreamSTer](https://github.com/skmp/DreamSTer), and is launched from **Scripts** rather than a typical `.rbf` in the `_Console` directory. While you play, it temporarily takes over from the normal MiSTer menu, and it hands control back when you exit.
 
-## What's new in 1.0.7
+## What's new in 1.0.8
 
-- Fixed a controller input queue overflow bug.
+- Improved dungeon rendering in Shin Megami Tensei: Strange Journey.
+- Improved battle and victory-screen performance in Radiant Historia.
+- Improved movement and combat performance in Lunar Knights. The US version reached about 55 FPS while walking and 53 FPS during sword attacks in the Forecourt.
+- These optimizations cover all eight known retail versions of the three games, including both Japanese revisions of Lunar Knights.
 
-See the [release notes](docs/RELEASE_NOTES_V107.md) for details.
+See the [release notes](docs/RELEASE_NOTES_V108.md) for details.
 
 ---
 
@@ -46,7 +49,7 @@ Put your games in `games/NDS/`. For CRTs or scalers, follow [Video setup](#video
 
 ### Option 2: Manual installation
 
-1. Download the [1.0.7 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.7/NDS4MiSTer_v1.0.7_Standalone.zip).
+1. Download the [1.0.8 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.8/NDS4MiSTer_v1.0.8_Standalone.zip).
 2. Extract **everything** to the SD card root, merging folders. Include the hidden `Scripts/.NDS/` folder, because the core won't start without it.
 3. Put your games in `games/NDS/`.
 4. For CRTs or scalers, add an `[NDS]` section to `MiSTer.ini` at the **SD card root** (see [Video setup](#video-setup)). HDMI usually needs no changes; use the HDMI block below if you need to override global settings.
@@ -60,7 +63,7 @@ Do not move the `.rbf` to `_Console`.
 
 **Update All / Downloader (recommended):** keep the configuration above in `/media/fat/downloader.ini` (add it if you installed manually). Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). After it finishes, reboot the MiSTer if MiSTer or Linux was updated, then launch **Scripts → NDS.sh**.
 
-**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.7 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
+**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.8 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 
 ---
 

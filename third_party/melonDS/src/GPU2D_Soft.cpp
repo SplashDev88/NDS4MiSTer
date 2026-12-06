@@ -160,6 +160,25 @@ u32 SoftRenderer2D::ColorComposite(int i, u32 val1, u32 val2) const
     return val1;
 }
 
+#if defined(__ARM_NEON)
+// Brightening or darkening BG0 by zero preserves its color and replaces its
+// metadata byte. Other layers retain their original metadata, including OBJ.
+static void CopyZeroBrightnessBG0(u32* dst, const u32* src)
+{
+    const auto bg0 = vdupq_n_u32(0x41000000u);
+    const auto obj = vdupq_n_u32(0x80000000u);
+    const auto colors = vdupq_n_u32(0x003f3f3fu);
+    const auto alpha = vdupq_n_u32(0xff000000u);
+    for (int x = 0; x < 256; x += 4)
+    {
+        const auto pixel = vld1q_u32(src + x);
+        const auto selected = vbicq_u32(vtstq_u32(pixel, bg0), vtstq_u32(pixel, obj));
+        const auto bright = vorrq_u32(vandq_u32(pixel, colors), alpha);
+        vst1q_u32(dst + x, vbslq_u32(selected, bright, pixel));
+    }
+}
+#endif
+
 void SoftRenderer2D::DrawScanline(u32 line)
 {
     StandardPaletteChecked = false;
@@ -639,6 +658,15 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
         if (Parent.StageProfileEnabled)
             ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
     }
+#if defined(__ARM_NEON)
+    else if (!compositePassthrough && !(GPU2D.DispCnt & 0xE000) &&
+             GPU2D.EVY == 0 && (GPU2D.BlendCnt & 0xFFBFu) == 0x0081u)
+    {
+        CopyZeroBrightnessBG0(dst, BGOBJLine);
+        if (Parent.StageProfileEnabled)
+            ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+    }
+#endif
     else if (compositePassthrough)
     {
         memcpy(dst, BGOBJLine, 256*sizeof(u32));

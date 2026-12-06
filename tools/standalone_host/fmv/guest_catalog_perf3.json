@@ -6,7 +6,7 @@
         "schema_version": 1,
         "game_code": "CPUE",
         "revision": 1,
-        "title": "Pok\u00e9mon Platinum Version (USA) (Rev 1)",
+        "title": "Pokémon Platinum Version (USA) (Rev 1)",
         "header_sha1": "5b5bc6e7e15499337acf5662e3e7652c7fc3b665",
         "header_bytes": 352,
         "rom_sha256": "fbce4c4def0c7797f8dd238a3d7a5e48b4a7e3abd86890ac65f6321cef781bdb",
@@ -4000,6 +4000,170 @@
       },
       "patch_ids": [
         "figure8-frame-budget"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "game_code": "ALKE",
+        "revision": 0,
+        "title": "Lunar Knights (USA)",
+        "header_sha1": "828404ac83490be842150e19872f440ea1a36c34",
+        "header_bytes": 352,
+        "rom_sha256": "03405cccd094dc9b280d2f25140451f7eede78a888eeab204a041778cdcbab22",
+        "arm9_sha256": "ce0eba2d0d046fdf6dc5782687abdb561e66340bd02467f32d3335f6262262f1",
+        "arm9_crc32": "2b344678",
+        "delivery": "qualified_arm9_blz",
+        "patches": [
+          {
+            "id": "alke-model-position-read",
+            "edits": [
+              {
+                "offset": 46724,
+                "before": "cb8800eb",
+                "after": "d08800eb"
+              }
+            ],
+            "settings_word": 2928,
+            "stored_size": 209148,
+            "output_sha256": "982c77138d783d44f711e6da64aca2cc3e964dc0f418b1ab94a3b66419e10ff3",
+            "windows": [
+              {
+                "start": 172690,
+                "end": 172703,
+                "decoded_start": 272555,
+                "decoded_end": 272579,
+                "controls": "TjmxXJ0KOQBR"
+              }
+            ]
+          }
+        ]
+      },
+      "patch_ids": [
+        "alke-model-position-read"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "game_code": "ALKJ",
+        "revision": 0,
+        "title": "Bokura no Taiyou - Django & Sabata (Japan)",
+        "header_sha1": "bd08ac5d2106f60176ab51c9d4405be5e4394887",
+        "header_bytes": 352,
+        "rom_sha256": "0918875a071382be3155be36de8a7cd34613eba250e0b32bc3be20b8998b550c",
+        "arm9_sha256": "82f6c4ce731e904ef99229b2eda101668c806116d5cc2f96f87fc314640d6113",
+        "arm9_crc32": "3663b3ff",
+        "delivery": "qualified_arm9_blz",
+        "patches": [
+          {
+            "id": "alkj-r0-model-position-read",
+            "edits": [
+              {
+                "offset": 47288,
+                "before": "a59200eb",
+                "after": "aa9200eb"
+              }
+            ],
+            "settings_word": 2928,
+            "stored_size": 243268,
+            "output_sha256": "5fc1ab1da1ca8380e4737a350e264f4648c97281d01d523b893d3107480ecb0a",
+            "windows": [
+              {
+                "start": 206365,
+                "end": 206378,
+                "decoded_start": 328823,
+                "decoded_end": 328847,
+                "controls": "TjmxXJ0KOQBR"
+              }
+            ]
+          }
+        ]
+      },
+      "patch_ids": [
+        "alkj-r0-model-position-read"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "game_code": "ALKJ",
+        "revision": 1,
+        "title": "Bokura no Taiyou - Django & Sabata (Japan) (Rev 1)",
+        "header_sha1": "bcb5e1fbfb07c5e3978c6712cd079f8fb0957eca",
+        "header_bytes": 352,
+        "rom_sha256": "4409982d3a943e07c5e7c8ecb45651c846ece3fa3b15e015464c4ed84661c137",
+        "arm9_sha256": "038a4803f989594b70eff99e18edc60178d82bd147fbcb37a42aabd97da45c7e",
+        "arm9_crc32": "348d2b53",
+        "delivery": "qualified_arm9_blz",
+        "patches": [
+          {
+            "id": "alkj-r1-model-position-read",
+            "edits": [
+              {
+                "offset": 47288,
+                "before": "959200eb",
+                "after": "9a9200eb"
+              }
+            ],
+            "settings_word": 2928,
+            "stored_size": 243248,
+            "output_sha256": "b5c6e412fd7f752145dc34e41f4c6696574e1fd628adc8e04cfc78ef1d816f06",
+            "windows": [
+              {
+                "start": 206349,
+                "end": 206362,
+                "decoded_start": 328766,
+                "decoded_end": 328787,
+                "controls": "OlydCjkAUQtV"
+              }
+            ]
+          }
+        ]
+      },
+      "patch_ids": [
+        "alkj-r1-model-position-read"
+      ]
+    },
+    {
+      "manifest": {
+        "schema_version": 1,
+        "game_code": "ALKP",
+        "revision": 0,
+        "title": "Lunar Knights (Europe) (En,Fr,De,Es,It)",
+        "header_sha1": "1f4f31720e9ed6e452fbb80534ef722568e28fec",
+        "header_bytes": 352,
+        "rom_sha256": "4944855281a5aa52513893cc9a59c9058f5365da5dc35cc467a9b4e5b429a9a1",
+        "arm9_sha256": "d352ff271f00c04a5fe05465b3c3df65e7a0bd7318538be383a27d3dc38652ce",
+        "arm9_crc32": "afc170a4",
+        "delivery": "qualified_arm9_blz",
+        "patches": [
+          {
+            "id": "alkp-r0-model-position-read",
+            "edits": [
+              {
+                "offset": 46812,
+                "before": "e98800eb",
+                "after": "ee8800eb"
+              }
+            ],
+            "settings_word": 2928,
+            "stored_size": 209240,
+            "output_sha256": "4d9e1937933dcd17bfb6b9674ca4a8e14ba935c0e6a06af78626266b165f0667",
+            "windows": [
+              {
+                "start": 172739,
+                "end": 172752,
+                "decoded_start": 272691,
+                "decoded_end": 272715,
+                "controls": "TjmxXJ0KOQBR"
+              }
+            ]
+          }
+        ]
+      },
+      "patch_ids": [
+        "alkp-r0-model-position-read"
       ]
     }
   ]

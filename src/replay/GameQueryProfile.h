@@ -71,8 +71,23 @@ inline constexpr GameQueryIdentity BowserRectangleCartridges[] = {
     {{{'C','L','J','E'}}, 0, 0xfbfb7d89u},
 };
 
+inline constexpr GameQueryIdentity StrangeJourneyCartridges[] = {
+    {{{'B','M','T','E'}}, 0, 0xae6c8af6u},
+    {{{'B','M','T','E'}}, 0, 0x2042e6e2u},
+    {{{'B','M','T','J'}}, 0, 0xef046fccu},
+    {{{'B','M','T','J'}}, 0, 0x2d78dfc4u},
+};
+
 inline constexpr GameQueryIdentity RadiantHistoriaDrawCartridges[] = {
     {{{'B','R','J','E'}}, 0, 0xf523834du},
+    {{{'B','R','J','J'}}, 0, 0xe74502c2u},
+};
+
+inline constexpr GameQueryIdentity LunarKnightsCartridges[] = {
+    {{{'A','L','K','E'}}, 0, 0x1b9b79f6u},
+    {{{'A','L','K','J'}}, 0, 0x792e74bau},
+    {{{'A','L','K','J'}}, 1, 0xdb049644u},
+    {{{'A','L','K','P'}}, 0, 0x934808dcu},
 };
 
 inline constexpr GameQueryIdentity PinballTableCartridges[] = {

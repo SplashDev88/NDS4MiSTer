@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <vector>
+#include "NDS4MiSTerBoxHistory.h"
 
 namespace melonDS {
 // Reuse the oracle's exact fixed-point arithmetic, including rounding order.
@@ -43,6 +44,7 @@ public:
         invalid_reason_ = invalid_tag_ = invalid_partial_ = 0;
         deferred_peak_ = 0;
     }
+    void reuse_box_tests(bool enabled) { reuse_boxes_ = enabled; }
     bool valid() const { return valid_; }
     unsigned invalid_reason() const { return invalid_reason_; }
     unsigned invalid_tag() const { return invalid_tag_; }
@@ -311,10 +313,14 @@ private:
         case 0x29: polygon_attr_ = value; break;
         case 0x40: current_polygon_attr_ = polygon_attr_; break;
         case 0x50: swapped_ = true; break;
-        case 0x70:
-            status_ = (status_ & ~2u) |
-                (gx_box_test(clip(), params_.data(), (current_polygon_attr_ & 0x1000u)!=0) ? 2u : 0u);
+        case 0x70: {
+            const auto matrix = clip();
+            const bool farClip = (current_polygon_attr_ & 0x1000u) != 0;
+            const auto compute = [&] { return gx_box_test(matrix, params_.data(), farClip); };
+            const bool visible = reuse_boxes_ ? box_history_.result(matrix.data(), params_.data(), farClip, compute) : compute();
+            status_ = (status_ & ~2u) | (visible ? 2u : 0u);
             break;
+        }
         default: break; // Vertex/texture/lighting/test commands do not change matrices.
         }
     }
@@ -324,6 +330,8 @@ private:
         op(current.data(), params_.data());
         if (mode_ == 2) op(vector_.data(), params_.data());
     }
+    melonDS::NDS4MiSTerBoxHistory box_history_;
+    bool reuse_boxes_ = false;
     Matrix projection_, position_, vector_, texture_, projection_stack_, texture_stack_;
     std::array<Matrix, 32> position_stack_, vector_stack_;
     std::array<melonDS::s32, 32> params_ {};

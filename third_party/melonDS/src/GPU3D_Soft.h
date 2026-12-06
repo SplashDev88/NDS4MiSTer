@@ -603,6 +603,28 @@ public:
         return Current;
     }
 
+#if defined(__arm__) && defined(__ARM_NEON)
+    // Exact Z-only counterpart of four independent scalar resynchronizations.
+    // StepNumerator = StepQuotient * 8192 + StepRemainder.
+    // The remainder times the largest in-span factor fits in 21 bits.
+    [[gnu::always_inline]] inline void InterpolateFour(s32 x, s32 width, s32* depths) const noexcept
+    {
+        if (Constant)
+        {
+            vst1q_s32(depths, vdupq_n_s32(Z0));
+            return;
+        }
+        const uint32x4_t lane = {0, 1, 2, 3};
+        uint32x4_t factor = vaddq_u32(vdupq_n_u32(x), lane);
+        if (!Ascending)
+            factor = vsubq_u32(vdupq_n_u32(width), factor);
+        const uint32x4_t rounded = vshrq_n_u32(vmulq_n_u32(factor, StepRemainder), 13);
+        const uint32x4_t values = vmlaq_n_u32(vaddq_u32(vdupq_n_u32(Base), rounded),
+                                              factor, StepQuotient);
+        vst1q_s32(depths, vreinterpretq_s32_u32(values));
+    }
+#endif
+
 private:
     u64 StepNumerator = 0;
     s32 Z0 = 0;
@@ -1304,6 +1326,12 @@ class SoftTexcacheLoader
 {
 public:
     bool TrackOpacity = false;
+    u64 DecodedRevision() const noexcept { return Revision; }
+private:
+    // At wrap, zero selects byte comparisons for the remainder of this loader's life.
+    void InvalidateRevision() noexcept { if (Revision) ++Revision; }
+    u64 Revision = 1;
+public:
     u32* GenerateTexture(u32 width, u32 height, u32 layers);
     void UploadTexture(
         u32* handle, u32 width, u32 height, u32 layer, void* data);
@@ -1615,6 +1643,9 @@ private:
         [[gnu::always_inline]] inline void
         GetApproximateFactors4(s32 firstX, u32* factors) const noexcept;
 
+        [[gnu::always_inline]] inline void
+        GetCorrectedFactors4(s32 firstX, u32* factors) const noexcept;
+
         inline void RestoreExactPerspectiveX(s32 absoluteX) noexcept
         {
             this->x = absoluteX - x0;
@@ -1714,13 +1745,10 @@ private:
 
                 if (dir)
                 {
-                    int shift = 0;
-                    while (disp > 0x3FF)
-                    {
-                        disp >>= 1;
-                        shift++;
-                    }
-
+                    // Keep the leading ten bits of this positive depth difference.
+                    // The low-bit mask gives differences below 1024 a zero shift.
+                    const int shift = 22 - __builtin_clz(static_cast<u32>(disp) | 0x3FFu);
+                    disp >>= shift;
                     return base + ((((s64)disp * factor * xrecip_z) >> 22) << shift);
                 }
                 else
@@ -1762,6 +1790,13 @@ private:
             }
 
 #if defined(__arm__) && defined(__ARM_NEON)
+            [[gnu::always_inline]] inline bool GetNativeZFour(s32 firstX, s32* depths) const noexcept
+            {
+                if (Parent.wbuffer) return false;
+                ZRecurrence.InterpolateFour(firstX - Parent.x0, Parent.xdiff, depths);
+                return true;
+            }
+
             inline bool CanBatchPerspectiveDepth4() const noexcept
             {
                 return Parent.wbuffer && Parent.xdiff > 0 && !Parent.linear &&
@@ -2503,6 +2538,9 @@ private:
     u32 RasterClearDepth = 0;
     u32 RasterClearAttr = 0;
     void ClearRasterRow(s32 y, s32 clipStartX, s32 clipEndX);
+    bool FpgaKeptClearMetadata = false;
+    bool FpgaColorClearPending = false;
+    u32 FpgaClearColor = 0;
     bool SparseClearEnabled = true;
     bool SparseClearStateValid = false;
     u32 SparseClearAttr1 = 0;
@@ -2561,7 +2599,7 @@ private:
         Interpolator<0>::SpanInterpolator& spanAttributes,
         u32 packedSpanColor = 0, s32 constantSpanDepth = 0);
 #if defined(__arm__) && defined(__ARM_NEON)
-    template<bool BatchWDepth, bool OpaquePolygon = true, bool Approximate = false>
+    template<bool BatchWDepth, bool OpaquePolygon = true, bool Approximate = false, bool Corrected = false>
     [[gnu::hot, gnu::noinline]] s32
     RenderCachedModulatePerspectiveInteriorBatch4(
         RendererPolygon* rp, s32 y, s32 firstX, s32 endX,
@@ -2644,7 +2682,8 @@ private:
     [[gnu::always_inline, gnu::hot]] inline void
     ScanlineFinalPassAntiAlias(s32 y);
     void ScanlineFinalPass(s32 y);
-    void ClearBuffers();
+    void ClearBuffers(bool allowDeferredColor = false);
+    void FinishDeferredColorClear();
     void RenderPolygons(bool threaded, Polygon** polygons, int npolys);
     void RenderPolygonsDualCore(bool threaded, Polygon** polygons, int npolys,
         bool overlapClear = false);

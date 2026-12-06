@@ -864,6 +864,8 @@ public:
     }
 
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
+    void configure_lunar_knights(bool enabled) { lunar_knights_ = enabled; }
+    void configure_strange_journey(bool enabled) { strange_journey_profile_ = enabled; }
     void configure_row_depth_rectangles(bool enabled) { row_depth_rectangles_ = enabled; }
     void configure_paired_texcoords(bool enabled) { paired_texcoords_ = enabled; }
     void configure_mkds_shadow_omission(bool enabled) {
@@ -900,6 +902,8 @@ public:
 
     void configure_draw_position_reuse(bool enabled) { draw_position_reuse_ = enabled; }
     void configure_dawn_damage_probe(bool enabled) { dawn_damage_probe_ = enabled; }
+
+    void configure_radiant_capture(bool enabled) { radiant_capture_ = enabled; }
 
     void configure_ffiii_display(bool enabled) { ffiii_display_ = enabled; }
 
@@ -1198,7 +1202,7 @@ public:
     }
 
     const std::string& error() const { return error_; }
-    bool ffiii_display_active() const { return ffiii_display_; }
+    bool uses_short_query_poll() const { return ffiii_display_ || lunar_knights_; }
     bool fast_matrix_replies_active() const
     {
         return matrix_prefix_mode_ == 2 && matrix_prefix_.valid() &&
@@ -1425,7 +1429,7 @@ private:
         nds_->GPU.GPU3D.SetRectangleTextureXEnabled(rectangle_texture_x_);
         nds_->GPU.GPU3D.SetBackgroundRowReuseEnabled(background_row_reuse_);
         if (draw_position_reuse_) nds_->GPU.GPU3D.SetDrawPositionReuseEnabled();
-        nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(golden_sun_display_);
+        nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(golden_sun_display_ || strange_journey_profile_);
         nds_->GPU.GPU3D.SetApproximateFactorsEnabled(
             approximate_factors_ || cop_street_renderer_, approximate_factors_);
         nds_->GPU.GPU2D_A.SetOpaque3DSeedEnabled(opaque_3d_seed_);
@@ -1441,11 +1445,13 @@ private:
         nds_->GPU.GPU3D.SetPositionalDamageProbeEligible(dawn_damage_probe_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
+        nds_->GPU.GPU3D.SetCompareSubmittedPolygons(lunar_knights_);
         nds_->GPU.GPU3D.SetRowDepthRectanglesEnabled(row_depth_rectangles_);
         nds_->GPU.TrackTextureUploadPages = lighting_result_reuse_;
-        nds_->GPU.BatchSpritePriorities = lighting_result_reuse_;
+        nds_->GPU.BatchSpritePriorities = lighting_result_reuse_ || strange_journey_profile_ || lunar_knights_;
         nds_->GPU.GPU3D.SetFilterUnchangedTextureBlocks(cop_street_renderer_ || lighting_result_reuse_);
         matrix_prefix_.reset();
+        matrix_prefix_.reuse_box_tests(lunar_knights_);
         if (mkds_b_batch_) *mkds_b_batch_ = {};
 
         active_prefix_snapshot_ = nullptr;
@@ -1538,6 +1544,7 @@ private:
         arm_video_sparse_frame_ = 0;
         arm_video_sparse_last_line_ = -1;
         arm_video_last_line_ = -1;
+        radiant_finishing_capture_ = 0;
         late_blank_armed_[0] = late_blank_armed_[1] = false;
         late_blank_hold_ = false;
         late_blank_held_.clear();
@@ -3312,6 +3319,18 @@ private:
             std::memcpy(&before_word, effective_word, sizeof(before_word));
         const auto blank_before =
             arm_video_engine_b_only_ ? 0u : forced_blank_bits();
+        // The FPGA can deliver the next C/D capture after drawing line 191
+        // but before it forwards line 192. Retire the bank that was drawn.
+        if (radiant_capture_ && access->address == 0x04000064u && access->bytes == 4 &&
+            arm_video_last_line_ == 191 && frame_packet::record_has_scanline(record) &&
+            frame_packet::record_scanline(record) == 191 && nds_->GPU.CaptureEnable &&
+            !radiant_finishing_capture_) {
+            const auto current = nds_->GPU.CaptureCnt;
+            constexpr std::uint32_t CaptureC = 0x80320010u, CaptureD = 0x80330010u;
+            if ((current == CaptureC && access->value == CaptureD) ||
+                (current == CaptureD && access->value == CaptureC))
+                radiant_finishing_capture_ = current;
+        }
         if (access->bytes == 1)
             nds_->ARM9Write8(
                 access->address, static_cast<melonDS::u8>(access->value));
@@ -3738,11 +3757,19 @@ private:
         if (pipeline_profile_enabled_)
             phase_started = std::chrono::steady_clock::now();
         if (golden_sun_display_ && line == 192) latch_golden_sun_camera();
+        const bool finish_capture = line == 192 && radiant_finishing_capture_ != 0;
+        const auto next_capture = finish_capture ? nds_->GPU.CaptureCnt : 0u;
+        if (finish_capture) nds_->GPU.CaptureCnt = radiant_finishing_capture_;
         if (!nds_->GPU.ApplyExternalRendererPhase(
                 start_kind, line, line, vblank, vblank,
                 display_frame, render_phase,
                 renderer_resync && !matched_display_test_, phase_2d_only))
             return fail(FaultBadFrame, "melonDS rejected LCD start phase");
+        if (finish_capture) {
+            // Keep the game's latest register value, including a subsequent cancel.
+            nds_->GPU.CaptureCnt = next_capture;
+            radiant_finishing_capture_ = 0;
+        }
         if (renderer_resync)
             arm_video_render_in_flight_ = true;
         if (line == 0 && arm_video_render_this_frame_)
@@ -6224,10 +6251,14 @@ private:
     bool ffiii_display_ = false;
     bool draw_position_reuse_ = false;
     bool pinball_2d_ = false;
+    bool strange_journey_profile_ = false;
+    bool lunar_knights_ = false;
     bool row_depth_rectangles_ = false;
     bool cop_street_renderer_ = false;
     std::optional<melonDS::RendererSettings> golden_sun_dual_settings_;
     bool golden_sun_capture_only_ = false;
+    bool radiant_capture_ = false;
+    std::uint32_t radiant_finishing_capture_ = 0;
     bool golden_sun_display_ = false;
     std::unique_ptr<FullVideoBuffer> golden_sun_screens_;
     std::array<bool, 2> golden_sun_valid_ {};
@@ -12401,7 +12432,7 @@ try {
                 service.reset();
             }
             if (service) {
-                if ((query_burst || service->ffiii_display_active()) && result == PollResult::Empty &&
+                if ((query_burst || service->uses_short_query_poll()) && result == PollResult::Empty &&
                     service->fast_matrix_replies_active() &&
                     idle_burst.retry(std::chrono::steady_clock::now())) {
                     if (pacing_enabled()) pacing_add(Pacing::IntakeBurstRetries, 1);
@@ -12420,7 +12451,7 @@ try {
                     // work. Only an empty intake may use the private shorter
                     // interval; publication/ack waits retain their old delay.
                     std::chrono::microseconds(query_short_idle &&
-                        result == PollResult::Empty ? (service->ffiii_display_active() ? 10 : 25) : 100) : HpsQueuePollInterval);
+                        result == PollResult::Empty ? (service->uses_short_query_poll() ? 10 : 25) : 100) : HpsQueuePollInterval);
                 if (trace_sleep) {
                     const auto us = static_cast<std::uint64_t>(
                         std::chrono::duration_cast<std::chrono::microseconds>(
@@ -12527,11 +12558,14 @@ try {
 #ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
             bool fmv_receiver = false;
 #endif
+            bool radiant_capture = false;
             bool golden_sun_display = false;
             bool ffiii_display = false;
             bool draw_position_reuse = false;
             bool dawn_damage_probe = false;
             bool pinball_2d = false;
+            bool strange_journey_profile = false;
+            bool lunar_knights = false;
             bool row_depth_rectangles = false;
             bool cop_street_renderer = false;
             unsigned matrix_prefix_mode = !prefix_requested ? 0u :
@@ -12551,6 +12585,10 @@ try {
                 // retail Dawn cartridges; other games retain their old policy.
                 fpga3d::compactEnabled=fpga_compact && std::strcmp(fpga_compact,"1")==0 &&
                     nds4mister::replay::dawn_lighting_result_reuse_profile(selected);
+                strange_journey_profile = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::StrangeJourneyCartridges);
+                lunar_knights = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::LunarKnightsCartridges);
                 row_depth_rectangles = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::BowserRectangleCartridges);
                 const bool dawn_renderer = nds4mister::replay::castlevania_sibling_render_profile(selected) ||
@@ -12567,7 +12605,8 @@ try {
                 integral_texture_spans = dawn_renderer ||
                     nds4mister::replay::castlevania_integral_texture_profile(selected);
                 sprite_raster_spans = dawn_renderer;
-                solid_spans = nds4mister::replay::ffta2_raster_only_profile(selected);
+                solid_spans = nds4mister::replay::ffta2_raster_only_profile(selected) ||
+                    strange_journey_profile;
                 zero_brightness = nds4mister::replay::ffta2_raster_only_profile(selected);
                 texture_range_hash_reuse = nds4mister::replay::umk3_texture_range_hash_profile(selected);
                 cop_street_renderer = nds4mister::replay::matches_game_cartridge(
@@ -12609,9 +12648,9 @@ try {
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
                 if (golden_sun_display || pinball_2d) regional_vram_replay = true;
-                draw_position_reuse = lighting_result_reuse ||
-                    nds4mister::replay::matches_game_cartridge(
-                        selected, nds4mister::replay::RadiantHistoriaDrawCartridges);
+                radiant_capture = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::RadiantHistoriaDrawCartridges);
+                draw_position_reuse = lighting_result_reuse || radiant_capture;
                 ffiii_display = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::FinalFantasyIIICartridges);
                 if (automatic_query_profile)
@@ -12659,6 +12698,9 @@ try {
                     << " ffiii_display=" << ffiii_display
                     << " filter_unchanged_texture_blocks=" << (cop_street_renderer || lighting_result_reuse)
                     << " row_depth_rectangles=" << row_depth_rectangles
+                    << " strange_journey=" << strange_journey_profile
+                    << " radiant_capture=" << radiant_capture
+                    << " lunar_knights=" << lunar_knights
                     << " pinball_2d=" << pinball_2d
                     << " paired_a_cache=" << paired_a_cache
 #ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
@@ -12716,13 +12758,17 @@ try {
 #ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
             candidate->configure_movie_receiver_before_initialize(fmv_receiver);
 #endif
+            candidate->configure_radiant_capture(radiant_capture);
             candidate->configure_golden_sun_display(golden_sun_display);
             candidate->configure_dawn_damage_probe(dawn_damage_probe);
             fpga3d::ffiiiIndexedTextures = ffiii_display;
-            if (ffiii_display) fpga3d::preparedTexturesEnabled = true;
+            fpga3d::antliaIndexedTextures = strange_journey_profile;
+            if (ffiii_display || strange_journey_profile) fpga3d::preparedTexturesEnabled = true;
             candidate->configure_ffiii_display(ffiii_display);
             candidate->configure_draw_position_reuse(draw_position_reuse);
             candidate->configure_pinball_2d(pinball_2d);
+            candidate->configure_strange_journey(strange_journey_profile);
+            candidate->configure_lunar_knights(lunar_knights);
             candidate->configure_row_depth_rectangles(row_depth_rectangles);
             candidate->configure_cop_street_renderer(cop_street_renderer);
             candidate->configure_paired_texcoords(paired_texcoords);

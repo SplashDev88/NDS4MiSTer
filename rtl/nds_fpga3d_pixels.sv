@@ -26,7 +26,7 @@ module nds_fpga3d_pixels #(parameter integer RASTER_DELAY=2)(
  input logic [271:0] fog_table,input logic fog_alpha_only,
  input logic [7:0] pixel_x,
  input logic [31:0] pixel_color,pixel_depth,
- output logic pending,
+ output logic pending,output wire top_fog_possible,
  input logic flush_en,input logic [6:0] flush_index,
  output wire [63:0] flush_pair
 );
@@ -249,6 +249,27 @@ module nds_fpga3d_pixels #(parameter integer RASTER_DELAY=2)(
    color_write_x=fog_x[3];
    if(fog_layer[3])begin color_we1=1;new_c1=fogged_color(fog_source[3],fog_density);end
    else begin color_we0=1;new_c0=fogged_color(fog_source[3],fog_density);end
+  end
+ end
+ // Count top pixels that could take nonzero fog. If the leading table
+ // entry is zero, a depth in a strictly nearer 64K band has zero density.
+ // All top raster writes carry aligned old metadata. Edge marking preserves
+ // both the fog attribute and depth. One counter suffices while drawing a row.
+ logic [8:0] possible_count;
+ logic add_possible,remove_possible;
+ wire old_far=d0[31:16]>=fog_offset[31:16];
+ wire old_possible=old_a0[15] && old_far;
+ wire written_possible=new_a0[15] && (depth_we0?(depth_q[31:16]>=fog_offset[31:16]):old_far);
+ assign top_fog_possible=(possible_count!=0) || (fog_table[7:0]!=0);
+ always_ff @(posedge clk)begin
+  if(reset || clear_we)begin
+   add_possible<=0;remove_possible<=0;
+   possible_count<=clear_we && clear_attr[15] && clear_depth[31:16]>=fog_offset[31:16]?9'd256:9'd0;
+  end else begin
+   add_possible<=attr_we0 && written_possible && !old_possible;
+   remove_possible<=attr_we0 && old_possible && !written_possible;
+   if(add_possible)possible_count<=possible_count+1'b1;
+   else if(remove_possible)possible_count<=possible_count-1'b1;
   end
  end
  always_ff @(posedge clk)begin

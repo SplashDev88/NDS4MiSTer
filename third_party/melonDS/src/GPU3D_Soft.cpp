@@ -357,6 +357,8 @@ SoftRenderer3D::~SoftRenderer3D()
 
 void SoftRenderer3D::Reset()
 {
+    FpgaKeptClearMetadata = false;
+    FpgaColorClearPending = false;
     RasterTileHistoryValid = false;
     CollectRasterTileCosts = false;
     TextureCache.Reset();
@@ -431,6 +433,7 @@ void SoftTexcacheLoader::UploadTexture(
 {
     const size_t pixels = static_cast<size_t>(width) * height;
     u32* destination = handle + (pixels + height + unsigned(TrackOpacity)) * layer;
+    InvalidateRevision();
     memcpy(destination, data, pixels * sizeof(u32));
     if (TrackOpacity)
     {
@@ -463,6 +466,7 @@ void SoftTexcacheLoader::UploadTexture(
 
 void SoftTexcacheLoader::DeleteTexture(u32* handle)
 {
+    InvalidateRevision();
     delete[] handle;
 }
 
@@ -1772,7 +1776,15 @@ SoftRenderer3D::Interpolator<dir>::GetApproximateFactors4(
     NDS4MiSTerApproximateFactors4(firstX - x0, xdiff, w0n, w1d, factors);
 }
 
-template<bool BatchWDepth, bool OpaquePolygon, bool Approximate>
+template<int dir>
+[[gnu::always_inline]] inline void
+SoftRenderer3D::Interpolator<dir>::GetCorrectedFactors4(s32 firstX, u32* factors) const noexcept
+{
+    static_assert(dir == 0);
+    NDS4MiSTerReciprocalFactors4<true>(firstX - x0, xdiff, w0n, w1d, factors);
+}
+
+template<bool BatchWDepth, bool OpaquePolygon, bool Approximate, bool Corrected>
 [[gnu::hot, gnu::noinline]] s32
 SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
     RendererPolygon* rp, s32 y, s32 firstX, s32 endX,
@@ -1797,7 +1809,8 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
     u32 packedSpanColor = 0;
     const bool constantColor =
         spanAttributes.GetConstantColor(packedSpanColor);
-    const bool neutralColor = OpaquePolygon && NeutralWhite && constantColor &&
+    // Exact Z batches preserve all texture channels when vertex modulation is white.
+    const bool neutralColor = OpaquePolygon && (NeutralWhite || Corrected) && constantColor &&
         packedSpanColor == 0x003f3f3fu;
     const auto coefficients = spanAttributes.PreparePerspectiveBatch();
     const s32 initialX = firstX;
@@ -1817,6 +1830,21 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
         s32 depths[4];
         u32 passingPixels = 0;
         bool allFront = true;
+        if constexpr (Corrected)
+        {
+            static_assert(!BatchWDepth && OpaquePolygon && !Approximate);
+            interpX.GetCorrectedFactors4(firstX, factors);
+            if (spanDepth.GetNativeZFour(firstX, depths))
+                interpX.SetPerspectiveBatchX(firstX + 3, factors[3]);
+            else
+            {
+                for (u32 lane = 0; lane < 4; ++lane)
+                {
+                    interpX.SetPerspectiveBatchX(firstX + lane, factors[lane]);
+                    depths[lane] = spanDepth.Interpolate();
+                }
+            }
+        }
 
         if constexpr (BatchWDepth)
         {
@@ -1843,13 +1871,13 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
             u32 pixeladdr = frontAddress;
 
             s32 z;
-            if constexpr (BatchWDepth)
+            if constexpr (BatchWDepth || Corrected)
                 z = depths[lane];
             else
             {
                 interpX.SetXFast<true>(x);
-                z = spanDepth.Interpolate();
                 factors[lane] = interpX.PerspectiveFactor();
+                z = spanDepth.Interpolate();
             }
 
             // A strictly nearer pixel does not depend on destination
@@ -1961,6 +1989,8 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
         }
     }
 
+    if constexpr (Corrected)
+        if (firstX != initialX) interpX.FinishPerspectiveBatch();
     if constexpr (Approximate)
         if (firstX != initialX)
             interpX.RestoreExactPerspectiveX(firstX - 1);
@@ -2011,6 +2041,9 @@ SoftRenderer3D::RenderCachedModulateInteriorSpan(
                     rp, y, firstX, endX, interpX, spanDepth, spanAttributes);
             else if (spanDepth.CanBatchPerspectiveDepth4())
                 firstX = RenderCachedModulatePerspectiveInteriorBatch4<true>(
+                    rp, y, firstX, endX, interpX, spanDepth, spanAttributes);
+            else if (firstX + 3 < endX && interpX.CanBatchPerspectiveFactors(firstX, endX))
+                firstX = RenderCachedModulatePerspectiveInteriorBatch4<false, true, false, true>(
                     rp, y, firstX, endX, interpX, spanDepth, spanAttributes);
             else
                 firstX = RenderCachedModulatePerspectiveInteriorBatch4<false>(
@@ -2408,6 +2441,24 @@ static bool HiddenByExistingDepth(const u32* depth, const u32* attr,
 {
     return depth[i] < nearest && (!lower || !(attr[i] & 15u) || lower[i] < nearest);
 }
+#if defined(__arm__) && defined(__ARM_NEON)
+// A group is hidden only if all four pixels fail on every eligible layer.
+// Leave the first mixed group to the scalar scan to keep exact boundaries.
+static inline bool FourHiddenByExistingDepth(const u32* depth, const u32* attr,
+                                             const u32* lower, int i, u32 nearest)
+{
+    const auto limit = vdupq_n_u32(nearest);
+    auto visible = vcgeq_u32(vld1q_u32(depth + i), limit);
+    if (lower) {
+        const auto edge = vtstq_u32(vld1q_u32(attr + i), vdupq_n_u32(15));
+        const auto lowerVisible = vcgeq_u32(vld1q_u32(lower + i), limit);
+        visible = vorrq_u32(visible, vandq_u32(edge, lowerVisible));
+    }
+    const auto pair = vorr_u32(vget_low_u32(visible), vget_high_u32(visible));
+    return (vget_lane_u32(pair, 0) | vget_lane_u32(pair, 1)) == 0;
+}
+#endif
+
 
 void SoftRenderer3D::RenderPolygonScanline(
     RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
@@ -2573,6 +2624,13 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
                 const u32* lower = LowerLayerBufferSize ? depth + BufferSize : nullptr;
                 const int length = end - begin;
                 int first = 0;
+#if defined(__arm__) && defined(__ARM_NEON)
+                if (length >= 5 && HiddenByExistingDepth(depth, attr, lower, 0, nearest)) {
+                    first = 1;
+                    while (length - first >= 4 && FourHiddenByExistingDepth(depth, attr, lower, first, nearest))
+                        first += 4;
+                }
+#endif
                 while (first < length && HiddenByExistingDepth(depth, attr, lower, first, nearest))
                     ++first;
                 if (first == length)
@@ -2585,6 +2643,13 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
                 }
                 if (first) clipStartX = begin + first;
                 int last = length;
+#if defined(__arm__) && defined(__ARM_NEON)
+                if (last - first >= 6 && HiddenByExistingDepth(depth, attr, lower, last - 1, nearest)) {
+                    --last;
+                    while (last - first >= 5 && FourHiddenByExistingDepth(depth, attr, lower, last - 4, nearest))
+                        last -= 4;
+                }
+#endif
                 while (last > first + 1 && HiddenByExistingDepth(depth, attr, lower, last - 1, nearest))
                     --last;
                 if (last < length) clipEndX = begin + last;
@@ -4805,6 +4870,34 @@ static bool ScanlineHasFog(const u32* attrs, unsigned count) noexcept
     return false;
 }
 
+static inline u32 BlendFogPixel(u32 source, u32 fogRB, u32 fogGA, u32 density, bool fogColor) noexcept
+{
+    const u32 weight = 128 - density;
+    if (!fogColor)
+    {
+        const u32 alpha = ((source >> 24 & 31) * weight + (fogGA >> 16) * density) >> 7;
+        return (source & 0x003f3f3fu) | (alpha << 24);
+    }
+
+    // Each weighted sum fits in 13 bits. The two 16-bit lanes in each word
+    // can share a multiply without carrying into the neighboring channel.
+    const u32 rb = (source & 0x003f003fu) * weight + fogRB * density;
+    const u32 ga = ((source >> 8) & 0x001f003fu) * weight + fogGA * density;
+    return ((rb >> 7) & 0x003f003fu) | ((ga << 1) & 0x1f003f00u);
+}
+
+// Inclusive boundary of the leading zero-density segments. A zero return
+// disables the shortcut. Deeper pixels retain the hardware's wrap behavior.
+static u32 LastClearFogDepth(const u8* table, u32 offset, u32 shift) noexcept
+{
+    if (table[0] || shift > 15) return 0;
+    unsigned segments = 0;
+    while (segments < 32 && table[segments + 1] == 0)
+        ++segments;
+    const u64 end = u64(offset) + (u64(segments) << (19 - shift));
+    return end ? static_cast<u32>(std::min<u64>(end - 1, 0xffffffffu)) : 0;
+}
+
 void SoftRenderer3D::ScanlineFinalPass(s32 y)
 {
     if (AlternateRows && (y & (RowStep() - 1))) return;
@@ -4893,32 +4986,26 @@ void SoftRenderer3D::ScanlineFinalPass(s32 y)
             u32 fogB = (GPU3D.RenderFogColor >> 9) & 0x3E; if (fogB) fogB++;
             u32 fogA = (GPU3D.RenderFogColor >> 16) & 0x1F;
 
+            const u32 fogRB = fogR | (fogB << 16);
+            const u32 fogGA = fogG | (fogA << 16);
+            const u32 lastClear = LastClearFogDepth(GPU3D.RenderFogDensityTable,
+                GPU3D.RenderFogOffset, GPU3D.RenderFogShift);
+            const auto applyFog = [&](u32 address) {
+                if (lastClear && DepthBuffer[address] <= lastClear)
+                    ColorBuffer[address] &= 0x1f3f3f3fu;
+                else
+                    ColorBuffer[address] = BlendFogPixel(ColorBuffer[address], fogRB, fogGA,
+                        CalculateFogDensity(address), fogcolor);
+            };
+
             for (int x = xStart; x < xEnd; x++)
             {
                 u32 pixeladdr = FirstPixelOffset + (y*ScanlineWidth) + x;
-                u32 density, srccolor, srcR, srcG, srcB, srcA;
 
                 u32 attr = AttrBuffer[pixeladdr];
                 if (attr & (1<<15))
                 {
-                    density = CalculateFogDensity(pixeladdr);
-
-                    srccolor = ColorBuffer[pixeladdr];
-                    srcR = srccolor & 0x3F;
-                    srcG = (srccolor >> 8) & 0x3F;
-                    srcB = (srccolor >> 16) & 0x3F;
-                    srcA = (srccolor >> 24) & 0x1F;
-
-                    if (fogcolor)
-                    {
-                        srcR = ((fogR * density) + (srcR * (128-density))) >> 7;
-                        srcG = ((fogG * density) + (srcG * (128-density))) >> 7;
-                        srcB = ((fogB * density) + (srcB * (128-density))) >> 7;
-                    }
-
-                    srcA = ((fogA * density) + (srcA * (128-density))) >> 7;
-
-                    ColorBuffer[pixeladdr] = srcR | (srcG << 8) | (srcB << 16) | (srcA << 24);
+                    applyFog(pixeladdr);
                 }
 
                 // fog for lower pixel
@@ -4930,24 +5017,7 @@ void SoftRenderer3D::ScanlineFinalPass(s32 y)
                 attr = AttrBuffer[pixeladdr];
                 if (!(attr & (1<<15))) continue;
 
-                density = CalculateFogDensity(pixeladdr);
-
-                srccolor = ColorBuffer[pixeladdr];
-                srcR = srccolor & 0x3F;
-                srcG = (srccolor >> 8) & 0x3F;
-                srcB = (srccolor >> 16) & 0x3F;
-                srcA = (srccolor >> 24) & 0x1F;
-
-                if (fogcolor)
-                {
-                    srcR = ((fogR * density) + (srcR * (128-density))) >> 7;
-                    srcG = ((fogG * density) + (srcG * (128-density))) >> 7;
-                    srcB = ((fogB * density) + (srcB * (128-density))) >> 7;
-                }
-
-                srcA = ((fogA * density) + (srcA * (128-density))) >> 7;
-
-                ColorBuffer[pixeladdr] = srcR | (srcG << 8) | (srcB << 16) | (srcA << 24);
+                applyFog(pixeladdr);
             }
         }
     }
@@ -5114,8 +5184,22 @@ bool SoftRenderer3D::DumpCompletedInputs(const char* path) const
     return WriteBounded3DDiagnostic(path, out.str());
 }
 
-void SoftRenderer3D::ClearBuffers()
+void SoftRenderer3D::FinishDeferredColorClear()
 {
+    if (!FpgaColorClearPending) return;
+    for (int y = 0; y < VisibleScanlines; ++y)
+        std::fill_n(ColorBuffer + FirstPixelOffset + y * ScanlineWidth, 256, FpgaClearColor);
+    FpgaColorClearPending = false;
+}
+
+void SoftRenderer3D::ClearBuffers(bool allowDeferredColor)
+{
+    FinishDeferredColorClear();
+    // A successful ordinary FPGA job only writes the CPU's color plane and
+    // stencil bytes. Its constant clear depth and polygon attributes survive.
+    // Consume this fact before any possible software raster or cancellation.
+    const bool metadataAlreadyClear = FpgaKeptClearMetadata;
+    FpgaKeptClearMetadata = false;
     ClearAtRaster = false;
     u32 clearz = ((GPU3D.RenderClearAttr2 & 0x7FFF) * 0x200) + 0x1FF;
     u32 polyid = GPU3D.RenderClearAttr1 & 0x3F000000; // this sets the opaque polygonID
@@ -5139,6 +5223,21 @@ void SoftRenderer3D::ClearBuffers()
         u32 a = (GPU3D.RenderClearAttr1 >> 16) & 0x1F;
         const u32 color = r | (g << 8) | (b << 16) | (a << 24);
         polyid |= (GPU3D.RenderClearAttr1 & 0x8000);
+
+        // The preceding ordinary FPGA frame dirtied the whole color plane.
+        // Standard command encoding reads only the first color of each row.
+        // On any return to software, restore the rest before raster or display.
+        if (allowDeferredColor && metadataAlreadyClear && FullFrameCompletion &&
+            !BackgroundSoftwareFrame && !BackgroundSpansActive && !AlternateRows && !Quarter && !Tiny)
+        {
+            FpgaClearColor = color;
+            FpgaColorClearPending = true;
+            for (int y = 0; y < VisibleScanlines; ++y)
+                ColorBuffer[FirstPixelOffset + y * ScanlineWidth] = color;
+            std::fill_n(FinalPassMinX, VisibleScanlines, 256);
+            std::fill_n(FinalPassMaxX, VisibleScanlines, 0);
+            return;
+        }
 
         // BackgroundSoftwareFrame commits this pass to software before FPGA
         // admission. Keep the saved dirty interval even if setup resets the
@@ -5171,8 +5270,11 @@ void SoftRenderer3D::ClearBuffers()
                     y * ScanlineWidth + start;
                 const int count = end - start;
                 std::fill_n(&ColorBuffer[pixeladdr], count, color);
-                std::fill_n(&DepthBuffer[pixeladdr], count, clearz);
-                std::fill_n(&AttrBuffer[pixeladdr], count, polyid);
+                if (!metadataAlreadyClear)
+                {
+                    std::fill_n(&DepthBuffer[pixeladdr], count, clearz);
+                    std::fill_n(&AttrBuffer[pixeladdr], count, polyid);
+                }
             }
             // Cached pixels still carry old damage. Keep that coverage for a
             // later miss, including when sparse clearing is enabled.
@@ -6046,6 +6148,7 @@ bool SoftRenderer3D::TryFpgaFrame()
         // FFIII battles reuse a small set of textures that fit after lossless
         // packing. Cap the decoded size before spending time preparing it.
         const size_t preflightBudget=compactFrame?4*rawBudget:
+            fpga3d::antliaIndexedTextures ? 3*rawBudget :
             fpga3d::ffiiiIndexedTextures ? 2*rawBudget : rawBudget;
         std::map<const u32*,size_t> unique;
         size_t bytes=0;
@@ -6075,10 +6178,18 @@ bool SoftRenderer3D::TryFpgaFrame()
     const FpgaPreparationAffinity preparationAffinity;
     trace.next(fpga3d::Stage::Textures);
     const bool preparedEligible=fpga3d::preparedTexturesEnabled && fpga3d::adaptiveAdmission;
-    const bool preparedHit=preparedEligible && FpgaFrame.preparedTextures.matches(textureUses);
-    if(preparedHit){
-        FpgaFrame.textures=FpgaFrame.preparedTextures.staged;
-        FpgaFrame.textureOffsets=FpgaFrame.preparedTextures.bindings;
+    // The prepared set and loader share this renderer's lifetime. All cached
+    // polygon pixel pointers come from this loader after polygon setup completes.
+    const u64 sourceRevision = fpga3d::antliaIndexedTextures && UseTextureCache
+        ? TextureCache.Loader().DecodedRevision() : 0;
+    const bool preparedHit=preparedEligible && FpgaFrame.preparedTextures.matches(textureUses,sourceRevision);
+    const bool borrowPrepared = preparedHit && fpga3d::antliaIndexedTextures;
+    fpga3d::PreparedTextureBorrow preparedBuffers(borrowPrepared ? &FpgaFrame : nullptr);
+    if(preparedHit) {
+        if(!borrowPrepared) {
+            FpgaFrame.textures=FpgaFrame.preparedTextures.staged;
+            FpgaFrame.textureOffsets=FpgaFrame.preparedTextures.bindings;
+        }
         ++FpgaFrame.preparedHits;
     }
     if(preparedEligible && ++FpgaFrame.preparedAttempts%120==0 && fpga3d::profileEnabled)
@@ -6101,15 +6212,16 @@ bool SoftRenderer3D::TryFpgaFrame()
         }
     }
     if(!preparedHit && fpga3d::adaptiveAdmission && FpgaFrame.allowIndexed)
-        FpgaFrame.preferRawTextures(textureUses);
-    if(fpga3d::ffiiiIndexedTextures && fpga3d::textureTrafficGuard &&
+        FpgaFrame.preferRawTextures(textureUses, fpga3d::antliaIndexedTextures ? rawBudget : fpga3d::TextureBytes);
+    if((fpga3d::ffiiiIndexedTextures || fpga3d::antliaIndexedTextures) && fpga3d::textureTrafficGuard &&
        FpgaFrame.allowIndexed && FpgaFrame.textures.size()*sizeof(u32)>rawBudget)
     {
         FpgaAdmission.unsupported();
         return trace.finish(Outcome::TextureTraffic);
     }
     if(preparedEligible && !preparedHit)
-        FpgaFrame.preparedTextures.remember(textureUses,FpgaFrame.textures,FpgaFrame.textureOffsets);
+        FpgaFrame.preparedTextures.remember(textureUses,FpgaFrame.textures,FpgaFrame.textureOffsets,sourceRevision);
+    FpgaFrame.uploadPreparedSet = fpga3d::antliaIndexedTextures && preparedEligible && FpgaFrame.preparedTextures.ready;
     trace.next(fpga3d::Stage::Emit);
     if(EffectiveDispCnt & (1u<<7))
     {
@@ -6125,6 +6237,7 @@ bool SoftRenderer3D::TryFpgaFrame()
     FpgaEmitting=true;
     if(compactFrame)
     {
+        FinishDeferredColorClear();
         BuildScanlinePolygonLists(CurrentPolygonCount);
         if(!fpga3d::CompactRenderer::build(*this,FpgaCompact,true))
         {
@@ -6157,8 +6270,12 @@ bool SoftRenderer3D::TryFpgaFrame()
         if (fpga3d::completedFrames==1 || fpga3d::completedFrames%600==0)
             std::fprintf(stderr,"FPGA3D span_cache_hits=%u polygons=%d reused_commands=%u\n",
                 FpgaSpanCacheHits,CurrentPolygonCount,FpgaSpanCacheCommands);
-        // Hardware returned a full color plane; the next sparse clear must
-        // reset every potentially modified color/depth/attribute location.
+        // submit copied all 256 colors on every row, preserving both borders.
+        FpgaColorClearPending = false;
+        // The full returned color plane is dirty. The ordinary Antlia command
+        // encoder leaves both CPU metadata planes at their prior clear values.
+        FpgaKeptClearMetadata = fpga3d::antliaIndexedTextures && !compactFrame &&
+            SparseClearStateValid && !BackgroundSoftwareFrame;
         std::fill_n(FinalPassMinX,VisibleScanlines,0);
         std::fill_n(FinalPassMaxX,VisibleScanlines,256);
         CancelRasterIfRequested();
@@ -6190,6 +6307,7 @@ void SoftRenderer3D::RenderPolygonsDualCore(
         // fence also protects the next frame, reset and publication.
         Platform::Semaphore_Wait(Sema_ParallelRasterDone);
     if (TryFpgaFrame()) return;
+    FinishDeferredColorClear();
 
     const bool antiAliasOnlyFinalPass =
         NDS4MiSTerUseAntiAliasOnlyFinalPass(EffectiveDispCnt);
@@ -6563,6 +6681,7 @@ void SoftRenderer3D::RenderPolygons(bool threaded, Polygon** polygons, int npoly
 {
     SetupRenderPolygons(polygons, npolys, true);
     if (TryFpgaFrame()) return;
+    FinishDeferredColorClear();
 
     if (CancelRasterIfRequested()) return;
 
@@ -6760,6 +6879,8 @@ void SoftRenderer3D::PrepareBackgroundRows(bool textureChanged, bool forceRecove
 
 void SoftRenderer3D::FinishBackgroundRows() noexcept
 {
+    // Cancellation can arrive after ClearBuffers and before polygon setup.
+    FinishDeferredColorClear();
     if (ClearAtRaster)
     {
         // A canceled frame can leave scheduled stores unexecuted after
@@ -6895,7 +7016,7 @@ void SoftRenderer3D::RenderFrame()
     }
     else if (!FrameIdentical)
     {
-        ClearBuffers();
+        ClearBuffers(true);
         RenderPolygons(false, &GPU3D.RenderPolygonRAM[0], GPU3D.RenderNumPolygons);
         FinishBackgroundRows();
     }
@@ -6954,7 +7075,7 @@ void SoftRenderer3D::RenderThreadFunc()
             const auto clearStarted =
                 renderer3DProfileStarted(Parent.StageProfileEnabled);
             const bool canceledBeforeClear = CancelRasterIfRequested();
-            if (!canceledBeforeClear) ClearBuffers();
+            if (!canceledBeforeClear) ClearBuffers(true);
             if (Parent.StageProfileEnabled)
                 Parent.StageProfile.ThreeDClearNs +=
                     renderer3DProfileElapsedNs(clearStarted);
@@ -7000,7 +7121,7 @@ void SoftRenderer3D::ParallelRasterThreadFunc()
         {
             const auto clearStarted =
                 renderer3DProfileStarted(Parent.StageProfileEnabled);
-            if (!CancelRasterIfRequested()) ClearBuffers();
+            if (!CancelRasterIfRequested()) ClearBuffers(true);
             if (Parent.StageProfileEnabled)
                 Parent.StageProfile.ThreeDClearNs +=
                     renderer3DProfileElapsedNs(clearStarted);

@@ -100,6 +100,15 @@ module nds_fpga3d #(
  logic [4:0] cached_commands;
  logic [3:0] cache_slot;
  logic [6:0] cache_fill_beat,cache_last_beat;
+ logic descriptor_loading;
+ wire request_ready=!busy && !descriptor_loading;
+ wire write_accepted=accepted && !descriptor_loading;
+ // The first eight returned beats form one complete descriptor. While the
+ // rest arrive, slots strictly below the write cursor can be read safely.
+ wire [3:0] filled_slots=cache_fill_beat[6:3];
+ wire current_slot_ready=!descriptor_loading || cache_slot<filled_slots;
+ wire [3:0] next_slot=cache_slot+4'd1;
+ wire next_slot_ready=!descriptor_loading || next_slot<filled_slots;
  // Keep each read inside one 4 KiB page even when the WC arena begins at
  // an arbitrary 64-byte boundary. Never prefetch an unpublished record.
  // Derive the page from the selected physical segment, including an arbitrary
@@ -112,16 +121,25 @@ module nds_fpga3d #(
 
  logic next_active,next_ready;
  logic [3:0] next_step;
- wire next_start=state==DECODE && cached_commands>1;
+ wire next_start=state==DECODE && cached_commands>1 && next_slot_ready;
  wire normal_read=state==CMD_LOAD_FIRST || (state==CMD_LOAD && beat<7);
  wire cache_read_en=normal_read || next_start || (next_active && next_step<8) || state==SEED_READ;
- wire [3:0] next_slot=cache_slot+4'd1;
  wire [6:0] cache_normal_addr=state==CMD_LOAD_FIRST?{cache_slot,3'd0}:
                              {cache_slot,3'd0}+7'(beat)+7'd1;
  wire [6:0] cache_next_addr={next_slot,3'd0}+(next_start?7'd0:7'(next_step));
  wire [6:0] cache_read_addr=state==SEED_READ?{1'b0,stencil_index[8:3]}:normal_read?cache_normal_addr:cache_next_addr;
  always_ff @(posedge clk)begin
-  if((state==FETCH_WAIT || state==STENCIL_WAIT) && dout_ready)command_cache[cache_fill_beat]<=dout;
+  if((descriptor_loading || state==STENCIL_WAIT) && dout_ready)command_cache[cache_fill_beat]<=dout;
+  // The arbiter retains an accepted read through enable loss. Consume its
+  // final beat before the next session can issue a mailbox or stencil read.
+  if(reset)begin descriptor_loading<=0;cache_fill_beat<=0;cache_last_beat<=0;end
+  else if(descriptor_loading && dout_ready)begin
+   if(cache_fill_beat==cache_last_beat)descriptor_loading<=0;
+   else cache_fill_beat<=cache_fill_beat+1'b1;
+  end else if(enable && state==FETCH && request_ready)begin
+   descriptor_loading<=1;cache_fill_beat<=0;cache_last_beat<=fetch_words-1'b1;
+  end else if(state==STENCIL_READ && request_ready)cache_fill_beat<=0;
+  else if(state==STENCIL_WAIT && dout_ready)cache_fill_beat<=cache_fill_beat+1'b1;
   if(cache_read_en)command_cache_q<=command_cache[cache_read_addr];
   if(reset || !enable || state==UNPACK || state==FETCH ||
      (state==NEXT_COMMAND && !next_ready))begin
@@ -141,7 +159,7 @@ module nds_fpga3d #(
  logic [9:0] span_width;
  logic line_open,flush_inflight;
  logic coverage_valid;
- wire [6:0] flush_read=(state==FLUSH_WRITE && accepted)?flush_x[7:1]+7'd1:flush_x[7:1];
+ wire [6:0] flush_read=(state==FLUSH_WRITE && write_accepted)?flush_x[7:1]+7'd1:flush_x[7:1];
  wire [63:0] flush_pair;
  logic [31:0] line_config,fog_color,fog_offset;
  logic [3:0] fog_shift;
@@ -187,7 +205,10 @@ module nds_fpga3d #(
   endcase
  end
  logic [1:0] resolve_mode;
- wire pixels_pending,p_depth_pass;
+ wire pixels_pending,p_depth_pass,top_fog_possible;
+ // The lower layer can still contribute when AA is enabled.
+ wire [31:0] completed_config=line_config &
+     ((line_config[4] || top_fog_possible)?32'hffffffff:32'hffffff7f);
  logic [15:0] w0,w1;
  logic signed [31:0] av[0:4],delta[0:4],steps[0:4];
  logic [15:0] rems[0:4],rsteps[0:4];
@@ -207,11 +228,22 @@ module nds_fpga3d #(
  logic [28:0] p_addr[11:12];
  logic p_half[11:12],p_pass[11:13];
  logic [2:0] p_byte[11:12];
- // Palette reads are consumed only after the complete load has drained.
- // No pixel observes the read-during-write value; permit native MLAB RAMs.
- (* ramstyle="MLAB, no_rw_check" *) logic [31:0] palette_even[0:127],palette_odd[0:127];
- logic [31:0] palette_base;
- logic palette_valid;
+ // Each request has immutable texture data. Invalidate all tags at its start.
+ // Keep recently loaded palettes to avoid reading a full 1 KiB on every span change.
+ (* ramstyle="M10K, no_rw_check" *) logic [63:0] palette_rows[0:1023];
+ logic [31:0] palette_tag[0:7];
+ logic [7:0] palette_valid;
+ logic [2:0] active_palette,next_palette;
+ logic palette_hit;
+ logic [2:0] palette_hit_bank;
+ always_comb begin
+  palette_hit=0;palette_hit_bank=0;
+  for(int bank=0;bank<8;bank=bank+1)begin
+   if(palette_valid[bank] && palette_tag[bank]==cmd[13])begin
+    palette_hit=1;palette_hit_bank=3'(bank);
+   end
+  end
+ end
  logic [6:0] palette_word;
  wire [63:0] texture_word=p_override?p_override_data:p_cache_q;
  wire [7:0] palette_index=texture_word[8*int'(p_byte[12])+:8];
@@ -220,7 +252,10 @@ module nds_fpga3d #(
  logic [19:0] p_index;
  // Cut the indexed-cache -> palette -> color arithmetic path. The extra
  // stage advances with the same global stall enable as its metadata.
- logic [31:0] p_texel,p_texel_q,p_color;
+ logic [31:0] p_texel,p_direct_texel_q,p_color;
+ logic [63:0] palette_pair_q;
+ logic p_indexed_q,p_odd_index_q;
+ wire [31:0] p_texel_q=p_indexed_q?(p_odd_index_q?palette_pair_q[63:32]:palette_pair_q[31:0]):p_direct_texel_q;
  logic [15:0] toon_rgb555_q;
  logic [12:0] p_mr,p_mg,p_mb;
  logic [5:0] p_vr,p_vg,p_vb;
@@ -313,7 +348,6 @@ module nds_fpga3d #(
   p_hit=p_override || (p_addr[12][28:17]==12'h3fd && p_tag_q=={1'b1,p_addr[12][16:TEX_CACHE_INDEX_BITS]});
   p_texel=cmd[14][13]?{3'd0,{5{binary_texel[15]}},2'd0,expand5(binary_texel[14:10]),
                          2'd0,expand5(binary_texel[9:5]),2'd0,expand5(binary_texel[4:0])}:
-          cmd[14][12]?(palette_index[0]?palette_odd[palette_index[7:1]]:palette_even[palette_index[7:1]]):
                        (p_half[12]?texture_word[63:32]:texture_word[31:0]);
   p_vr=p_av[13][0][8:3];p_vg=p_av[13][1][8:3];p_vb=p_av[13][2][8:3];
   if(cmd[31][12])begin
@@ -342,8 +376,9 @@ module nds_fpga3d #(
  end
  always_ff @(posedge clk)begin
   if(state==PALETTE_WAIT && dout_ready)begin
-   palette_even[palette_word]<=dout[31:0];palette_odd[palette_word]<=dout[63:32];
+   palette_rows[{active_palette,palette_word}]<=dout;
   end
+  if(p_ce)palette_pair_q<=palette_rows[{active_palette,palette_index[7:1]}];
   if(state==CACHE_CLEAR)p_cache_words[p_clear_index]<=0;
   else if(state==TEX_WAIT && dout_ready)
    p_cache_words[tex_fill_index]<={1'b1,tex_addr[16:TEX_CACHE_INDEX_BITS],dout};
@@ -380,7 +415,8 @@ module nds_fpga3d #(
     p_x[12]<=p_x[11];p_z[12]<=p_z[11];p_pass[12]<=p_depth_pass;
     p_addr[12]<=p_addr[11];p_half[12]<=p_half[11];p_byte[12]<=p_byte[11];
     p_x[13]<=p_x[12];p_z[13]<=p_z[12];p_pass[13]<=p_pass[12];
-    p_texel_q<=p_texel;toon_rgb555_q<=toon_rgb555;
+    p_direct_texel_q<=p_texel;p_indexed_q<=cmd[14][12] && !cmd[14][13];p_odd_index_q<=palette_index[0];
+    toon_rgb555_q<=toon_rgb555;
     for(integer a=0;a<3;a=a+1)p_av[13][a]<=p_av[12][a];
     for(integer a=0;a<3;a=a+1)begin p_av[11][a]<=p_av[10][a];p_av[12][a]<=p_av[11][a];end
    end
@@ -405,7 +441,7 @@ module nds_fpga3d #(
   endcase
   // Finish any physical row burst already accepted by the fabric before
   // obeying enable loss. Reset also resets the complete shared fabric.
-  if(reset || (!enable && !flush_inflight))begin rd=0;wr=0;end
+  if(reset || (!enable && !flush_inflight) || descriptor_loading)begin rd=0;wr=0;end
   for(integer k=0;k<5;k=k+1)sums[k]={1'b0,rems[k]}+{1'b0,rsteps[k]};
   zsum={1'b0,zrem}+{1'b0,zrstep};
  end
@@ -436,8 +472,8 @@ module nds_fpga3d #(
   .stencil_dump_en(state==DUMP_READ),.stencil_dump_index(stencil_index),.stencil_dump_value,
   .fog_color,.fog_offset,.fog_shift,.fog_table,.fog_alpha_only(pixel_config[6]),
   .pixel_x(state==RESOLVE_RUN?x[7:0]:p_x[13][7:0]),.pixel_color(p_color),.pixel_depth(p_z[13]),
-  .pending(pixels_pending),
-  .flush_en(state==FLUSH_LOAD || state==FLUSH_WAIT || (state==FLUSH_WRITE && accepted)),
+  .pending(pixels_pending),.top_fog_possible,
+  .flush_en(state==FLUSH_LOAD || state==FLUSH_WAIT || (state==FLUSH_WRITE && write_accepted)),
   .flush_index(flush_read),.flush_pair
  );
  always_ff @(posedge clk)begin
@@ -445,20 +481,20 @@ module nds_fpga3d #(
    state<=INIT;seen<=0;seq<=0;index<=0;status<=0;epoch<=session;poll<=0;
    line_open<=0;line_y<=0;flush_x<=0;x<=0;flush_inflight<=0;line_config<=0;fog_configured<=0;resolve_mode<=0;
    edge_configured<=0;render_bank<=0;output_bank<=0;output_y<=0;output_config<=0;edge_hit<=0;edge_phase<=0;
-   palette_valid<=0;palette_word<=0;
+   palette_valid<=0;palette_word<=0;active_palette<=0;next_palette<=0;
    toon_configured<=0;
    coverage_valid<=0;
    output_first<=0;output_end<=256;
    segmented_frame<=0;
    hashed_frame<=0;
   end else begin
-   if((state==FLUSH_WRITE || state==DUMP_WRITE) && !busy)flush_inflight<=1;
+   if((state==FLUSH_WRITE || state==DUMP_WRITE) && request_ready)flush_inflight<=1;
    case(state)
-    INIT:if(!busy)begin epoch<=session;state<=INIT_WAIT;end
+    INIT:if(request_ready)begin epoch<=session;state<=INIT_WAIT;end
     INIT_WAIT:if(dout_ready)begin seen<=dout[63:32];state<=READY;end
-    READY:if(!busy)begin poll<=0;state<=POLL_DELAY;end
+    READY:if(request_ready)begin poll<=0;state<=POLL_DELAY;end
     POLL_DELAY:if(poll==POLL_CYCLES-1)state<=POLL;else poll<=poll+1'b1;
-    POLL:if(!busy)state<=POLL_WAIT;
+    POLL:if(request_ready)state<=POLL_WAIT;
     POLL_WAIT:if(dout_ready)begin
      if((dout[31:0]==MAGIC || (ENABLE_SEGMENTED_EXPERIMENT && dout[31:0]==SEGMENTED_MAGIC) ||
          (ENABLE_TEXTURE_HASH_EXPERIMENT && dout[31:0]==HASHED_MAGIC)) && dout[63:32]!=0 && dout[63:32]!=seen)begin
@@ -467,18 +503,18 @@ module nds_fpga3d #(
       seq<=dout[63:32];seen<=dout[63:32];state<=HEADER;
      end else begin poll<=0;state<=POLL_DELAY;end
     end
-    HEADER:if(!busy)state<=HEADER_WAIT;
+    HEADER:if(request_ready)state<=HEADER_WAIT;
     HEADER_WAIT:if(dout_ready)begin
      status<=0;index<=0;cached_commands<=0;cache_slot<=0;line_y<=0;line_open<=0;p_clear_index<=0;fog_configured<=0;
      edge_configured<=0;render_bank<=0;
-     palette_valid<=0;
+     palette_valid<=0;next_palette<=0;
      toon_configured<=0;
      count<=dout[13:0];producer_final<=dout[31];
      if(dout[63:32]!=epoch || epoch!=session)begin status<=2;state<=COMPLETE;end
      else if(dout[30:0]>(segmented_frame?31'd16383:31'd8128))begin status<=1;state<=COMPLETE;end
      else state<=PARAM;
     end
-    PARAM:if(!busy)state<=PARAM_WAIT;
+    PARAM:if(request_ready)state<=PARAM_WAIT;
     PARAM_WAIT:if(dout_ready)begin
      command_slot_base<=param_base[21:6]-(segmented_frame?16'd8128:16'd0);
      command_padded<=param_padded || segmented_frame;
@@ -487,9 +523,9 @@ module nds_fpga3d #(
      else state<=CACHE_CLEAR;
     end
     CACHE_CLEAR:if(p_clear_index==TEX_CACHE_WORDS-1)state<=STENCIL_READ;else p_clear_index<=p_clear_index+1'b1;
-    STENCIL_READ:if(!busy)begin cache_fill_beat<=0;stencil_index<=0;state<=STENCIL_WAIT;end
+    STENCIL_READ:if(request_ready)begin stencil_index<=0;state<=STENCIL_WAIT;end
     STENCIL_WAIT:if(dout_ready)begin
-     if(cache_fill_beat==63)state<=SEED_READ;else cache_fill_beat<=cache_fill_beat+1'b1;
+     if(cache_fill_beat==63)state<=SEED_READ;
     end
     SEED_READ:state<=SEED_WRITE;
     SEED_WRITE:begin
@@ -499,7 +535,8 @@ module nds_fpga3d #(
     AVAILABLE:begin
      if(index<count)begin
       if(cached_commands!=0 && next_ready)state<=UNPACK;
-      else state<=cached_commands!=0?CMD_LOAD_FIRST:FETCH;
+      else if(cached_commands==0)state<=FETCH;
+      else if(current_slot_ready)state<=CMD_LOAD_FIRST;
      end
      else if(producer_final)begin
       if(line_open || line_y!=192)begin status<=1;state<=COMPLETE;end
@@ -507,18 +544,16 @@ module nds_fpga3d #(
      end else begin poll<=0;state<=REFILL_DELAY;end
     end
     REFILL_DELAY:if(poll==15)state<=REFILL;else poll<=poll+1'b1;
-    REFILL:if(!busy)state<=REFILL_WAIT;
+    REFILL:if(request_ready)state<=REFILL_WAIT;
     REFILL_WAIT:if(dout_ready)begin
      if(dout[63:32]!=epoch || epoch!=session)begin status<=2;state<=COMPLETE;end
      else if(dout[30:0]<count || dout[30:0]>capacity)begin status<=1;state<=COMPLETE;end
      else begin count<=dout[13:0];producer_final<=dout[31];state<=AVAILABLE;end
     end
-    FETCH:if(!busy)begin
-     cached_commands<=fetch_commands;cache_slot<=0;cache_fill_beat<=0;cache_last_beat<=fetch_words-1'b1;state<=FETCH_WAIT;
+    FETCH:if(request_ready)begin
+     cached_commands<=fetch_commands;cache_slot<=0;state<=FETCH_WAIT;
     end
-    FETCH_WAIT:if(dout_ready)begin
-     if(cache_fill_beat==cache_last_beat)state<=CMD_LOAD_FIRST;else cache_fill_beat<=cache_fill_beat+1'b1;
-    end
+    FETCH_WAIT:if(dout_ready && cache_fill_beat==7)state<=CMD_LOAD_FIRST;
     CMD_LOAD_FIRST:begin beat<=0;state<=CMD_LOAD;end
     CMD_LOAD:begin
      if(beat==7)state<=UNPACK;else beat<=beat+1'b1;
@@ -587,16 +622,17 @@ module nds_fpga3d #(
       state<=NEXT_COMMAND;
      end else if(cmd[0]==1 && !line_open && line_y<192 && cmd[4]==line_y &&
        (!cmd[6][7] || fog_configured) && (!cmd[6][5] || edge_configured))begin
-      x<=0;line_open<=1;line_config<=cmd[6];row_config[render_bank]<=cmd[6];coverage_valid<=0;state<=CLEAR_LINE;
+      x<=0;line_open<=1;line_config<=cmd[6];coverage_valid<=0;state<=CLEAR_LINE;
      end else if(cmd[0]==3 && line_open && cmd[1]==line_y &&
        (cmd[2]==0 || (cmd[2][31] && cmd[2][15:0]<={1'b0,cmd[2][30:16]} && cmd[2][30:16]<=256)))begin
+      row_config[render_bank]<=completed_config;
       row_first[render_bank]<=command_first;row_end[render_bank]<=command_end;
       if(edge_configured && line_y==0)begin
        line_open<=0;line_y<=1;render_bank<=next_bank(render_bank);state<=NEXT_COMMAND;
       end else begin
        output_bank<=edge_configured?prev_bank(render_bank):render_bank;
        output_y<=edge_configured?line_y-9'd1:line_y;
-       output_config<=edge_configured?row_config[prev_bank(render_bank)]:line_config;
+       output_config<=edge_configured?row_config[prev_bank(render_bank)]:completed_config;
        output_first<=edge_configured?row_first[prev_bank(render_bank)]:command_first;
        output_end<=edge_configured?row_end[prev_bank(render_bank)]:command_end;
        state<=RESOLVE_START;
@@ -625,18 +661,22 @@ module nds_fpga3d #(
        delta[i]<=$signed({{16{cmd[8+i][31]}},cmd[8+i][31:16]})-$signed({{16{cmd[8+i][15]}},cmd[8+i][15:0]});
        steps[i]<=$signed(cmd[16+i]);rems[i]<=cmd[21+i][15:0];rsteps[i]<=cmd[21+i][31:16];
       end
-      if(cmd[2][2] && cmd[14][12] && (!palette_valid || palette_base!=cmd[13]))begin
-       palette_word<=0;palette_valid<=0;state<=PALETTE_READ;
+      if(cmd[2][2] && cmd[14][12])begin
+       if(palette_hit)begin active_palette<=palette_hit_bank;state<=PIPE_RUN;end
+       else begin
+        active_palette<=next_palette;palette_valid[next_palette]<=0;
+        next_palette<=next_palette+3'd1;palette_word<=0;state<=PALETTE_READ;
+       end
       end else state<=PIPE_RUN;
      end else begin status<=1;state<=COMPLETE;end
     end
     CLEAR_LINE:if(x==255)state<=NEXT_COMMAND;else x<=x+1'b1;
-    TEX_READ:if(!busy)begin tex_beat<=0;state<=TEX_WAIT;end
+    TEX_READ:if(request_ready)begin tex_beat<=0;state<=TEX_WAIT;end
     TEX_WAIT:if(dout_ready)begin if(tex_last)state<=PIPE_RUN;else tex_beat<=tex_beat+1'b1;end
-    PALETTE_READ:if(!busy)state<=PALETTE_WAIT;
+    PALETTE_READ:if(request_ready)state<=PALETTE_WAIT;
     PALETTE_WAIT:if(dout_ready)begin
      palette_word<=palette_word+1'b1;
-     if(palette_word==127)begin palette_base<=cmd[13];palette_valid<=1;state<=PIPE_RUN;end
+     if(palette_word==127)begin palette_tag[active_palette]<=cmd[13];palette_valid[active_palette]<=1;state<=PIPE_RUN;end
      else if(palette_word[2:0]==7)state<=PALETTE_READ;
     end
     PIPE_RUN:begin
@@ -674,18 +714,19 @@ module nds_fpga3d #(
     RESOLVE_RUN:begin
      if(x<output_end)x<=x+1'b1;
      else if(!pixels_pending)begin
-      if(resolve_mode==1)begin resolve_mode<=2; x<=output_first;end
+      // Only AA resolve reads the fogged lower layer. Scanout reads color0.
+      if(resolve_mode==1 && output_config[4])begin resolve_mode<=2; x<=output_first;end
       else if(resolve_mode==2 && output_config[4])begin resolve_mode<=3;x<=output_first;end
       else state<=FLUSH_LOAD;
      end
     end
     FLUSH_LOAD:state<=FLUSH_WAIT;
     FLUSH_WAIT:state<=FLUSH_WRITE;
-    FLUSH_WRITE:if(accepted)begin
+    FLUSH_WRITE:if(write_accepted)begin
      if(flush_x==254)begin
       flush_inflight<=0;
       if(edge_configured && line_y==191 && output_y==190)begin
-       output_bank<=render_bank;output_y<=191;output_config<=line_config;state<=RESOLVE_START;
+       output_bank<=render_bank;output_y<=191;output_config<=row_config[render_bank];state<=RESOLVE_START;
        output_first<=row_first[render_bank];output_end<=row_end[render_bank];
       end else begin
        line_open<=0;line_y<=line_y+1'b1;render_bank<=next_bank(render_bank);state<=NEXT_COMMAND;
@@ -699,13 +740,13 @@ module nds_fpga3d #(
      if(stencil_index[2:0]==7)state<=DUMP_WRITE;
      else begin stencil_index<=stencil_index+1'b1;state<=DUMP_READ;end
     end
-    DUMP_WRITE:if(accepted)begin
+    DUMP_WRITE:if(write_accepted)begin
      flush_inflight<=0;
      if(stencil_index==511)state<=COMPLETE;
      else begin stencil_index<=stencil_index+1'b1;state<=DUMP_READ;end
     end
     NEXT_COMMAND:begin index<=index+1'b1;cached_commands<=cached_commands-1'b1;cache_slot<=cache_slot+1'b1;state<=AVAILABLE;end
-    COMPLETE:if(!busy)begin poll<=0;state<=POLL_DELAY;end
+    COMPLETE:if(request_ready)begin poll<=0;state<=POLL_DELAY;end
     default:state<=INIT;
    endcase
   end

@@ -20,6 +20,7 @@
 #define GPU3D_H
 
 #include <array>
+#include "NDS4MiSTerBoxHistory.h"
 #include <deque>
 #include <memory>
 #include <vector>
@@ -214,6 +215,7 @@ public:
     // Session profile set before rendering starts; defaults off for unknown games.
     void SetSolidSpansEnabled(bool enabled) noexcept { UseSolidSpans = enabled; }
     bool SolidSpansEnabled() const noexcept { return UseSolidSpans; }
+    void SetCompareSubmittedPolygons(bool enabled) noexcept { CompareSubmittedPolygons = enabled; }
     void SetRowDepthRectanglesEnabled(bool enabled) noexcept { UseRowDepthRectangles = enabled; }
     bool RowDepthRectanglesEnabled() const noexcept { return UseRowDepthRectangles; }
     void SetOccludedSpanCullingEnabled(bool enabled) noexcept { CullOccludedSpans = enabled; }
@@ -310,6 +312,7 @@ private:
     void CalculateLighting(u32 normalKey) noexcept;
     void CalculateLightingUncached() noexcept;
     void BoxTest(const u32* params) noexcept;
+    bool BoxTestVisible(const u32* params) noexcept;
     void PosTest() noexcept;
     void VecTest(u32 param) noexcept;
     void CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept;
@@ -448,6 +451,8 @@ public:
     bool UseRowDepthRectangles = false;
     bool CullOccludedSpans = false;
     bool FilterUnchangedTextureBlocks = false;
+    NDS4MiSTerBoxHistory box_history_;
+    bool CompareSubmittedPolygons = false;
 
     u32 DispCnt = 0;
     u8 AlphaRefVal = 0;

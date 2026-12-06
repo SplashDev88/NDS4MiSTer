@@ -114,7 +114,8 @@ struct Frame {
  TextureResidency residentTextures;
  PreparedTextures preparedTextures;
  uint64_t preparedAttempts=0,preparedHits=0;
- bool residentValid=false;
+ bool residentValid=false,uploadPreparedSet=false;
+ uint64_t residentPreparedGeneration=0;
  uint32_t residentSession=0,residentSequence=0;
  uint64_t residentBinding=0,residentWriter=0;
  uint64_t textureUploadedBytes=0,residencyFrames=0,residencyRequested=0,residencyUploaded=0;
@@ -134,7 +135,7 @@ struct Frame {
   if(active){poisonedSession=frameSession;++failedFrames;}
   failure=Outcome::SubmitFailed;commands.clear();packedCommands.clear();textures.clear();textureOffsets.clear();stencil=nullptr;valid=true;active=false;transportError=false;recyclePublished=false;
   published=0;segmented=false;hashed=false;compact=false;commandCapacity=segmentedAvailable()?MaxSegmentedCommands:MaxCommands;uploadUs=waitUs=copyUs=0;allowIndexed=true;
-  canonicalizedColors=0;
+  canonicalizedColors=0;uploadPreparedSet=false;
  }
  size_t commandCount()const{return compact?published:recyclePublished?published+packedCommands.size():commands.size();}
  void append(const Command& c){
@@ -296,13 +297,18 @@ struct Frame {
   frameSession=control[2];mailbox=control+(Mailbox-0x3fc00000)/4;
   sequence=mailbox[1]+1;if(!sequence)sequence=1;
   uploadUs=waitUs=copyUs=0;published=0;transportError=false;
-  const bool reuse=textureResidencyEnabled && residentValid && residentSession==frameSession &&
+  const bool exactPrepared=uploadPreparedSet && preparedTextures.ready && preparedTextures.generation!=0;
+  const bool owned=(exactPrepared || textureResidencyEnabled) && residentValid && residentSession==frameSession &&
    residentBinding==bindingSerial && residentWriter==textureWriterSerial &&
-   mailbox[1]==residentSequence && mailbox[4]==residentSequence;
+   mailbox[1]==residentSequence && mailbox[4]==residentSequence && mailbox[5]==0;
   residentValid=false;residentWriter=++textureWriterSerial;residentBinding=bindingSerial;
   auto textureTarget=publication+(Textures-0x3fd00000)/4;
-  if(textureResidencyEnabled){
-   textureUploadedBytes=residentTextures.upload(textures,reuse,[&](size_t offset,const uint32_t* source,size_t count){
+  // The prepared generation changes on every rebuild, including a failed rebuild.
+  // Only a successful submission in the same unbroken writer chain can establish residency.
+  if(exactPrepared && owned && residentPreparedGeneration==preparedTextures.generation){
+   textureUploadedBytes=0;
+  }else if(textureResidencyEnabled && !exactPrepared){
+   textureUploadedBytes=residentTextures.upload(textures,owned && residentPreparedGeneration==0,[&](size_t offset,const uint32_t* source,size_t count){
     if(writeCombined)std::memcpy(const_cast<uint32_t*>(textureTarget)+offset,source,count*4);
     else for(size_t i=0;i<count;i++)textureTarget[offset+i]=source[i];
    });
@@ -409,7 +415,9 @@ struct Frame {
   waitUs=std::chrono::duration_cast<std::chrono::microseconds>(rendered-waiting).count();
   copyUs=std::chrono::duration_cast<std::chrono::microseconds>(copied-rendered).count();
   ++completedFrames;
-  residentSession=frameSession;residentSequence=sequence;residentValid=textureResidencyEnabled;
+  residentSession=frameSession;residentSequence=sequence;
+  residentPreparedGeneration=uploadPreparedSet && preparedTextures.ready ? preparedTextures.generation : 0;
+  residentValid=textureResidencyEnabled || residentPreparedGeneration!=0;
   if(profileEnabled && residencyFrames%120==0)
    std::fprintf(stderr,"FPGA3D_RESIDENCY enabled=%u frames=%llu requested_bytes=%llu uploaded_bytes=%llu\n",
     unsigned(textureResidencyEnabled),(unsigned long long)residencyFrames,
@@ -418,10 +426,32 @@ struct Frame {
   mailbox[11]=uint32_t(completedFrames);mailbox[12]=uint32_t(failedFrames);mailbox[13]=frameSession;
   barrier();mailbox[14]=sequence;
   if(completedFrames==1 || completedFrames%600==0)
-   std::fprintf(stderr,"FPGA3D completed=%llu failures=%llu commands=%zu texture_bytes=%zu upload_us=%llu wait_us=%llu copy_us=%llu\n",
+   std::fprintf(stderr,"FPGA3D completed=%llu failures=%llu commands=%zu texture_bytes=%zu upload_us=%llu wait_us=%llu copy_us=%llu session=%u prepared_hits=%llu requested_bytes=%llu uploaded_bytes=%llu\n",
     (unsigned long long)completedFrames,(unsigned long long)failedFrames,commandCount(),textures.size()*4,
-    (unsigned long long)uploadUs,(unsigned long long)waitUs,(unsigned long long)copyUs);
+    (unsigned long long)uploadUs,(unsigned long long)waitUs,(unsigned long long)copyUs,
+    frameSession,(unsigned long long)preparedHits,(unsigned long long)residencyRequested,(unsigned long long)residencyUploaded);
   return true;
+ }
+};
+
+// A cache hit has already compared every decoded source byte. Lend its
+// encoded textures and binding table to this synchronous submission.
+class PreparedTextureBorrow {
+public:
+ explicit PreparedTextureBorrow(Frame* frame) : frame_(frame) {
+  if(frame_) swapBuffers();
+ }
+ ~PreparedTextureBorrow() {
+  if(frame_) swapBuffers();
+ }
+ PreparedTextureBorrow(const PreparedTextureBorrow&) = delete;
+ PreparedTextureBorrow& operator=(const PreparedTextureBorrow&) = delete;
+
+private:
+ Frame* frame_;
+ void swapBuffers() noexcept {
+  frame_->textures.swap(frame_->preparedTextures.staged);
+  frame_->textureOffsets.swap(frame_->preparedTextures.bindings);
  }
 };
 }

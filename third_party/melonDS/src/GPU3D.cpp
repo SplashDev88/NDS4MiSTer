@@ -28,6 +28,7 @@
 #include "GPU3D_Soft.h"
 #include "Platform.h"
 #include "GPU3D.h"
+#include "NDS4MiSTerResubmittedPolygons.h"
 #include "NDS4MiSTer_GXClipFastPath.h"
 #include "NDS4MiSTer_2DTrace.h"
 #include "NDS4MiSTer_GXClipMath.h"
@@ -1998,12 +1999,21 @@ void GPU3D::CalculateLighting(u32 normalKey) noexcept
 
 void GPU3D::BoxTest(const u32* params) noexcept
 {
+    AddCycles(254);
+    UpdateClipMatrix();
+    const auto compute = [&] { return BoxTestVisible(params); };
+    const bool visible = CompareSubmittedPolygons
+        ? box_history_.result(ClipMatrix, params, (CurPolygonAttr & (1u << 12)) != 0, compute)
+        : compute();
+    GXStat = (GXStat & ~2u) | (visible ? 2u : 0u);
+}
+
+bool GPU3D::BoxTestVisible(const u32* params) noexcept
+{
     Vertex cube[8];
     Vertex face[10];
     int res;
 
-    AddCycles(254);
-    GXStat &= ~(1<<1);
 
     s16 x0 = (s16)(params[0] & 0xFFFF);
     s16 y0 = ((s32)params[0]) >> 16;
@@ -2025,7 +2035,6 @@ void GPU3D::BoxTest(const u32* params) noexcept
     cube[6].Position[0] = x1; cube[6].Position[1] = y0; cube[6].Position[2] = z1;
     cube[7].Position[0] = x1; cube[7].Position[1] = y1; cube[7].Position[2] = z1;
 
-    UpdateClipMatrix();
     for (int i = 0; i < 8; i++)
     {
         s32 x = cube[i].Position[0];
@@ -2043,8 +2052,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
     res = ClipPolygon<false>(*this, face, 4, 0);
     if (res > 0)
     {
-        GXStat |= (1<<1);
-        return;
+        return true;
     }
 
     // back face (+Z)
@@ -2052,8 +2060,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
     res = ClipPolygon<false>(*this, face, 4, 0);
     if (res > 0)
     {
-        GXStat |= (1<<1);
-        return;
+        return true;
     }
 
     // left face (-X)
@@ -2061,8 +2068,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
     res = ClipPolygon<false>(*this, face, 4, 0);
     if (res > 0)
     {
-        GXStat |= (1<<1);
-        return;
+        return true;
     }
 
     // right face (+X)
@@ -2070,8 +2076,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
     res = ClipPolygon<false>(*this, face, 4, 0);
     if (res > 0)
     {
-        GXStat |= (1<<1);
-        return;
+        return true;
     }
 
     // bottom face (-Y)
@@ -2079,8 +2084,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
     res = ClipPolygon<false>(*this, face, 4, 0);
     if (res > 0)
     {
-        GXStat |= (1<<1);
-        return;
+        return true;
     }
 
     // top face (+Y)
@@ -2088,9 +2092,9 @@ void GPU3D::BoxTest(const u32* params) noexcept
     res = ClipPolygon<false>(*this, face, 4, 0);
     if (res > 0)
     {
-        GXStat |= (1<<1);
-        return;
+        return true;
     }
+    return false;
 }
 
 void GPU3D::PosTest() noexcept
@@ -3239,8 +3243,16 @@ void GPU3D::VBlank() noexcept
     {
         if (RenderingEnabled)
         {
+            bool sameGeometry = !FlushRequest;
             if (FlushRequest)
             {
+                // VBlank still latches and swaps both banks. Preserve the sorted
+                // pointers to the previous immutable bank only until this swap.
+                std::array<Polygon*, 64> previous;
+                const bool compare = CompareSubmittedPolygons && NumPolygons != 0 &&
+                    NumPolygons <= previous.size() && NumPolygons == RenderNumPolygons;
+                if (compare)
+                    std::copy_n(RenderPolygonRAM.begin(), NumPolygons, previous.begin());
                 const bool sortedOpaqueRuns = UseLightingResultReuse && (FlushAttributes & 1) &&
                     NumOpaquePolygons >= 128 && TrySortOpaqueRuns(
                         CurPolygonRAM, NumPolygons, NumOpaquePolygons, RenderPolygonRAM.data());
@@ -3266,11 +3278,25 @@ void GPU3D::VBlank() noexcept
                 }
 
                 RenderNumPolygons = NumPolygons;
-                RenderFrameIdentical = false;
+                if (compare)
+                {
+                    const auto* oldBank = &PolygonRAM[CurRAMBank ? 0 : 2048];
+                    sameGeometry = true;
+                    for (unsigned i = 0; i < NumPolygons; ++i)
+                    {
+                        const auto* old = previous[i];
+                        // An aliased bank cannot establish previous contents.
+                        if (!old || old < oldBank || old >= oldBank + 2048 ||
+                            !SameSubmittedPolygon(*old, *RenderPolygonRAM[i]))
+                        {
+                            sameGeometry = false;
+                            break;
+                        }
+                    }
+                }
             }
-            else
             {
-                RenderFrameIdentical = RenderDispCnt == DispCnt
+                RenderFrameIdentical = sameGeometry && RenderDispCnt == DispCnt
                     && RenderAlphaRef == AlphaRef
                     && RenderClearAttr1 == ClearAttr1
                     && RenderClearAttr2 == ClearAttr2
