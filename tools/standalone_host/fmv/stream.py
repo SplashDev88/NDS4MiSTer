@@ -21,6 +21,29 @@ def send(fd, data):
         data = data[n:]
 
 
+def send_original(output_fd, image, size):
+    source = image.source
+    at = 0
+    if hasattr(os, 'sendfile'):
+        try:
+            os.posix_fadvise(source.fd, 0, size, os.POSIX_FADV_SEQUENTIAL)
+        except (AttributeError, OSError):
+            pass
+        while at < size:
+            try:
+                count = os.sendfile(output_fd, source.fd, at, min(1024*1024, size-at))
+            except OSError as error:
+                if error.errno not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+                    raise
+                break
+            if not count:
+                raise OSError('Short unmodified cartridge transfer')
+            at += count
+    # Some filesystem and kernel combinations cannot send a file to a pipe.
+    for block in image.blocks(at, size):
+        send(output_fd, block)
+
+
 def lunar_cache_plan(source, environment):
     if (environment.get('NDS_ROM_STREAM_PATCHES') != '1' or
             environment.get('NDS_ROM_CACHE_DIR') in ('', 'off') or
@@ -223,8 +246,12 @@ def main():
     # can skip preparation entirely; reserving 50% for that absent stage made
     # their bar jump from empty to half full before the first transfer byte.
     send(output_fd,struct.pack('<Qii',image.size,0,14 if full_cartridge else 0))
-    for block in image.blocks(0,transfer):
-        send(output_fd,block)
+    if (isinstance(image, VirtualRom) and not image.patches and image.source is source
+            and source.read(12, 4) in (b'BRJE', b'BRJJ')):
+        send_original(output_fd, image, transfer)
+    else:
+        for block in image.blocks(0,transfer):
+            send(output_fd,block)
     source.unchanged()
     send(output_fd,struct.pack('<Qii',transfer,0,8))
     return 0

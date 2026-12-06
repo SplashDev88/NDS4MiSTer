@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import errno
 import hashlib
 import json
 import os
@@ -136,6 +137,19 @@ class ImageCacheTests(unittest.TestCase):
             self.assertEqual(self.decode(wire), expected)
             self.assertLess(len(wire), len(expected))
             self.assertEqual(self.decode(self.run_cache(profile=profile)), expected)
+
+    def test_original_reader_falls_back_after_partial_sendfile(self):
+        from stream import send_original
+        image = VirtualRom(self.source, self.source.size).finish()
+        with tempfile.TemporaryFile() as output:
+            def sendfile(fd, source_fd, offset, count):
+                if offset:
+                    raise OSError(errno.EINVAL, 'unsupported')
+                return os.write(fd, os.pread(source_fd, 713, 0))
+            with mock.patch.object(os, 'sendfile', create=True, side_effect=sendfile):
+                send_original(output.fileno(), image, image.size)
+            output.seek(0)
+            self.assertEqual(output.read(), self.raw)
 
     def test_same_size_and_expanded_images_hit_without_source_reads_or_assembly(self):
         for size in [4096, 8192]:
