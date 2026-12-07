@@ -19,3 +19,6 @@ jobs:
         run: python3 tools/audit_public_repo.py --self-test --tracked --history
       - name: Test Downloader feed validation
         run: python3 -m unittest discover -s tools -p 'test_*downloader*.py'
+      - name: Test both kernel module paths and launcher recovery
+        working-directory: tools/standalone_host
+        run: python3 -m unittest test_packet_memory test_public_preflight test_supervisor

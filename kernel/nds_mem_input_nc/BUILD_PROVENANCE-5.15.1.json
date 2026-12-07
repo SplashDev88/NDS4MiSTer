@@ -1,0 +1,45 @@
+{
+  "module_sha256": "6bf1ab1f751d1bb365b5fd15f7cc7c19bb755b7e45a808bfeecde2f2e4250eef",
+  "compiler": "arm-none-linux-gnueabihf-gcc (GNU Toolchain for the A-profile Architecture 10.2-2020.11 (arm-10.16)) 10.2.1 20201103",
+  "kernel_commit": "794e6f002d0f655c504733c126a01f8c1f0bc1d4",
+  "kernel_url": "https://codeload.github.com/MiSTer-devel/Linux-Kernel_MiSTer/tar.gz/794e6f002d0f655c504733c126a01f8c1f0bc1d4",
+  "toolchain_url": "https://developer.arm.com/-/media/Files/downloads/gnu-a/10.2-2020.11/binrel/gcc-arm-10.2-2020.11-aarch64-arm-none-linux-gnueabihf.tar.xz",
+  "archives": [
+    {
+      "sha256": "fc95ec23ce16d3f1662ba22cdf3b5730ef6a0c8c6fe796013aaf4ebb6c20d401",
+      "bytes": 217261495,
+      "filename": "Linux-Kernel_MiSTer-794e6f.tar.gz"
+    },
+    {
+      "sha256": "d169f9196e3a6c4248ee79ca85987ebce0e4ea9174c1f8d51af9b28fecf22da1",
+      "bytes": 100507060,
+      "filename": "gcc-arm-10.2-2020.11-aarch64-arm-none-linux-gnueabihf.tar.xz"
+    }
+  ],
+  "config_sha256": "e679c1c0647bcd1a6baf13e5bd639ac50df806d79ca0d39d0b652a89b1c2c192",
+  "vermagic": "vermagic=5.15.1-MiSTer SMP mod_unload ARMv7 p2v8",
+  "build_timestamp": "2026-12-07 00:00:00 UTC",
+  "build_user": "nds4mister",
+  "build_host": "reproducible",
+  "module_symvers_available": false,
+  "modversions_enabled": false,
+  "status": "BUILT_OFFLINE_HARDWARE_VALIDATION_PENDING",
+  "kernel": "5.15.1-MiSTer",
+  "source_sha256": "3d8de905b143be793737ad478df8bbd3d69ead826dd3ea12d86fe8d161c451b2",
+  "builder_image": "sha256:4a49ff69353bd1c4e6c5479da5402573d0cf682fcbbc8812d88848ed902c0c31",
+  "normal_hardware_load_verified": false,
+  "forced_module_load": false,
+  "imported_symbols": [
+    "__gnu_mcount_nc",
+    "_printk",
+    "misc_deregister",
+    "misc_register",
+    "noop_llseek",
+    "remap_pfn_range"
+  ],
+  "all_imports_exported_by_pinned_kernel_source": true,
+  "qualification": "Exact config and normal ARM module build verified offline. Unforced load, mapping permissions, unload and gameplay on a physical 5.15.1-MiSTer remain pending.",
+  "source_distribution": "Source and build-release-5.15.sh are in kernel/nds_mem_input_nc; config-5.15.1-MiSTer is in kernel/nds_mem_wc. Pinned input archives are listed here.",
+  "reproducible_clean_builds": 2,
+  "reproducible_module_sha256": "6bf1ab1f751d1bb365b5fd15f7cc7c19bb755b7e45a808bfeecde2f2e4250eef"
+}

@@ -58,6 +58,27 @@ class Preflight(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'packet driver missing'):s.preflight()
             check.assert_called_once_with(self.kit,True)
         self.no_changes();self.run.assert_not_called()
+    def test_enabled_packet_preflight_selects_matching_driver_for_each_kernel(self):
+        for kernel in s.packet_memory.MODULE_SHA256:
+            with self.subTest(kernel=kernel):
+                target=self.kit/'support/modules'/kernel/'nds_mem_input_nc.ko'
+                target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(b'\0vermagic='+kernel.encode()+b' SMP\0')
+                wc=target.with_name('nds_mem_wc.ko')
+                wc.write_bytes(b'\0vermagic='+kernel.encode()+b' SMP\0')
+                self.run.reset_mock()
+                with patch.dict(s.os.environ,{'NDS4MISTER_PACKET_NC':'1'}), \
+                        patch.object(s.os,'uname',return_value=SimpleNamespace(release=kernel)), \
+                        patch.dict(s.packet_memory.MODULE_SHA256,{kernel:s.sha(target)}), \
+                        patch.object(s.packet_memory.System,'loaded',return_value=False), \
+                        patch.object(s,'EXPECTED_WC_618',s.sha(wc)):
+                    s.preflight();self.no_changes()
+                    self.assertEqual(self.run.call_count,2)
+                    target.unlink()
+                    self.run.reset_mock()
+                    with self.assertRaisesRegex(RuntimeError,'Missing packet NC driver'):
+                        s.preflight()
+                    self.no_changes();self.run.assert_not_called()
     def test_packet_choice_rejected_before_hardware_actions(self):
         with patch.dict(s.os.environ,{'NDS4MISTER_PACKET_NC':'invalid'}):
             with self.assertRaisesRegex(RuntimeError,'must be 0 or 1'):s.preflight()
