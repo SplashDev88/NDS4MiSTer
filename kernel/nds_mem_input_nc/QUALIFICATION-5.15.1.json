@@ -1,0 +1,16 @@
+{
+  "status": "TESTER_REPORTED_WORKING_ACCEPTED_FOR_V109",
+  "recorded_utc": "2026-12-08T04:24:56.464893+00:00",
+  "report_source": "User relayed the private beta test result in this conversation",
+  "feedback": "Works great.",
+  "promotion_instruction": "Ok lets roll this into the baseline for 1.0.9.",
+  "kernel": "5.15.1-MiSTer",
+  "tested_archive": "NDS4MiSTer_Old_Kernel_Private_Beta1.zip",
+  "tested_archive_sha256": "10d351db05b59924e5291bf4cb079ca5f62edfc6c6698faa6c48ac9ce146e3c6",
+  "tested_source_revision": "e8f67946f617a5bd5c4f52faa5cbf0bf6d2b85b1",
+  "module_sha256": "6bf1ab1f751d1bb365b5fd15f7cc7c19bb755b7e45a808bfeecde2f2e4250eef",
+  "packet_nc_enabled": true,
+  "validation_scope": "Working private beta reported by user; exact games, timing measurements and instrumented kernel permission/lifetime logs were not supplied.",
+  "independently_instrumented_hardware_test": false,
+  "accepted_for_release_baseline": "v1.0.9"
+}

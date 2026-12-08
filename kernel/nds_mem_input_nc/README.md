@@ -19,9 +19,12 @@ same C source. `build-release-5.15.sh` uses the pinned 5.15 kernel and GCC archi
 listed there, and `../nds_mem_wc/config-5.15.1-MiSTer`. Use the same container
 layout as the 6.18 build. Two clean builds produced identical module bytes;
 the prepared config matches the saved config exactly. All six module imports
-are exported by the pinned kernel source. Physical 5.15 loading, protection,
-unloading and gameplay tests are still pending; a matching build alone does
-not establish hardware qualification.
+are exported by the pinned kernel source. The private 5.15 compatibility beta
+was subsequently reported working and accepted for the v1.0.9 baseline.
+`QUALIFICATION-5.15.1.json` records the exact tested archive and user feedback.
+Detailed kernel protection/lifetime logs and performance measurements were not
+supplied with that report. The build provenance retains its original build-time
+validation status.
 
 The renderer and direct supervisor default to `NDS4MISTER_PACKET_NC=0`. The
 normal public NDS launcher selects 1; setting the variable to 0 before launching
