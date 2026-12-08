@@ -1445,6 +1445,7 @@ private:
             integral_texture_spans_ || raster_only_integral_texture_spans_);
         nds_->GPU.GPU3D.SetPositionalDamageProbeEligible(dawn_damage_probe_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansWithoutAA(sprite_spans_without_aa_);
+        nds_->GPU.GPU3D.SetSpriteTilesWithoutAA(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
         nds_->GPU.GPU3D.SetCompareSubmittedPolygons(lunar_knights_);

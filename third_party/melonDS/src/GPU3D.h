@@ -173,6 +173,14 @@ public:
     {
         UseIntegralTextureSpans = enabled;
     }
+    void SetSpriteTilesWithoutAA(bool enabled) noexcept
+    {
+        UseSpriteTilesWithoutAA = enabled;
+    }
+    bool SpriteTilesForFrame(u32 displayControl) const noexcept
+    {
+        return UseIntegralTextureSpans || (UseSpriteTilesWithoutAA && !(displayControl & (1u << 4)));
+    }
     bool IntegralTextureSpansEnabled() const noexcept
     {
         return UseIntegralTextureSpans;
@@ -447,6 +455,7 @@ public:
     bool ExternalGeometryDiscardTainted = false;
     bool HighResolutionCoordinatesEnabled = true;
     bool UseIntegralTextureSpans = false;
+    bool UseSpriteTilesWithoutAA = false;
     bool PositionalDamageProbeEligible = false;
     bool UseSpriteRasterSpans = false;
     bool UseSpriteRasterSpansWithoutAA = false;

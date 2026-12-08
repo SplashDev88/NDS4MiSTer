@@ -1434,7 +1434,7 @@ void SoftRenderer3D::SetupPolygon(
             const s32 height = ybot - ytop;
             const s32 deltaT = static_cast<s32>(bl[1]) - tl[1];
             if (pixelState.PreparedRectangle && constantDepth &&
-                GPU3D.IntegralTextureSpansEnabled() && (translucentSprite || rp->XR - rp->XL == 16) &&
+                UseSpriteTiles && (translucentSprite || rp->XR - rp->XL == 16) &&
                 !pixelState.TextureWrapFlags &&
                 (pixelState.TextureFormat == 3 || pixelState.TextureFormat == 4) &&
                 GPU3D.RenderAlphaRef < 31 && tl[0] == bl[0] &&
@@ -3747,7 +3747,7 @@ void SoftRenderer3D::RenderPreparedRectangleScanline(
 #if defined(__ARM_NEON)
     const s32 tileWidth = xend - xstart;
     const bool eightPixelTile = tileWidth == 8 && GPU3D.RowDepthRectanglesEnabled();
-    const bool sixteenPixelTile = tileWidth == 16 && GPU3D.IntegralTextureSpansEnabled();
+    const bool sixteenPixelTile = tileWidth == 16 && UseSpriteTiles;
     if ((eightPixelTile || sixteenPixelTile) &&
         x == xstart && end == xend && !antialias && !LowerLayerBufferSize &&
         !state.TextureWrapFlags && (state.TextureFormat == 3 || state.TextureFormat == 4) &&
@@ -5428,8 +5428,9 @@ int SoftRenderer3D::SetupRenderPolygons(Polygon** polygons, int npolys, bool cle
     UseScanlinePolygonLists = j > ScheduledPolygonThreshold;
 #if defined(__ARM_NEON)
     FrontOverlay = nullptr;
-    if (UseScanlinePolygonLists && !LowerLayerBufferSize && GPU3D.IntegralTextureSpansEnabled())
-        PrepareTileRuns(j, clearedFrame && FullFrameCompletion && !(EffectiveDispCnt & (1u << 14)));
+    if (UseScanlinePolygonLists && !LowerLayerBufferSize && UseSpriteTiles)
+        PrepareTileRuns(j, GPU3D.IntegralTextureSpansEnabled() && clearedFrame &&
+                        FullFrameCompletion && !(EffectiveDispCnt & (1u << 14)));
 #endif
     const u32 polygonScanlines =
         (UseScanlinePolygonLists || Parent.StageProfileEnabled) ?
@@ -6935,6 +6936,7 @@ void SoftRenderer3D::RenderFrame()
     const bool previousQuarter = Quarter;
     const bool previousTiny = Tiny;
     UseSpriteRasterSpans = GPU3D.SpriteRasterSpansForFrame(nextDispCnt);
+    UseSpriteTiles = GPU3D.SpriteTilesForFrame(nextDispCnt);
     const bool effectsChanged = nextDispCnt != EffectiveDispCnt;
     EffectiveDispCnt = nextDispCnt;
     UpdateAlternateRows();
