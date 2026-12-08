@@ -901,6 +901,7 @@ public:
     void configure_pinball_2d(bool enabled) { pinball_2d_ = enabled; }
 
     void configure_draw_position_reuse(bool enabled) { draw_position_reuse_ = enabled; }
+    void configure_sprite_spans_without_aa(bool enabled) { sprite_spans_without_aa_ = matched_display_test_ && enabled; }
     void configure_dawn_damage_probe(bool enabled) { dawn_damage_probe_ = enabled; }
 
     void configure_radiant_capture(bool enabled) { radiant_capture_ = enabled; }
@@ -1443,6 +1444,7 @@ private:
         nds_->GPU.GPU3D.SetIntegralTextureSpansEnabled(
             integral_texture_spans_ || raster_only_integral_texture_spans_);
         nds_->GPU.GPU3D.SetPositionalDamageProbeEligible(dawn_damage_probe_);
+        nds_->GPU.GPU3D.SetSpriteRasterSpansWithoutAA(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
         nds_->GPU.GPU3D.SetCompareSubmittedPolygons(lunar_knights_);
@@ -6274,6 +6276,7 @@ private:
     bool matched_recovery_skip_enabled_ = false;
     bool integral_texture_spans_ = false;
     bool dawn_damage_probe_ = false;
+    bool sprite_spans_without_aa_ = false;
 #ifdef NDS4MISTER_GEOMETRY_REPEAT_OBSERVER
     nds4mister::replay::GeometrySubmissionObserver geometry_observer_;
     void dump_geometry_observer() const {
@@ -12534,6 +12537,7 @@ try {
             bool nsmb_recovery = false;
             bool integral_texture_spans = false;
             bool sprite_raster_spans = false;
+            bool sprite_spans_without_aa = false;
             bool raster_only_sprite_spans = false;
             bool raster_only_integral_texture_spans = false;
             bool regional_vram_replay = false;
@@ -12628,6 +12632,10 @@ try {
                     selected, std::getenv("NDS4MISTER_MKDS_B_BATCH"),
                     std::getenv("NDS4MISTER_MKDS_B_BATCH_REGIONS"));
                 opaque_3d_seed = dawn_renderer || nds4mister::replay::dawn_opaque_3d_seed_profile(selected);
+                static constexpr nds4mister::replay::GameQueryIdentity sprite_no_aa_games[] = {
+                    {{{'C','E','Y','E'}}, 0, 0x51e6c2dcu},
+                };
+                sprite_spans_without_aa = nds4mister::replay::matches_game_cartridge(selected, sprite_no_aa_games);
                 raster_only_sprite_spans = nds4mister::replay::ffta2_raster_only_profile(selected) ||
                     nds4mister::replay::dawn_regional_raster_only_profile(selected) ||
                     nds4mister::replay::umk3_sprite_raster_profile(selected) ||
@@ -12673,6 +12681,7 @@ try {
                     << " recovery_skip=" << nsmb_recovery
                     << " integral_texture_spans=" << integral_texture_spans
                     << " sprite_raster_spans=" << sprite_raster_spans
+                    << " sprite_spans_without_aa=" << sprite_spans_without_aa
                     << " raster_only_sprite_spans=" << raster_only_sprite_spans
                     << " raster_only_integral_texture_spans=" << raster_only_integral_texture_spans
                     << " regional_vram_replay=" << regional_vram_replay
@@ -12760,6 +12769,7 @@ try {
 #endif
             candidate->configure_radiant_capture(radiant_capture);
             candidate->configure_golden_sun_display(golden_sun_display);
+            candidate->configure_sprite_spans_without_aa(sprite_spans_without_aa);
             candidate->configure_dawn_damage_probe(dawn_damage_probe);
             fpga3d::ffiiiIndexedTextures = ffiii_display;
             fpga3d::antliaIndexedTextures = strange_journey_profile;

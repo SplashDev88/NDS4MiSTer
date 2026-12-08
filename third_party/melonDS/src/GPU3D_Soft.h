@@ -2918,6 +2918,7 @@ private:
     bool SolidSpans = false;
     bool ApproximateFactors = false;
     bool NeutralWhite = false;
+    bool UseSpriteRasterSpans = false;
     int NeutralWhiteOverride = -1;
     int ApproximateFactorsOverride = -1;
 #if defined(__ARM_NEON)

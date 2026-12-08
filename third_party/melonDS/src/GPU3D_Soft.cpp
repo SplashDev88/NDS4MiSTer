@@ -1268,7 +1268,7 @@ void SoftRenderer3D::SetupPolygon(
 
     s32 firstX = 0, lastX = 0;
     bool verticalQuad = false;
-    if (GPU3D.SpriteRasterSpansEnabled() && nverts == 4 && vtop == 0 &&
+    if (UseSpriteRasterSpans && nverts == 4 && vtop == 0 &&
         (vbot == 1 || vbot == 2) && ytop < ybot)
     {
         const auto* const* v = polygon->Vertices;
@@ -1364,7 +1364,7 @@ void SoftRenderer3D::SetupPolygon(
 #else
     constexpr bool translucentSprite = false;
 #endif
-    if (GPU3D.SpriteRasterSpansEnabled() && nverts == 4 &&
+    if (UseSpriteRasterSpans && nverts == 4 &&
         ytop < ybot && rp->XL < rp->XR &&
         pixelState.CachedModulate && (pixelState.PolyAlpha == 31 || translucentSprite) &&
         pixelState.ConstantVertexColor &&
@@ -1473,7 +1473,7 @@ void SoftRenderer3D::SetupPolygon(
     // translucent. Prove its actual corners, depth and equal RGB channels;
     // a bounding box alone would also accept crossed or slanted quads.
     // Alpha blending guarantees filled edges for this translucent path.
-    if (GPU3D.SpriteRasterSpansEnabled() && nverts == 4 &&
+    if (UseSpriteRasterSpans && nverts == 4 &&
         ytop < ybot && rp->XR - rp->XL > 1 &&
         !pixelState.TextureEnabled && pixelState.BlendMode == 0 &&
         pixelState.PolyAlpha > 0 && pixelState.PolyAlpha < 31 &&
@@ -2073,7 +2073,7 @@ SoftRenderer3D::RenderCachedModulateInteriorSpan(
     switch (rp->PixelState.TextureWrapFlags)
     {
     case 0x0u:
-        if (neutralOpaque && GPU3D.SpriteRasterSpansEnabled())
+        if (neutralOpaque && UseSpriteRasterSpans)
             RenderCachedModulateIntegralTextureDispatch<0x0u>(
                 rp, y, firstX, endX, interpX, spanDepth, spanAttributes,
                 packedSpanColor, constantSpanDepth);
@@ -2097,7 +2097,7 @@ SoftRenderer3D::RenderCachedModulateInteriorSpan(
                 rp, y, firstX, endX, interpX, spanDepth, spanAttributes);
         return;
     case 0x3u:
-        if (neutralOpaque && GPU3D.SpriteRasterSpansEnabled())
+        if (neutralOpaque && UseSpriteRasterSpans)
             RenderCachedModulateIntegralTextureDispatch<0x3u>(
                 rp, y, firstX, endX, interpX, spanDepth, spanAttributes,
                 packedSpanColor, constantSpanDepth);
@@ -2121,7 +2121,7 @@ SoftRenderer3D::RenderCachedModulateInteriorSpan(
                 rp, y, firstX, endX, interpX, spanDepth, spanAttributes);
         return;
     default:
-        if (neutralOpaque && GPU3D.SpriteRasterSpansEnabled())
+        if (neutralOpaque && UseSpriteRasterSpans)
             RenderCachedModulateIntegralTextureDispatch<0xFFu>(
                 rp, y, firstX, endX, interpX, spanDepth, spanAttributes,
                 packedSpanColor, constantSpanDepth);
@@ -4740,7 +4740,7 @@ void SoftRenderer3D::RenderScanline(
 
     const s32 lowerStart = ParallelRasterSplitLine_.load(std::memory_order_relaxed);
     const bool useOriginalBelow = polygonList == ParallelPolygonList.get() &&
-        lowerStart > 0 && GPU3D.SpriteRasterSpansEnabled() &&
+        lowerStart > 0 && UseSpriteRasterSpans &&
         !ParallelRasterBandQueueFrame_.load(std::memory_order_relaxed) &&
         !ParallelRasterXPartitionFrame_.load(std::memory_order_relaxed);
     for (int word = 0; word < ActivePolygonMaskWords; word++)
@@ -5693,7 +5693,7 @@ void SoftRenderer3D::PrepareParallelRasterBand(
     int npolys, s32 firstLine, bool preserveShadowState)
 {
     const bool copyVisibleRanges = UseScanlinePolygonLists && firstLine > 0 &&
-        !preserveShadowState && GPU3D.SpriteRasterSpansEnabled() &&
+        !preserveShadowState && UseSpriteRasterSpans &&
         !ParallelRasterBandQueueFrame_.load(std::memory_order_relaxed);
     if (copyVisibleRanges)
     {
@@ -6321,7 +6321,7 @@ void SoftRenderer3D::RenderPolygonsDualCore(
     // hysteresis. The delayed-worker oracle bypasses the production warm-up.
     // The verified Castlevania profile uses completion-based adaptive splitting.
     // Other games retain the established four-band policy and hysteresis.
-    const bool castlevaniaProfile = GPU3D.SpriteRasterSpansEnabled();
+    const bool castlevaniaProfile = UseSpriteRasterSpans;
     RasterBalance.SetCastlevaniaProfile(castlevaniaProfile);
     const bool queuedRaster = RasterBandQueue && !castlevaniaProfile;
     const bool bandQueueHeavy = queuedRaster &&
@@ -6934,6 +6934,7 @@ void SoftRenderer3D::RenderFrame()
     const bool previousAlternateRows = AlternateRows;
     const bool previousQuarter = Quarter;
     const bool previousTiny = Tiny;
+    UseSpriteRasterSpans = GPU3D.SpriteRasterSpansForFrame(nextDispCnt);
     const bool effectsChanged = nextDispCnt != EffectiveDispCnt;
     EffectiveDispCnt = nextDispCnt;
     UpdateAlternateRows();

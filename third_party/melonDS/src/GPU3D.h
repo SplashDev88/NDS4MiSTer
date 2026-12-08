@@ -248,6 +248,16 @@ public:
         return UseIntegralTextureSpans || UseSpriteRasterSpans;
     }
 
+    void SetSpriteRasterSpansWithoutAA(bool enabled) noexcept
+    {
+        UseSpriteRasterSpansWithoutAA = enabled;
+    }
+
+    bool SpriteRasterSpansForFrame(u32 displayControl) const noexcept
+    {
+        return SpriteRasterSpansEnabled() || (UseSpriteRasterSpansWithoutAA && !(displayControl & (1u << 4)));
+    }
+
     // Native-resolution software rendering consumes FinalPosition only.
     // OpenGL/compute renderers additionally consume HiresPosition.
     void SetHighResolutionCoordinatesEnabled(bool enabled) noexcept
@@ -439,6 +449,7 @@ public:
     bool UseIntegralTextureSpans = false;
     bool PositionalDamageProbeEligible = false;
     bool UseSpriteRasterSpans = false;
+    bool UseSpriteRasterSpansWithoutAA = false;
     bool UseTextureRangeHashReuse = false;
     bool UseCompressedPaletteRange = false;
     bool UseTextureOpacity = false;
