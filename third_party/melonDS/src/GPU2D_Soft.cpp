@@ -719,6 +719,44 @@ void SoftRenderer2D::DrawPixel(u32* dst, u16 color, u32 flag)
 
 void SoftRenderer2D::DrawBG_3D()
 {
+#if defined(__ARM_NEON)
+    if (GPU2D.Vector3DLayerEnabled())
+    {
+        // Move the old top pixel down only when both the 3D alpha and
+        // the window allow the 3D layer. Keep both layers intact elsewhere.
+        const uint32x4_t tag = vdupq_n_u32(0x40000000);
+        for (int i = 0; i < 256; i += 8)
+        {
+            const uint32x4_t a = vld1q_u32(Parent.Output3D + i);
+            const uint32x4_t b = vld1q_u32(Parent.Output3D + i + 4);
+            const uint16x8_t high = vcombine_u16(vshrn_n_u32(a, 16), vshrn_n_u32(b, 16));
+            const uint8x8_t alpha = vcgt_u8(vshrn_n_u16(high, 8), vdup_n_u8(0));
+            const uint8x8_t window = vtst_u8(vld1_u8(WindowMask + i), vdup_n_u8(1));
+            const uint8x8_t mask = vand_u8(alpha, window);
+            const uint64_t bits = vget_lane_u64(vreinterpret_u64_u8(mask), 0);
+            if (!bits) continue;
+
+            const uint32x4_t top0 = vld1q_u32(BGOBJLine + i);
+            const uint32x4_t top1 = vld1q_u32(BGOBJLine + i + 4);
+            if (bits == UINT64_MAX)
+            {
+                vst1q_u32(BGOBJLine + i + 256, top0);
+                vst1q_u32(BGOBJLine + i + 260, top1);
+                vst1q_u32(BGOBJLine + i, vorrq_u32(a, tag));
+                vst1q_u32(BGOBJLine + i + 4, vorrq_u32(b, tag));
+                continue;
+            }
+            const int16x8_t wide = vmovl_s8(vreinterpret_s8_u8(mask));
+            const uint32x4_t m0 = vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(wide)));
+            const uint32x4_t m1 = vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(wide)));
+            vst1q_u32(BGOBJLine + i + 256, vbslq_u32(m0, top0, vld1q_u32(BGOBJLine + i + 256)));
+            vst1q_u32(BGOBJLine + i + 260, vbslq_u32(m1, top1, vld1q_u32(BGOBJLine + i + 260)));
+            vst1q_u32(BGOBJLine + i, vbslq_u32(m0, vorrq_u32(a, tag), top0));
+            vst1q_u32(BGOBJLine + i + 4, vbslq_u32(m1, vorrq_u32(b, tag), top1));
+        }
+        return;
+    }
+#endif
     for (int i = 0; i < 256; i++)
     {
         u32 c = Parent.Output3D[i];

@@ -1433,6 +1433,8 @@ private:
         nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(golden_sun_display_ || strange_journey_profile_);
         nds_->GPU.GPU3D.SetApproximateFactorsEnabled(
             approximate_factors_ || cop_street_renderer_, approximate_factors_);
+        // The Aliens cartridge profile also benefits from vector BG0 composition.
+        nds_->GPU.GPU2D_A.SetVector3DLayerEnabled(sprite_spans_without_aa_);
         nds_->GPU.GPU2D_A.SetOpaque3DSeedEnabled(opaque_3d_seed_);
         nds_->GPU.GPU2D_A.SetZeroBrightnessEnabled(zero_brightness_);
         nds_->GPU.GPU2D_B.SetZeroBrightnessEnabled(zero_brightness_);
