@@ -1543,8 +1543,8 @@ class Host {
     osd_row_valid.fill(false);
     configureMenuGlyphs();
     frame.setTitle("Loading", 8);
-    const auto rows = loadingRows(name, 0);
-    for (int row = 0; row < 8; ++row) line(row, rows[row]);
+    const auto rows = renderLoadingFrame(frame, name, 0);
+    for (int row = 0; row < 8; ++row) writeRow(row, rows[row]);
     loading_progress = 0;
     osd(true, true);
   }

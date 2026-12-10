@@ -164,8 +164,8 @@ int main(int argc, char **argv) {
     for (int r = 0; r < 16; ++r) rows.push_back(frame.renderRow(r, view.rows[r], view.selected[r], 0, view.markers[r]));
     preview(std::string(argv[1]) + "-picker.ppm", rows);
     rows.clear(); frame.setTitle("Loading", 8);
-    auto loading = loadingRows("Final Fantasy Tactics A2.nds", 84);
-    for (int r = 0; r < 8; ++r) rows.push_back(frame.renderRow(r, loading[r]));
+    auto loading = renderLoadingFrame(frame, "Final Fantasy Tactics A2.nds", 84);
+    for (int r = 0; r < 8; ++r) rows.push_back(loading[r]);
     preview(std::string(argv[1]) + "-loading.ppm", rows);
     rows.clear(); frame.setTitle("NDS");
     for (int r = 0; r < 16; ++r) rows.push_back(frame.renderRow(r));

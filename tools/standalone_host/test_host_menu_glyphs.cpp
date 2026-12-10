@@ -149,9 +149,9 @@ struct HostTest {
     assert(host.osd_rows[0] == compact.renderRow(0, " Load *.NDS", true));
     host.beginLoading("Oo 100%.nds");
     expected.setTitle("Loading", 8);
-    const auto loading = loadingRows("Oo 100%.nds", 0);
+    const auto loading = renderLoadingFrame(expected, "Oo 100%.nds", 0);
     for (unsigned row = 0; row < 8; ++row)
-      assert(host.osd_rows[row] == expected.renderRow(row, loading[row]));
+      assert(host.osd_rows[row] == loading[row]);
     host.status = REQUIRED_STATUS;
     host.draw();
     normal.setTitle("NDS");

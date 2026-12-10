@@ -105,6 +105,21 @@ inline std::array<std::string, 8> loadingRows(const std::string &name, int progr
   rows[4] = loadingBar(progress);
   return rows;
 }
+inline std::array<nds_osd::Row, 8> renderLoadingFrame(
+    const nds_osd::Frame &frame, const std::string &name, int progress) {
+  const auto text = loadingRows(name, progress);
+  std::array<nds_osd::Row, 8> rows{};
+  for (unsigned row = 0; row < rows.size(); ++row)
+    rows[row] = frame.renderRow(row, text[row]);
+  // Lift only the filename one pixel to leave a gap above the progress bar.
+  // Carry its top pixels into the empty row above instead of clipping them;
+  // the vertical title stripe and progress-bar pixels keep their positions.
+  for (std::size_t x = nds_osd::title_width; x < nds_osd::row_bytes; ++x) {
+    rows[2][x] |= uint8_t(rows[3][x] << 7);
+    rows[3][x] >>= 1;
+  }
+  return rows;
+}
 // Main menu.cpp helpstate and osd.cpp ScrollReset/ScrollText: advance one
 // animation step per poll, including after a delayed poll. Do not catch up
 // by jumping pixels. Exit remains visible until the ten-second idle timeout.
