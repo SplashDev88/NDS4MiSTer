@@ -3891,17 +3891,18 @@ void GPU3D::Write32(u32 addr, u32 val) noexcept
 }
 
 
-// A column-ordered rectangle crossing one plane emits one vertex per input
-// corner, in the same order. Its neighbor across X is i^3; across Y it is i^1.
-template<int axis, int side>
-static void ClipUnitRectangleEdge(const Vertex* input, Vertex (&output)[4])
+// A rectangle crossing one plane emits one vertex per input corner. The
+// neighbor on the clipped edge depends on which direction the quad is wound.
+template<s32 w, bool horizontalFirst, int axis, int side>
+static void ClipRectangleEdge(const Vertex* input, Vertex (&output)[4])
 {
+    constexpr unsigned adjacent = (axis == 0) == horizontalFirst ? 1 : 3;
     for (unsigned i = 0; i < 4; ++i)
     {
         output[i] = input[i];
         const s32 coordinate = input[i].Position[axis];
-        if (side > 0 ? coordinate > 4096 : coordinate < -4096)
-            ClipSegment<axis, side, true>(&output[i], &input[i], &input[i ^ (axis == 0 ? 3 : 1)]);
+        if (side > 0 ? coordinate > w : coordinate < -w)
+            ClipSegment<axis, side, true>(&output[i], &input[i], &input[i ^ adjacent]);
     }
 }
 
@@ -3939,13 +3940,24 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
         return false;
 
     const bool crossesEdge = left < -w || right > w || bottom < -w || top > w;
+    const bool whollyOutside = horizontalFirst && (right < -w || left > w || top < -w || bottom > w);
     if (crossesEdge)
     {
-        if constexpr (w != 4096) return false;
-        // Keep far-offscreen, degenerate, and multi-edge cases in the full clipper.
-        if (int(left < -w) + int(right > w) + int(bottom < -w) + int(top > w) != 1 ||
-            right <= -w || left >= w || bottom >= w || top <= -w ||
-            left < -32768 || right > 32767 || bottom < -32768 || top > 32767)
+        if constexpr (horizontalFirst)
+        {
+            // Preserve the full clipper's signed arithmetic for extreme coordinates.
+            if (left < -2*w || right > 2*w || bottom < -2*w || top > 2*w)
+                return false;
+        }
+        else if constexpr (w != 4096)
+            return false;
+        else if (left < -32768 || right > 32767 || bottom < -32768 || top > 32767)
+            return false;
+
+        // Boundary-only intersections can emit repeated vertices. Leave those
+        // and multi-plane intersections to the full clipper.
+        if (!whollyOutside && (int(left < -w) + int(right > w) + int(bottom < -w) + int(top > w) != 1 ||
+            right <= -w || left >= w || bottom >= w || top <= -w))
             return false;
     }
 
@@ -3961,6 +3973,16 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
         }
     }
 
+    if (whollyOutside)
+    {
+        // All four vertices have the checked W and are outside the same plane.
+        PolygonPipeline = 8;
+        VertexSlotCounter = 1;
+        VertexSlotsFree = 0b11110;
+        LastStripPolygon = nullptr;
+        return true;
+    }
+
     constexpr auto projectX = [](s32 x) { return (x + w) / (w / 128); };
     constexpr auto projectY = [](s32 y) {
         if constexpr (w == 4096) return ((w - y) * 3) >> 7;
@@ -3972,18 +3994,21 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
         return false;
 
     Vertex clipped[4];
-    if constexpr (w == 4096)
+    if constexpr (w == 4096 || horizontalFirst)
     {
         if (crossesEdge)
         {
-            // Z clipping normally normalizes color before either X or Y clipping.
-            for (unsigned i = 0; i < 4; ++i)
-                if ((v[i].Color[0] & v[i].Color[1] & v[i].Color[2] & 0xFFF) != 0xFFF)
-                    return false;
-            if (left < -w)       ClipUnitRectangleEdge<0, -1>(v, clipped);
-            else if (right > w)  ClipUnitRectangleEdge<0,  1>(v, clipped);
-            else if (bottom < -w) ClipUnitRectangleEdge<1, -1>(v, clipped);
-            else                 ClipUnitRectangleEdge<1,  1>(v, clipped);
+            if constexpr (w == 4096)
+            {
+                // Z clipping normally normalizes color before X or Y clipping.
+                for (unsigned i = 0; i < 4; ++i)
+                    if ((v[i].Color[0] & v[i].Color[1] & v[i].Color[2] & 0xFFF) != 0xFFF)
+                        return false;
+            }
+            if (left < -w)        ClipRectangleEdge<w, horizontalFirst, 0, -1>(v, clipped);
+            else if (right > w)   ClipRectangleEdge<w, horizontalFirst, 0,  1>(v, clipped);
+            else if (bottom < -w) ClipRectangleEdge<w, horizontalFirst, 1, -1>(v, clipped);
+            else                  ClipRectangleEdge<w, horizontalFirst, 1,  1>(v, clipped);
             v = clipped;
         }
     }
