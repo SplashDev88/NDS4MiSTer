@@ -865,6 +865,7 @@ public:
 
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_lunar_knights(bool enabled) { lunar_knights_ = enabled; }
+    void configure_summon_hud(bool enabled) { summon_hud_ = enabled; }
     void configure_linear_color_spans(bool enabled) { linear_color_spans_ = enabled; }
     void configure_occluded_spans(bool enabled) { occluded_spans_ = enabled; }
     void configure_strange_journey(bool enabled) { strange_journey_profile_ = enabled; }
@@ -1497,11 +1498,11 @@ private:
                 pipeline_profile_enabled_, FullFrame3D,
                 arm_video_engine_b_only_, engine_b_pixels_enabled_,
                 matched_display_test_, matched_engine_a_only_};
-            settings.PreparedSpriteLineReuse = integral_texture_spans_ ||
+            settings.PreparedSpriteLineReuse = summon_hud_ || integral_texture_spans_ ||
                 (lighting_result_reuse_ && raster_only_integral_texture_spans_);
             settings.Pinball2DCache = pinball_2d_;
             settings.TrustedPaletteRevisions = matched_display_test_ &&
-                (integral_texture_spans_ || raster_only_integral_texture_spans_);
+                (summon_hud_ || integral_texture_spans_ || raster_only_integral_texture_spans_);
             // Only reuse the already completed current 3D row. The legacy
             // full-video lookahead remains disabled in matched mode.
             settings.PairedACache = matched_display_test_ &&
@@ -6266,6 +6267,7 @@ private:
     bool strange_journey_profile_ = false;
     bool occluded_spans_ = false;
     bool linear_color_spans_ = false;
+    bool summon_hud_ = false;
     bool lunar_knights_ = false;
     bool row_depth_rectangles_ = false;
     bool cop_street_renderer_ = false;
@@ -12582,6 +12584,7 @@ try {
             bool draw_position_reuse = false;
             bool dawn_damage_probe = false;
             bool pinball_2d = false;
+            bool summon_hud = false;
             bool strange_journey_profile = false;
             bool occluded_spans = false;
             bool linear_color_spans = false;
@@ -12611,6 +12614,10 @@ try {
                     selected, nds4mister::replay::LunarKnightsCartridges);
                 row_depth_rectangles = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::BowserRectangleCartridges);
+                static constexpr nds4mister::replay::GameQueryIdentity SummonNightCartridges[] = {
+                    {{{'A','S','7','E'}}, 0, 0x9b7a9d2bu},
+                };
+                const bool summon_field = nds4mister::replay::matches_game_cartridge(selected, SummonNightCartridges);
                 const bool dawn_renderer = nds4mister::replay::castlevania_sibling_render_profile(selected) ||
                     nds4mister::replay::dawn_renderer_port_profile(selected);
                 lighting_result_reuse = dawn_renderer ||
@@ -12686,7 +12693,10 @@ try {
                     nds4mister::replay::matches_game_cartridge(selected, OccludedSpanCartridges);
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
-                if (golden_sun_display || pinball_2d) regional_vram_replay = true;
+                // The HUD rewrites its background banks while the player moves.
+                // Preserve cached rows only when their mapped bytes and sprite inputs match.
+                summon_hud = summon_field;
+                if (golden_sun_display || pinball_2d || summon_hud) regional_vram_replay = true;
                 nino_renderer = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::NiNoKuniRendererCartridges);
                 radiant_capture = nds4mister::replay::matches_game_cartridge(
@@ -12815,6 +12825,7 @@ try {
             candidate->configure_strange_journey(strange_journey_profile);
             candidate->configure_occluded_spans(occluded_spans);
             candidate->configure_linear_color_spans(linear_color_spans);
+            candidate->configure_summon_hud(summon_hud);
             candidate->configure_lunar_knights(lunar_knights);
             candidate->configure_row_depth_rectangles(row_depth_rectangles);
             candidate->configure_cop_street_renderer(cop_street_renderer);
