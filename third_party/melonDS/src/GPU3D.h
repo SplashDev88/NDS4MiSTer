@@ -173,6 +173,7 @@ public:
     {
         UseIntegralTextureSpans = enabled;
     }
+    void SetHorizontalFirstQuadsEnabled(bool enabled) noexcept { UseHorizontalFirstQuads = enabled; }
     void SetCoveredSpriteTiles(bool enabled) noexcept { UseCoveredSpriteTiles = enabled; }
     bool CoveredSpriteTilesEnabled() const noexcept { return UseCoveredSpriteTiles; }
     void SetSpriteTilesWithoutAA(bool enabled) noexcept
@@ -327,7 +328,7 @@ private:
     void NextVertexSlot() noexcept;
     void StallPolygonPipeline(s32 delay, s32 nonstalldelay) noexcept;
     void SubmitPolygon() noexcept;
-    template<s32 W>
+    template<s32 W, bool horizontalFirst = false>
     bool TrySubmitOrthographicQuad() noexcept;
     void SubmitVertex() noexcept;
     void CalculateLighting() noexcept;
@@ -460,6 +461,7 @@ public:
     bool HighResolutionCoordinatesEnabled = true;
     bool UseIntegralTextureSpans = false;
     bool UseSpriteTilesWithoutAA = false;
+    bool UseHorizontalFirstQuads = false;
     bool UseCoveredSpriteTiles = false;
     bool PositionalDamageProbeEligible = false;
     bool UseSpriteRasterSpans = false;

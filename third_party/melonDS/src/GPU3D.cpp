@@ -1156,6 +1156,9 @@ void GPU3D::SubmitPolygon() noexcept
     if (UseLightingResultReuse && PolygonMode == 1 && TrySubmitOrthographicQuad<4096>())
         return;
 
+    if (UseHorizontalFirstQuads && PolygonMode == 1 && TrySubmitOrthographicQuad<1 << 22, true>())
+        return;
+
     Vertex clippedvertices[10];
     Vertex* reusedvertices[2];
     int clipstart = 0;
@@ -3902,12 +3905,13 @@ static void ClipUnitRectangleEdge(const Vertex* input, Vertex (&output)[4])
     }
 }
 
-// NSMB's castle and Dawn's sprites submit column-ordered rectangles with
-// a fixed W. A full-screen viewport makes both projected axes separable.
-template<s32 w>
+// These games submit axis-aligned quads at fixed W. Aliens supplies the
+// top edge first, while NSMB and Dawn supply the left edge first.
+template<s32 w, bool horizontalFirst>
 bool GPU3D::TrySubmitOrthographicQuad() noexcept
 {
     static_assert(w == 4096 || w == (1 << 22));
+    static_assert(!horizontalFirst || w == (1 << 22));
     constexpr s32 white = 0x1FFFF;
     const u32 format = (TexParam >> 26) & 7;
     if constexpr (w == 4096)
@@ -3926,9 +3930,11 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
 
     const Vertex* v = TempVertexBuffer;
     const s32 left = v[0].Position[0], right = v[2].Position[0];
-    const s32 top = v[0].Position[1], bottom = v[1].Position[1];
-    if (left != v[1].Position[0] || right != v[3].Position[0] ||
-        top != v[3].Position[1] || bottom != v[2].Position[1] ||
+    constexpr unsigned bottomLeft = horizontalFirst ? 3 : 1;
+    constexpr unsigned topRight = horizontalFirst ? 1 : 3;
+    const s32 top = v[0].Position[1], bottom = v[2].Position[1];
+    if (left != v[bottomLeft].Position[0] || right != v[topRight].Position[0] ||
+        top != v[topRight].Position[1] || bottom != v[bottomLeft].Position[1] ||
         left >= right || bottom >= top)
         return false;
 
@@ -3989,7 +3995,7 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
     poly.TexPalette = TexPalette;
     poly.Degenerate = false;
     poly.Type = 0;
-    poly.FacingView = true;
+    poly.FacingView = !horizontalFirst;
     poly.Translucent = false;
     poly.IsShadowMask = false;
     poly.IsShadow = false;
@@ -4009,8 +4015,8 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
         // The projected position, color and hires coordinates are assigned below.
         static_assert(std::is_standard_layout_v<Vertex> && std::is_trivially_copyable_v<Vertex>);
         memcpy(&out, &v[i], offsetof(Vertex, FinalPosition));
-        const s32 x = i < 2 ? x0 : x1;
-        const s32 y = i == 1 || i == 2 ? y1 : y0;
+        const s32 x = (i == 0 || i == bottomLeft) ? x0 : x1;
+        const s32 y = (i == 2 || i == bottomLeft) ? y1 : y0;
         out.FinalPosition[0] = x;
         out.FinalPosition[1] = y;
         out.HiresPosition[0] = x << 4;
