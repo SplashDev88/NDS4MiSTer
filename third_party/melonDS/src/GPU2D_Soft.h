@@ -151,7 +151,7 @@ private:
 #ifdef NDS4MISTER_OPAQUE3D_SEED_TEST
     u64 Opaque3DSeedHits = 0;
 #endif
-    bool SeedOpaque3DLine();
+    bool SeedOpaque3DLine(u32* directOutput = nullptr);
     void DrawAboveOpaque3D(u32 line);
     bool OmitSolidBackgroundUnderlay = false;
     bool StandardPaletteValid = false, StandardPaletteChecked = false;

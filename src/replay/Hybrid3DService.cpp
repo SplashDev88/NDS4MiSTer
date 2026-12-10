@@ -1437,7 +1437,7 @@ private:
             approximate_factors_ || cop_street_renderer_, approximate_factors_);
         // The Aliens cartridge profile also benefits from vector BG0 composition.
         nds_->GPU.GPU2D_A.SetVector3DLayerEnabled(sprite_spans_without_aa_);
-        nds_->GPU.GPU2D_A.SetOpaque3DSeedEnabled(opaque_3d_seed_ || sprite_spans_without_aa_);
+        nds_->GPU.GPU2D_A.SetOpaque3DSeedEnabled(opaque_3d_seed_ || sprite_spans_without_aa_, sprite_spans_without_aa_);
         nds_->GPU.GPU2D_A.SetZeroBrightnessEnabled(zero_brightness_);
         nds_->GPU.GPU2D_B.SetZeroBrightnessEnabled(zero_brightness_);
         // This service always publishes melonDS's native software output.

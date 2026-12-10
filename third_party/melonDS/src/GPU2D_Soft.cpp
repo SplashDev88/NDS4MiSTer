@@ -481,13 +481,30 @@ void SoftRenderer2D::DrawScanlineBGMode7(u32 line)
 // layer irrelevant to the final pixels. Keep the normal window, mosaic,
 // coherence and sprite preparation; bypass only covered drawing. Diagnostic
 // layer consumers require the original second-layer metadata and stay normal.
-bool SoftRenderer2D::SeedOpaque3DLine()
+bool SoftRenderer2D::SeedOpaque3DLine(u32* directOutput)
 {
     if (GPU2D.Num || !(GPU2D.DispCnt & 8) || !(GPU2D.LayerEnable & 1) ||
         (GPU2D.DispCnt & 0xE000) || GPU.CaptureEnable ||
         ((GPU2D.BlendCnt & 0xC0) && (GPU2D.BlendCnt & 0x3F)) ||
         NDS4MiSTer::Trace2DEnabled() || NDS4MiSTer::CompositeLineEnabled())
         return false;
+    if (directOutput)
+    {
+        // A failed alpha check goes through the normal compositor, which
+        // replaces the entire output before the scanline is published.
+        u32 differences = 0;
+        for (unsigned x = 0; x < 256; ++x)
+        {
+            const u32 pixel = Parent.Output3D[x];
+            differences |= pixel ^ 0x1f000000u;
+            directOutput[x] = pixel | 0x40000000u;
+        }
+        if (differences & 0xff000000u) return false;
+#ifdef NDS4MISTER_OPAQUE3D_SEED_TEST
+        ++Opaque3DSeedHits;
+#endif
+        return true;
+    }
     for (unsigned x = 0; x < 256; x += 2)
     {
         const u32 a = Parent.Output3D[x], b = Parent.Output3D[x+1];
@@ -538,7 +555,9 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
 {
     const bool seedEnabled = Opaque3DSeed < 0 ?
         GPU2D.Opaque3DSeedEnabled() : Opaque3DSeed != 0;
-    const bool opaqueSeeded = seedEnabled && SeedOpaque3DLine();
+    const bool only3D = GPU2D.DirectOpaque3DEnabled() &&
+        !(GPU2D.LayerEnable & 0x0e) && !NumSprites;
+    const bool opaqueSeeded = seedEnabled && SeedOpaque3DLine(only3D ? dst : nullptr);
     if (!opaqueSeeded)
     {
         u64 backdrop;
@@ -579,6 +598,12 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
     OmitSolidBackgroundUnderlay = !(GPU2D.BlendCnt & 0x3F) && !TableCache &&
         !GPU.CaptureEnable && !NDS4MiSTer::Trace2DEnabled() &&
         !NDS4MiSTer::CompositeLineEnabled();
+    if (opaqueSeeded && only3D)
+    {
+        if (Parent.StageProfileEnabled)
+            ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+        return;
+    }
     if (opaqueSeeded) DrawAboveOpaque3D(line);
     else switch (GPU2D.DispCnt & 0x7)
     {

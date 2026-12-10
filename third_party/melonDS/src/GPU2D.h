@@ -44,7 +44,12 @@ public:
     // Session renderer policy, independent of emulated registers/savestates.
     void SetVector3DLayerEnabled(bool enabled) noexcept { UseVector3DLayer = enabled; }
     bool Vector3DLayerEnabled() const noexcept { return UseVector3DLayer; }
-    void SetOpaque3DSeedEnabled(bool enabled) noexcept { UseOpaque3DSeed = enabled; }
+    void SetOpaque3DSeedEnabled(bool enabled, bool directOutput = false) noexcept
+    {
+        UseOpaque3DSeed = enabled;
+        DirectOpaque3D = enabled && directOutput;
+    }
+    bool DirectOpaque3DEnabled() const noexcept { return DirectOpaque3D; }
     bool Opaque3DSeedEnabled() const noexcept { return UseOpaque3DSeed; }
     void SetZeroBrightnessEnabled(bool enabled) noexcept { UseZeroBrightness = enabled; }
     bool ZeroBrightnessEnabled() const noexcept { return UseZeroBrightness; }
@@ -120,6 +125,7 @@ private:
 
     bool UseVector3DLayer = false;
     bool UseOpaque3DSeed = false;
+    bool DirectOpaque3D = false;
     bool UseZeroBrightness = false;
     melonDS::GPU& GPU;
 };
