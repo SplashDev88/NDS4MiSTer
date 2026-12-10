@@ -173,6 +173,8 @@ public:
     {
         UseIntegralTextureSpans = enabled;
     }
+    void SetCoveredSpriteTiles(bool enabled) noexcept { UseCoveredSpriteTiles = enabled; }
+    bool CoveredSpriteTilesEnabled() const noexcept { return UseCoveredSpriteTiles; }
     void SetSpriteTilesWithoutAA(bool enabled) noexcept
     {
         UseSpriteTilesWithoutAA = enabled;
@@ -458,6 +460,7 @@ public:
     bool HighResolutionCoordinatesEnabled = true;
     bool UseIntegralTextureSpans = false;
     bool UseSpriteTilesWithoutAA = false;
+    bool UseCoveredSpriteTiles = false;
     bool PositionalDamageProbeEligible = false;
     bool UseSpriteRasterSpans = false;
     bool UseSpriteRasterSpansWithoutAA = false;

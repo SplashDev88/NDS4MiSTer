@@ -171,6 +171,11 @@ if(NDS4MISTER_USE_MELONDS)
     target_include_directories(nds_solid_span_raster_test PRIVATE src third_party/melonDS/src)
     target_compile_options(nds_solid_span_raster_test PRIVATE -fno-access-control)
     target_link_libraries(nds_solid_span_raster_test PRIVATE core ${CMAKE_DL_LIBS})
+    add_executable(nds_covered_sprite_tiles_test EXCLUDE_FROM_ALL
+        tools/test_covered_sprite_tiles.cpp src/melonds/HeadlessPlatform.cpp)
+    target_include_directories(nds_covered_sprite_tiles_test PRIVATE src third_party/melonDS/src)
+    target_compile_options(nds_covered_sprite_tiles_test PRIVATE -fno-access-control)
+    target_link_libraries(nds_covered_sprite_tiles_test PRIVATE core ${CMAKE_DL_LIBS})
     add_executable(nds_solid_span_snapshot_test EXCLUDE_FROM_ALL
         tools/test_solid_span_snapshot.cpp src/melonds/HeadlessPlatform.cpp)
     target_include_directories(nds_solid_span_snapshot_test PRIVATE src third_party/melonDS/src)

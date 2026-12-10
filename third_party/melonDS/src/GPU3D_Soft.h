@@ -2722,12 +2722,13 @@ private:
     void FinalPassRows(s32 firstLine, s32 endLine, bool antiAliasOnly);
     int SetupRenderPolygons(Polygon** polygons, int npolys, bool clearedFrame = false);
 #if defined(__ARM_NEON)
+    void PrepareCoveredTileRows(int count);
     void PrepareTileRuns(int count, bool findOverlay);
     void PrepareFrontOverlay(int index);
     const Polygon* FrontOverlay = nullptr;
     s32 FrontOverlayRiskFirst = 0, FrontOverlayRiskEnd = 0;
     template<bool FrontFacing, bool Reverse>
-    void DrawTileRun(const RendererPolygon* first, int index, s32 y);
+    void DrawTileRun(const RendererPolygon* first, int index, s32 y, bool fullRow);
 #endif
     u64 RenderScanlineBand(
         s32 firstLine, s32 endLine, RendererPolygon* polygonList,
@@ -2958,6 +2959,7 @@ private:
     struct TileSource {
         const u32* FirstRow;
         s32 RowStride;
+        u32 HiddenRows;
     };
     // Both raster workers read these contiguous descriptors after setup.
     TileSource TileSources[MaxRendererPolygons];

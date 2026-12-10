@@ -3628,6 +3628,77 @@ void SoftRenderer3D::PrepareFrontOverlay(int index)
     FrontOverlayRiskEnd = endRisk;
 }
 
+// Walk submitted polygons backwards. A later opaque tile can hide complete
+// rows of an earlier, farther tile. Keep four rectangles to bound setup cost.
+void SoftRenderer3D::PrepareCoveredTileRows(int count)
+{
+    struct Rect { s32 left, right, top, end, depth; };
+    Rect later[4];
+    int used = 0;
+    for (int i = count; i-- > 0;)
+    {
+        const auto& rp = PolygonList[i];
+        const auto& ps = rp.PixelState;
+        const auto& poly = *rp.PolyData;
+        const int top = poly.YTop, end = std::max(top + 1, int(poly.YBottom));
+        const bool normalDepth = rp.DepthTest == DepthTest_LessThan ||
+                                 rp.DepthTest == DepthTest_LessThan_FrontFacing;
+        // A blend, stencil or equal-depth test can depend on an earlier
+        // fragment even if an opaque tile is submitted later. Forget all
+        // covering rectangles on its scanlines.
+        if (!ps.CachedModulate || ps.PolyAlpha != 31 || ps.Wireframe ||
+            (ps.TextureFormat != 3 && ps.TextureFormat != 4) ||
+            poly.IsShadow || poly.IsShadowMask || !normalDepth)
+        {
+            for (int j = 0; j < used;)
+            {
+                if (later[j].top < end && top < later[j].end)
+                    later[j] = later[--used];
+                else ++j;
+            }
+            continue;
+        }
+        if (!rp.TileFirstRow || !ps.PreparedRectangle || rp.XR - rp.XL != 16 ||
+            rp.XL < 0 || rp.XR > 256 || end - top > 32)
+            continue;
+
+        const s32 z = poly.FinalZ[0];
+        u32 rows = 0;
+        for (int j = 0; j < used; ++j)
+        {
+            const auto& r = later[j];
+            if (r.depth >= z || r.left > rp.XL || r.right < rp.XR)
+                continue;
+            const int lo = std::max(r.top, top) - top;
+            const int hi = std::min(r.end, end) - top;
+            if (lo < hi) rows |= (~0u >> (32 - (hi - lo))) << lo;
+        }
+        TileSources[i].HiddenRows = rows;
+
+        if (!ps.TexturePixels[ps.TextureWidth * ps.TextureHeight + ps.TextureHeight])
+            continue;
+        int j = 0;
+        while (j < used)
+        {
+            auto& r = later[j];
+            if (r.top == top && r.end == end && r.depth == z &&
+                r.left <= rp.XR && rp.XL <= r.right)
+            {
+                r.left = std::min(r.left, s32(rp.XL));
+                r.right = std::max(r.right, s32(rp.XR));
+                break;
+            }
+            ++j;
+        }
+        if (j == used)
+        {
+            used = std::min(used + 1, 4);
+            for (j = used - 1; j > 0; --j) later[j] = later[j-1];
+            later[0] = {rp.XL, rp.XR, top, end, z};
+        }
+    }
+}
+
 void SoftRenderer3D::PrepareTileRuns(int count, bool findOverlay)
 {
     for (int i = 0; i < count;)
@@ -3659,7 +3730,7 @@ void SoftRenderer3D::PrepareTileRuns(int count, bool findOverlay)
             {
                 PolygonList[i].PixelState.TileRunLength = end - i;
                 for (int j = i; j < end; ++j)
-                    TileSources[j] = {PolygonList[j].TileFirstRow, PolygonList[j].TileRowStride};
+                    TileSources[j] = {PolygonList[j].TileFirstRow, PolygonList[j].TileRowStride, 0};
             }
         }
         i = end;
@@ -3667,7 +3738,7 @@ void SoftRenderer3D::PrepareTileRuns(int count, bool findOverlay)
 }
 
 template<bool FrontFacing, bool Reverse>
-void SoftRenderer3D::DrawTileRun(const RendererPolygon* first, int index, s32 y)
+void SoftRenderer3D::DrawTileRun(const RendererPolygon* first, int index, s32 y, bool fullRow)
 {
     const auto* polygon = first->PolyData;
     const s32 dy = y - s32(polygon->YTop);
@@ -3676,6 +3747,7 @@ void SoftRenderer3D::DrawTileRun(const RendererPolygon* first, int index, s32 y)
     u32 address = FirstPixelOffset + y * ScanlineWidth + first->XL;
     for (int i = 0; i < first->PixelState.TileRunLength; ++i, address += 16)
     {
+        if (fullRow && (TileSources[index + i].HiddenRows & (1u << (dy & 31)))) continue;
         if (i + 2 < first->PixelState.TileRunLength)
         {
             const auto& next = TileSources[index + i + 2];
@@ -4794,13 +4866,13 @@ void SoftRenderer3D::RenderScanline(
                     finalPassMaxX[y] = std::max<u16>(finalPassMaxX[y], rp->XL + 16 * length);
                     if (rp->DepthTest == DepthTest_LessThan_FrontFacing)
                     {
-                        if (rp->RectangleStepS < 0) DrawTileRun<true, true>(rp, polygonIndex, y);
-                        else DrawTileRun<true, false>(rp, polygonIndex, y);
+                        if (rp->RectangleStepS < 0) DrawTileRun<true, true>(rp, polygonIndex, y, clipStartX == 0 && clipEndX == 256);
+                        else DrawTileRun<true, false>(rp, polygonIndex, y, clipStartX == 0 && clipEndX == 256);
                     }
                     else
                     {
-                        if (rp->RectangleStepS < 0) DrawTileRun<false, true>(rp, polygonIndex, y);
-                        else DrawTileRun<false, false>(rp, polygonIndex, y);
+                        if (rp->RectangleStepS < 0) DrawTileRun<false, true>(rp, polygonIndex, y, clipStartX == 0 && clipEndX == 256);
+                        else DrawTileRun<false, false>(rp, polygonIndex, y, clipStartX == 0 && clipEndX == 256);
                     }
                     active &= ~members;
                     continue;
@@ -5455,6 +5527,11 @@ int SoftRenderer3D::SetupRenderPolygons(Polygon** polygons, int npolys, bool cle
     if (UseScanlinePolygonLists && !LowerLayerBufferSize && UseSpriteTiles)
         PrepareTileRuns(j, GPU3D.IntegralTextureSpansEnabled() && clearedFrame &&
                         FullFrameCompletion && !(EffectiveDispCnt & (1u << 14)));
+    if (GPU3D.CoveredSpriteTilesEnabled() && UseScanlinePolygonLists && !LowerLayerBufferSize && UseSpriteTiles &&
+        !GPU3D.IntegralTextureSpansEnabled() && TextureCache.Loader().TrackOpacity &&
+        FullFrameCompletion && clearedFrame && !FpgaEmitting && !AlternateRows && !BackgroundRowsPrepared &&
+        !(EffectiveDispCnt & (1u << 4)))
+        PrepareCoveredTileRows(j);
 #endif
     const u32 polygonScanlines =
         (UseScanlinePolygonLists || Parent.StageProfileEnabled) ?
@@ -6931,7 +7008,8 @@ void SoftRenderer3D::RenderFrame()
 {
     // A policy transition changes each cached layer's metadata stride.
     // Discard the previous layout before any new lookup or worker starts.
-    const bool trackOpacity = GPU3D.TextureOpacityEnabled();
+    const bool trackOpacity = GPU3D.TextureOpacityEnabled() ||
+        (GPU3D.CoveredSpriteTilesEnabled() && !GPU3D.IntegralTextureSpansEnabled() && GPU3D.SpriteTilesForFrame(0));
     if (TextureCache.Loader().TrackOpacity != trackOpacity)
     {
         TextureCache.Reset();
