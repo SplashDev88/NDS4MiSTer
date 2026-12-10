@@ -174,6 +174,7 @@ public:
         UseIntegralTextureSpans = enabled;
     }
     void SetHorizontalFirstQuadsEnabled(bool enabled) noexcept { UseHorizontalFirstQuads = enabled; }
+    bool HorizontalFirstQuadsEnabled() const noexcept { return UseHorizontalFirstQuads; }
     void SetCoveredSpriteTiles(bool enabled) noexcept { UseCoveredSpriteTiles = enabled; }
     bool CoveredSpriteTilesEnabled() const noexcept { return UseCoveredSpriteTiles; }
     void SetSpriteTilesWithoutAA(bool enabled) noexcept

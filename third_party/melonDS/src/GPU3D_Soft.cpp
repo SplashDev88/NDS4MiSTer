@@ -1268,27 +1268,39 @@ void SoftRenderer3D::SetupPolygon(
 
     s32 firstX = 0, lastX = 0;
     bool verticalQuad = false;
-    if (UseSpriteRasterSpans && nverts == 4 && vtop == 0 &&
-        (vbot == 1 || vbot == 2) && ytop < ybot)
+    int forwardTop = 0, forwardBottom = 1, reverseTop = 3, reverseBottom = 2;
+    if (UseSpriteRasterSpans && nverts == 4 && vtop == 0 && ytop < ybot)
     {
         const auto* const* v = polygon->Vertices;
-        if (v[0]->FinalPosition[1] == ytop && v[3]->FinalPosition[1] == ytop &&
+        if ((vbot == 1 || vbot == 2) &&
+            v[0]->FinalPosition[1] == ytop && v[3]->FinalPosition[1] == ytop &&
             v[1]->FinalPosition[1] == ybot && v[2]->FinalPosition[1] == ybot)
         {
             firstX = RasterX(v[0]);
             lastX = RasterX(v[3]);
             verticalQuad = firstX == RasterX(v[1]) && lastX == RasterX(v[2]);
         }
+        else if (GPU3D.HorizontalFirstQuadsEnabled() && (vbot == 2 || vbot == 3) &&
+                 v[0]->FinalPosition[1] == ytop && v[1]->FinalPosition[1] == ytop &&
+                 v[2]->FinalPosition[1] == ybot && v[3]->FinalPosition[1] == ybot)
+        {
+            // Forward traversal crosses the flat top from vertex zero to one.
+            // Reverse traversal goes straight down from zero to three.
+            forwardTop = 1; forwardBottom = 2;
+            reverseTop = 0; reverseBottom = 3;
+            firstX = RasterX(v[forwardTop]);
+            lastX = RasterX(v[reverseTop]);
+            verticalQuad = firstX == RasterX(v[forwardBottom]) &&
+                           lastX == RasterX(v[reverseBottom]);
+        }
     }
     if (verticalQuad)
     {
-        // From vertex zero, the forward edge starts at zero and the reverse
-        // edge crosses the flat top to vertex three. Both end at the bottom.
         const bool forwardLeft = polygon->FacingView;
-        rp->CurVL = forwardLeft ? 0 : 3;
-        rp->NextVL = forwardLeft ? 1 : 2;
-        rp->CurVR = forwardLeft ? 3 : 0;
-        rp->NextVR = forwardLeft ? 2 : 1;
+        rp->CurVL = forwardLeft ? forwardTop : reverseTop;
+        rp->NextVL = forwardLeft ? forwardBottom : reverseBottom;
+        rp->CurVR = forwardLeft ? reverseTop : forwardTop;
+        rp->NextVR = forwardLeft ? reverseBottom : forwardBottom;
         const s32 left = forwardLeft ? firstX : lastX;
         const s32 right = forwardLeft ? lastX : firstX;
         rp->XL = rp->SlopeL.Setup(left, left, ytop, ybot,
