@@ -1462,6 +1462,8 @@ private:
         nds_->GPU.GPU3D.SetColoredQuadsEnabled(colored_quads_);
         // The qualified Batman cartridge uses flat vertex colors across its textured quads.
         nds_->GPU.GPU3D.SetSpanTexelReuseEnabled(colored_quads_);
+        nds_->GPU.GPU3D.SetTintedRectanglesEnabled(colored_quads_);
+        nds_->GPU.GPU3D.SetBlendedTilesEnabled(colored_quads_);
         nds_->GPU.GPU3D.SetHorizontalFirstQuadsEnabled(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);

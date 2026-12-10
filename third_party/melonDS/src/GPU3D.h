@@ -175,6 +175,10 @@ public:
     }
     void SetFixedWClipRejectEnabled(bool enabled) noexcept { UseFixedWClipReject = enabled; }
     void SetSpanTexelReuseEnabled(bool enabled) noexcept { ReuseSpanTexels = enabled; }
+    void SetTintedRectanglesEnabled(bool enabled) noexcept { TintedRectangles = enabled; }
+    void SetBlendedTilesEnabled(bool enabled) noexcept { BlendedTiles = enabled; }
+    bool BlendedTilesEnabled() const noexcept { return BlendedTiles; }
+    bool TintedRectanglesEnabled() const noexcept { return TintedRectangles; }
     bool SpanTexelReuseEnabled() const noexcept { return ReuseSpanTexels; }
     void SetColoredQuadsEnabled(bool enabled) noexcept { UseColoredQuads = enabled; }
     void SetHorizontalFirstQuadsEnabled(bool enabled) noexcept { UseHorizontalFirstQuads = enabled; }
@@ -473,6 +477,8 @@ public:
     bool UseHorizontalFirstQuads = false;
     bool UseColoredQuads = false;
     bool ReuseSpanTexels = false;
+    bool TintedRectangles = false;
+    bool BlendedTiles = false;
     bool UseFixedWClipReject = false;
     bool OutsideFixedWViewport(int nverts) const noexcept;
     bool UseCoveredSpriteTiles = false;

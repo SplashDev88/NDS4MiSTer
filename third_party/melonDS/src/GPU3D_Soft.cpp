@@ -1360,6 +1360,7 @@ void SoftRenderer3D::SetupPolygon(
     // accepts crossed or degenerate polygons. The session policy limits
     // this specialization to the qualified Castlevania cartridge.
     rp->TileFirstRow = nullptr;
+    rp->TintedTileRow = nullptr;
     rp->PixelState.TileRunLength = 0;
     pixelState.RectangleTextureX = nullptr;
     pixelState.FlatRectangle = false;
@@ -1376,11 +1377,17 @@ void SoftRenderer3D::SetupPolygon(
 #else
     constexpr bool translucentSprite = false;
 #endif
-    if (UseSpriteRasterSpans && nverts == 4 &&
+    const bool blendedTile = GPU3D.BlendedTilesEnabled() && pixelState.PolyAlpha > 0 &&
+        pixelState.PolyAlpha < 31 && (EffectiveDispCnt & (1u << 3));
+    const bool tintedTile = GPU3D.TintedRectanglesEnabled() && !white &&
+        (pixelState.PolyAlpha == 31 || blendedTile) && rp->XR - rp->XL == 16 &&
+        !pixelState.TextureWrapFlags && GPU3D.RenderAlphaRef < 31 &&
+        (pixelState.TextureFormat == 3 || pixelState.TextureFormat == 4);
+    if ((UseSpriteRasterSpans || tintedTile) && nverts == 4 &&
         ytop < ybot && rp->XL < rp->XR &&
-        pixelState.CachedModulate && (pixelState.PolyAlpha == 31 || translucentSprite) &&
+        pixelState.CachedModulate && (pixelState.PolyAlpha == 31 || translucentSprite || blendedTile) &&
         pixelState.ConstantVertexColor &&
-        ((white && pixelState.PolyAlpha == 31) || translucentSprite) &&
+        ((white && pixelState.PolyAlpha == 31) || translucentSprite || tintedTile) &&
         !polygon->IsShadow && !polygon->IsShadowMask &&
         (rp->DepthTest == DepthTest_LessThan_FrontFacing ||
          rp->DepthTest == DepthTest_LessThan) &&
@@ -1428,6 +1435,30 @@ void SoftRenderer3D::SetupPolygon(
             const auto* bl = polygon->Vertices[rp->NextVL]->TexCoords;
             const auto* tr = polygon->Vertices[rp->CurVR]->TexCoords;
             const auto* br = polygon->Vertices[rp->NextVR]->TexCoords;
+            if (tintedTile)
+            {
+#if defined(__ARM_NEON)
+                // The full source rectangle must fit the decoded atlas. The
+                // integer corner differences prove an exact 1:1 sample map.
+                const int height = ybot - ytop;
+                const int firstX = tl[0] >> 4, firstY = tl[1] >> 4;
+                const int deltaT = int(bl[1]) - tl[1];
+                const int lastY = firstY + (deltaT > 0 ? height - 1 : 1 - height);
+                if (constantDepth && tl[0] == bl[0] && tr[0] == br[0] &&
+                    tl[1] == tr[1] && bl[1] == br[1] && int(tr[0]) - tl[0] == 16 * 16 &&
+                    (deltaT == 16 * height || deltaT == -16 * height) &&
+                    firstX >= 0 && firstX + 16 <= pixelState.TextureWidth &&
+                    firstY >= 0 && firstY < pixelState.TextureHeight &&
+                    lastY >= 0 && lastY < pixelState.TextureHeight)
+                {
+                    rp->TintedTileRow = pixelState.TexturePixels +
+                        firstY * pixelState.TextureWidth + firstX;
+                    rp->TileRowStride = deltaT > 0 ? s32(pixelState.TextureWidth) : -s32(pixelState.TextureWidth);
+                    pixelState.FlatRectangle = true;
+                }
+#endif
+                return;
+            }
             // A one-pixel rectangle has overlapping left/right boundaries.
             // The fallback can revisit that pixel through its empty interior
             // dispatch, affecting the hidden AA layer even when visible color
@@ -3574,10 +3605,10 @@ template<bool FrontFacing>
 #if defined(__ARM_NEON)
 // Stamp eight adjacent paletted texels, including the two DS polygon edges.
 // The caller has proved one-layer depth, binary texture alpha and full clipping.
-template<bool FrontFacing, bool LeftEdge = true, bool RightEdge = true>
+template<bool FrontFacing, bool LeftEdge = true, bool RightEdge = true, bool Tinted = false>
 static inline void DrawEightTilePixels(
     const u32* texture, bool reverse, s32 depth, u32 rowAttr,
-    u32* colors, u32* depths, u32* attrs)
+    u32* colors, u32* depths, u32* attrs, u32 tint = 0)
 {
     uint32x4_t left = vld1q_u32(texture);
     uint32x4_t right = vld1q_u32(texture + 4);
@@ -3606,7 +3637,8 @@ static inline void DrawEightTilePixels(
                 vceqq_s32(vreinterpretq_s32_u32(oldDepth), sourceZ)));
         }
         pass = vandq_u32(pass, vceqq_u32(vshrq_n_u32(texels, 24), vdupq_n_u32(31)));
-        const uint32x4_t color = vandq_u32(texels, vdupq_n_u32(0xff3f3f3fu));
+        const uint32x4_t color = Tinted ? NDS4MiSTerModulateCachedOpaqueVector4(texels, vdupq_n_u32(tint))
+                                       : vandq_u32(texels, vdupq_n_u32(0xff3f3f3fu));
         vst1q_u32(colors + offset, vbslq_u32(pass, color, vld1q_u32(colors + offset)));
         vst1q_u32(depths + offset, vbslq_u32(pass, vreinterpretq_u32_s32(sourceZ), oldDepth));
         vst1q_u32(attrs + offset, vbslq_u32(pass, edgeAttrs, oldAttr));
@@ -3616,10 +3648,10 @@ static inline void DrawEightTilePixels(
     drawFour(4, right, RightEdge ? vsetq_lane_u32(rowAttr | 2u, attr, 3) : attr);
 }
 
-template<bool FrontFacing>
+template<bool FrontFacing, bool Tinted = false>
 static inline void DrawSixteenTilePixels(
     const u32* texels, bool reverse, s32 depth, u32 rowAttr,
-    u32* colors, u32* depths, u32* attrs)
+    u32* colors, u32* depths, u32* attrs, u32 tint = 0)
 {
     // Front-facing polygons may win equal depth against opaque back faces.
     const auto hidden = [depth](s32 destination)
@@ -3637,11 +3669,11 @@ static inline void DrawSixteenTilePixels(
         const int32x2_t pairs = vmax_s32(vget_low_s32(maximum), vget_high_s32(maximum));
         if (hidden(vget_lane_s32(vpmax_s32(pairs, pairs), 0))) return;
     }
-    DrawEightTilePixels<FrontFacing, true, false>(
-        texels + (reverse ? 8 : 0), reverse, depth, rowAttr, colors, depths, attrs);
-    DrawEightTilePixels<FrontFacing, false, true>(
+    DrawEightTilePixels<FrontFacing, true, false, Tinted>(
+        texels + (reverse ? 8 : 0), reverse, depth, rowAttr, colors, depths, attrs, tint);
+    DrawEightTilePixels<FrontFacing, false, true, Tinted>(
         texels + (reverse ? 0 : 8), reverse, depth, rowAttr,
-        colors + 8, depths + 8, attrs + 8);
+        colors + 8, depths + 8, attrs + 8, tint);
 }
 #endif
 
@@ -4022,7 +4054,7 @@ void SoftRenderer3D::PrepareRectangleTextureX(RendererPolygon* rp)
 {
     auto& state = rp->PixelState;
     const auto* polygon = rp->PolyData;
-    if (!state.FlatRectangle || state.PreparedRectangle || state.GrayRectangle || rp->TileFirstRow ||
+    if (!state.FlatRectangle || rp->TintedTileRow || state.PreparedRectangle || state.GrayRectangle || rp->TileFirstRow ||
         polygon->YBottom - polygon->YTop < 16 || rp->XR - rp->XL <= 1 ||
         RectangleTextureXCount == MaxRectangleTextureXRows)
         return;
@@ -4181,6 +4213,73 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
     u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
     u16* finalPassMinX, u16* finalPassMaxX)
 {
+#if defined(__ARM_NEON)
+    if (rp->TintedTileRow)
+    {
+        const auto* polygon = rp->PolyData;
+        const s32 dy = y - polygon->YTop;
+        const u32* texels = rp->TintedTileRow + dy * rp->TileRowStride;
+        const auto* rgb = polygon->Vertices[0]->FinalColor;
+        const u32 tint = (u32(rgb[0]) >> 3) | ((u32(rgb[1]) >> 3) << 8) | ((u32(rgb[2]) >> 3) << 16);
+        const s32 z = polygon->FinalZ[0];
+        const u32 yedge = !dy ? 4u : y == polygon->YBottom - 1 ? 8u : 0u;
+        const u32 rowAttr = rp->PolyAttr | yedge;
+        const u32 row = FirstPixelOffset + y * ScanlineWidth;
+        prevIsShadowMask = false;
+        const s32 first = std::max<s32>(rp->XL, 0), end = std::min<s32>(rp->XR, 256);
+        if (first < end)
+        {
+            finalPassMinX[y] = std::min<u16>(finalPassMinX[y], first);
+            finalPassMaxX[y] = std::max<u16>(finalPassMaxX[y], end);
+        }
+        if (rp->PixelState.PolyAlpha < 31)
+        {
+            const int left = std::max(rp->XL, clipStartX), right = std::min(rp->XR, clipEndX);
+            if (left < right && rp->PixelState.PolyAlpha > GPU3D.RenderAlphaRef)
+            {
+                const auto plot = [this](u32 address, u32 color, u32 depth, u32 attr)
+                {
+                    PlotTranslucentPixel(address, color, depth, attr, 0);
+                };
+                DrawTranslucentSpriteSpan<FrontFacing>(texels, 16, false, tint, rp->PixelState.PolyAlpha,
+                    z, polygon->Attr & (1u << 11), rp->PolyAttr, left - rp->XL, right - rp->XL,
+                    row + left, BufferSize, LowerLayerBufferSize, DepthBuffer, AttrBuffer, plot);
+            }
+        }
+        else if (!LowerLayerBufferSize && !(EffectiveDispCnt & 16) && rp->XL >= clipStartX && rp->XR <= clipEndX)
+        {
+            const u32 address = row + rp->XL;
+            DrawSixteenTilePixels<FrontFacing, true>(texels, false, z, rowAttr,
+                ColorBuffer + address, DepthBuffer + address, AttrBuffer + address, tint);
+        }
+        else
+        {
+            for (s32 x = std::max(rp->XL, clipStartX); x < std::min(rp->XR, clipEndX); ++x)
+            {
+                const u32 texel = texels[x - rp->XL];
+                u32 address = row + x;
+                if (!(texel >> 24) || !NDS4MiSTerSelectIntegralDepthPixel<FrontFacing>(
+                        DepthBuffer, AttrBuffer, LowerLayerBufferSize, z, address)) continue;
+                const u32 edge = yedge | (x == rp->XL ? 1u : x == rp->XR - 1 ? 2u : 0u);
+                u32 attr = rp->PolyAttr | edge;
+                if (edge && (EffectiveDispCnt & 16))
+                {
+                    attr |= 31u << 8;
+                    if (address < LowerLayerBufferSize)
+                    {
+                        ColorBuffer[address + BufferSize] = ColorBuffer[address];
+                        DepthBuffer[address + BufferSize] = DepthBuffer[address];
+                        AttrBuffer[address + BufferSize] = AttrBuffer[address];
+                    }
+                }
+                ColorBuffer[address] = NDS4MiSTerModulateCachedOpaquePixel(texel, tint);
+                DepthBuffer[address] = z;
+                AttrBuffer[address] = attr;
+            }
+        }
+        return;
+    }
+#endif
     if (rp->PixelState.GrayRectangle)
     {
         RenderGrayRectangleScanline<FrontFacing>(rp, y, prevIsShadowMask,
