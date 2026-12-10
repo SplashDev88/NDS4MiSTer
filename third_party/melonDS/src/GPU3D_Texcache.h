@@ -89,6 +89,8 @@ template <typename TexLoaderT, typename TexHandleT>
 class Texcache
 {
 public:
+    // Optional extra decoded storage retained with each 16x16 texture layer.
+    size_t Extra16x16HistoryBytes = 0;
     Texcache(melonDS::GPU& gpu, const TexLoaderT& texloader)
         : GPU(gpu), TexLoader(texloader) // probably better if this would be a move constructor???
     {}
@@ -611,9 +613,10 @@ private:
         return bytes;
     }
 
-    static size_t TextureCost(const TexCacheEntry& e)
+    size_t TextureCost(const TexCacheEntry& e) const
     {
         size_t bytes=(8u<<e.WidthLog2)*(8u<<e.HeightLog2)*4;
+        if (e.WidthLog2 == 1 && e.HeightLog2 == 1) bytes += Extra16x16HistoryBytes;
         return bytes + SnapshotCost(e);
     }
     static void SnapshotRange(std::vector<u8>& dest, const u8* src,

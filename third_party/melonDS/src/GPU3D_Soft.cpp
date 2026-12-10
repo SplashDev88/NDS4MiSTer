@@ -424,15 +424,16 @@ u32* SoftTexcacheLoader::GenerateTexture(
     // Each decoded layer owns one maximum-alpha word per texture row.
     // Qualified opacity metadata appends one additional word per layer.
     // It is refreshed with the pixels by the existing cache invalidation.
-    return new u32[(static_cast<size_t>(width) * height + height +
-                    unsigned(TrackOpacity)) * layers];
+    return new u32[LayerStride(width, height) * layers];
 }
 
 void SoftTexcacheLoader::UploadTexture(
     u32* handle, u32 width, u32 height, u32 layer, void* data)
 {
     const size_t pixels = static_cast<size_t>(width) * height;
-    u32* destination = handle + (pixels + height + unsigned(TrackOpacity)) * layer;
+    u32* destination = handle + LayerStride(width, height) * layer;
+    if (CacheTileTints && width == 16 && height == 16)
+        destination[pixels + height + unsigned(TrackOpacity)] = ~0u;
     InvalidateRevision();
     memcpy(destination, data, pixels * sizeof(u32));
     if (TrackOpacity)
@@ -462,6 +463,21 @@ void SoftTexcacheLoader::UploadTexture(
             destination[pixels + y] = maximum;
         }
     }
+}
+
+// Only the polygon setup thread writes this extension. The source belongs to this loader.
+const u32* SoftTexcacheLoader::PrepareTinted16(const u32* pixels, u32 tint) const
+{
+    u32* key = const_cast<u32*>(pixels) + 256 + 16 + unsigned(TrackOpacity);
+    u32* colors = key + 1;
+    if (*key == tint) return colors;
+    // A second tint must use the regular path. Earlier polygons can still reference this copy.
+    if (*key != ~0u) return nullptr;
+    for (unsigned i = 0; i < 256; ++i)
+        colors[i] = (pixels[i] & 0xff000000u) |
+                    (NDS4MiSTerModulateCachedOpaquePixel(pixels[i], tint) & 0x00ffffffu);
+    *key = tint;
+    return colors;
 }
 
 void SoftTexcacheLoader::DeleteTexture(u32* handle)
@@ -1185,9 +1201,7 @@ void SoftRenderer3D::SetupPolygon(
                 textureArray, textureLayer, textureHelper);
             pixelState.TexturePixels = textureArray +
                 static_cast<size_t>(textureLayer) *
-                    (pixelState.TextureWidth * pixelState.TextureHeight +
-                     pixelState.TextureHeight +
-                     unsigned(TextureCache.Loader().TrackOpacity));
+                    TextureCache.Loader().LayerStride(pixelState.TextureWidth, pixelState.TextureHeight);
             textureBinding.Pixels = pixelState.TexturePixels;
             textureBinding.TexParam = polygon->TexParam;
             textureBinding.TexPalette = polygon->TexPalette;
@@ -1361,6 +1375,7 @@ void SoftRenderer3D::SetupPolygon(
     // this specialization to the qualified Castlevania cartridge.
     rp->TileFirstRow = nullptr;
     rp->TintedTileRow = nullptr;
+    pixelState.TileColorsPrepared = false;
     rp->PixelState.TileRunLength = 0;
     pixelState.RectangleTextureX = nullptr;
     pixelState.FlatRectangle = false;
@@ -1453,8 +1468,19 @@ void SoftRenderer3D::SetupPolygon(
                     firstY >= 0 && firstY < pixelState.TextureHeight &&
                     lastY >= 0 && lastY < pixelState.TextureHeight)
                 {
-                    rp->TintedTileRow = pixelState.TexturePixels +
-                        firstY * pixelState.TextureWidth + firstX;
+                    const u32* tile = pixelState.TexturePixels;
+                    if (TextureCache.Loader().CacheTileTints && pixelState.TextureWidth == 16 &&
+                        pixelState.TextureHeight == 16)
+                    {
+                        const u32 tint = (u32(firstColor[0]) >> 3) | ((u32(firstColor[1]) >> 3) << 8) |
+                                         ((u32(firstColor[2]) >> 3) << 16);
+                        if (const u32* colors = TextureCache.Loader().PrepareTinted16(tile, tint))
+                        {
+                            tile = colors;
+                            pixelState.TileColorsPrepared = true;
+                        }
+                    }
+                    rp->TintedTileRow = tile + firstY * pixelState.TextureWidth + firstX;
                     rp->TileRowStride = deltaT > 0 ? s32(pixelState.TextureWidth) : -s32(pixelState.TextureWidth);
                     pixelState.FlatRectangle = true;
                 }
@@ -4128,7 +4154,7 @@ SoftRenderer3D::RenderRectangleTextureXSpan(
 }
 
 #if defined(__ARM_NEON)
-template<bool FrontFacing, typename Plot>
+template<bool FrontFacing, bool PreparedColors = false, typename Plot>
 static inline void DrawTranslucentSpriteSpan(const u32* texels, int width, bool reverse,
     u32 tint, u32 alpha, s32 z, bool writeDepth, u32 polygonAttr, int left, int end,
     u32 address, u32 layerSize, u32 lowerSize, const u32* depths, const u32* attrs,
@@ -4178,7 +4204,7 @@ static inline void DrawTranslucentSpriteSpan(const u32* texels, int width, bool 
                 const unsigned lane = __builtin_ctzll(visible) / 8;
                 visible &= ~(0xffull << (lane * 8));
                 const u32 tex = source[reverse ? 7 - lane : lane];
-                const u32 rgb = NDS4MiSTerModulateCachedOpaquePixel(tex, tint) & 0x00ffffffu;
+                const u32 rgb = (PreparedColors ? tex : NDS4MiSTerModulateCachedOpaquePixel(tex, tint)) & 0x00ffffffu;
                 plot(firstPixel + lane, rgb | (alpha << 24), plotDepth, polygonAttr);
             }
             continue;
@@ -4205,7 +4231,7 @@ static inline void DrawTranslucentSpriteSpan(const u32* texels, int width, bool 
                 if (!passes(pixel)) continue;
             }
             const bool blendLower = pixel < lowerSize && (attrs[pixel] & 15);
-            const u32 rgb = NDS4MiSTerModulateCachedOpaquePixel(texel, tint) & 0x00ffffffu;
+            const u32 rgb = (PreparedColors ? texel : NDS4MiSTerModulateCachedOpaquePixel(texel, tint)) & 0x00ffffffu;
             const u32 color = rgb | (alpha << 24);
             plot(pixel, color, plotDepth, polygonAttr);
             if (blendLower) plot(pixel + layerSize, color, plotDepth, polygonAttr);
@@ -4247,7 +4273,12 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
                 {
                     PlotTranslucentPixel(address, color, depth, attr, 0);
                 };
-                DrawTranslucentSpriteSpan<FrontFacing>(texels, rp->XR - rp->XL, false, tint, rp->PixelState.PolyAlpha,
+                if (rp->PixelState.TileColorsPrepared)
+                    DrawTranslucentSpriteSpan<FrontFacing, true>(texels, rp->XR - rp->XL, false, tint, rp->PixelState.PolyAlpha,
+                    z, polygon->Attr & (1u << 11), rp->PolyAttr, left - rp->XL, right - rp->XL,
+                    row + left, BufferSize, LowerLayerBufferSize, DepthBuffer, AttrBuffer, plot);
+                else
+                    DrawTranslucentSpriteSpan<FrontFacing>(texels, rp->XR - rp->XL, false, tint, rp->PixelState.PolyAlpha,
                     z, polygon->Attr & (1u << 11), rp->PolyAttr, left - rp->XL, right - rp->XL,
                     row + left, BufferSize, LowerLayerBufferSize, DepthBuffer, AttrBuffer, plot);
             }
@@ -4255,7 +4286,11 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
         else if (rp->XR - rp->XL == 16 && !LowerLayerBufferSize && !(EffectiveDispCnt & 16) && rp->XL >= clipStartX && rp->XR <= clipEndX)
         {
             const u32 address = row + rp->XL;
-            DrawSixteenTilePixels<FrontFacing, true>(texels, false, z, rowAttr,
+            if (rp->PixelState.TileColorsPrepared)
+                DrawSixteenTilePixels<FrontFacing>(texels, false, z, rowAttr,
+                ColorBuffer + address, DepthBuffer + address, AttrBuffer + address, tint);
+            else
+                DrawSixteenTilePixels<FrontFacing, true>(texels, false, z, rowAttr,
                 ColorBuffer + address, DepthBuffer + address, AttrBuffer + address, tint);
         }
         else
@@ -4278,7 +4313,7 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
                         AttrBuffer[address + BufferSize] = AttrBuffer[address];
                     }
                 }
-                ColorBuffer[address] = NDS4MiSTerModulateCachedOpaquePixel(texel, tint);
+                ColorBuffer[address] = rp->PixelState.TileColorsPrepared ? texel : NDS4MiSTerModulateCachedOpaquePixel(texel, tint);
                 DepthBuffer[address] = z;
                 AttrBuffer[address] = attr;
             }
@@ -7169,10 +7204,13 @@ void SoftRenderer3D::RenderFrame()
     // Discard the previous layout before any new lookup or worker starts.
     const bool trackOpacity = GPU3D.TextureOpacityEnabled() ||
         (GPU3D.CoveredSpriteTilesEnabled() && !GPU3D.IntegralTextureSpansEnabled() && GPU3D.SpriteTilesForFrame(0));
-    if (TextureCache.Loader().TrackOpacity != trackOpacity)
+    const bool cacheTints = GPU3D.TileTintCacheEnabled();
+    if (TextureCache.Loader().TrackOpacity != trackOpacity || TextureCache.Loader().CacheTileTints != cacheTints)
     {
         TextureCache.Reset();
         TextureCache.Loader().TrackOpacity = trackOpacity;
+        TextureCache.Loader().CacheTileTints = cacheTints;
+        TextureCache.Extra16x16HistoryBytes = cacheTints ? SoftTexcacheLoader::TileTintWords * sizeof(u32) : 0;
         GPU3D.RenderFrameIdentical = false;
     }
     UseRectangleTextureX = RectangleTextureXOverride < 0 ?

@@ -177,6 +177,8 @@ public:
     void SetSpanTexelReuseEnabled(bool enabled) noexcept { ReuseSpanTexels = enabled; }
     void SetTintedRectanglesEnabled(bool enabled) noexcept { TintedRectangles = enabled; }
     void SetBlendedTilesEnabled(bool enabled) noexcept { BlendedTiles = enabled; }
+    void SetTileTintCacheEnabled(bool enabled) noexcept { CacheTileTints = enabled; }
+    bool TileTintCacheEnabled() const noexcept { return CacheTileTints; }
     void SetNarrowTintedTilesEnabled(bool enabled) noexcept { NarrowTintedTiles = enabled; }
     bool NarrowTintedTilesEnabled() const noexcept { return NarrowTintedTiles; }
     bool BlendedTilesEnabled() const noexcept { return BlendedTiles; }
@@ -483,6 +485,7 @@ public:
     bool TintedRectangles = false;
     bool BlendedTiles = false;
     bool NarrowTintedTiles = false;
+    bool CacheTileTints = false;
     bool UseFixedWClipReject = false;
     bool OutsideFixedWViewport(int nverts) const noexcept;
     bool UseCoveredSpriteTiles = false;

@@ -1347,6 +1347,14 @@ class SoftTexcacheLoader
 {
 public:
     bool TrackOpacity = false;
+    bool CacheTileTints = false;
+    static constexpr size_t TileTintWords = 16 * 16 + 1;
+    size_t LayerStride(u32 width, u32 height) const noexcept
+    {
+        const size_t original = size_t(width) * height + height + unsigned(TrackOpacity);
+        return original + ((CacheTileTints && width == 16 && height == 16) ? TileTintWords : 0u);
+    }
+    const u32* PrepareTinted16(const u32* pixels, u32 tint) const;
     u64 DecodedRevision() const noexcept { return Revision; }
 private:
     // At wrap, zero selects byte comparisons for the remainder of this loader's life.
@@ -2528,6 +2536,7 @@ private:
             bool FlatRectangle;
             bool PreparedRectangle;
             bool GrayRectangle;
+            bool TileColorsPrepared;
             u8 TileRunLength;
         };
 
