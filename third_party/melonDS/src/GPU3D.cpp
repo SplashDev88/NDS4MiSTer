@@ -1648,7 +1648,7 @@ void GPU3D::SubmitVertex() noexcept
     Vertex* vertextrans = &TempVertexBuffer[VertexNumInPoly];
 
     UpdateClipMatrix();
-    if (UseLightingResultReuse && vertex[2] == 0 && ClipMatrixSeparatesXY)
+    if ((UseLightingResultReuse || UseHorizontalFirstQuads) && vertex[2] == 0 && ClipMatrixSeparatesXY)
     {
         // Match the general transform's arithmetic shift and low 32-bit result.
         const s64 x = static_cast<s64>(vertex[0]) * ClipMatrix[0];
