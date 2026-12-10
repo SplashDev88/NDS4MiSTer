@@ -2164,67 +2164,91 @@ SoftRenderer3D::RenderCachedModulateInteriorSpanMode(
     const bool writeTranslucentDepth = polygon->Attr & (1<<11);
     const u32 rowAddress = FirstPixelOffset + y * ScanlineWidth;
 
-    for (s32 x = firstX; x < endX; ++x)
-    {
-        u32 pixeladdr = rowAddress + x;
-
-        s32 z;
-        if constexpr (ConstantLinearDepth)
+    Interpolator<0>::SpanInterpolator::LinearTexture linear{};
+    auto draw = [&](auto policy) {
+        constexpr bool fixed = decltype(policy)::value;
+        for (s32 x = firstX; x < endX; ++x)
         {
-            interpX.SetLinearX(x);
-            z = constantSpanDepth;
-        }
-        else
-        {
-            interpX.SetXFast(x);
-            z = spanDepth.Interpolate();
-        }
+            u32 pixeladdr = rowAddress + x;
 
-        if (!NDS4MiSTerSelectCachedDepthPixel(
-                DepthBuffer, AttrBuffer, LowerLayerBufferSize, z, pixeladdr))
-            continue;
+            u32 vertexColor = packedSpanColor;
+            s16 textureS, textureT;
+            s32 z;
+            if constexpr (fixed)
+                z = constantSpanDepth;
+            else if constexpr (ConstantLinearDepth)
+            {
+                interpX.SetLinearX(x);
+                z = constantSpanDepth;
+            }
+            else
+            {
+                interpX.SetXFast(x);
+                z = spanDepth.Interpolate();
+            }
 
-        u32 vertexColor;
-        s16 textureS;
-        s16 textureT;
-        spanAttributes.InterpolateCachedPixel<ConstantColor, ConstantLinearDepth, ConstantTextureT>(
-            vertexColor, textureS, textureT, packedSpanColor);
-        const u32 texel = pixelState.TexturePixels[
-            NDS4MiSTerCachedTextureIndexForMode<WrapMode>(
-                textureS, textureT,
-                pixelState.TextureWidth, pixelState.TextureHeight,
-                pixelState.TextureWidthMask, pixelState.TextureHeightMask,
-                pixelState.TextureWrapFlags,
-                pixelState.TextureWidthShift)];
-        u32 color;
-        if constexpr (NeutralOpaque)
-        {
-            static_assert(ConstantColor && ConstantLinearDepth);
-            if (!NDS4MiSTerNeutralOpaqueCachedPixel(texel, alphaRef, color))
+            if constexpr (fixed)
+            {
+                textureS = static_cast<s16>(linear.S >> 16);
+                textureT = static_cast<s16>(linear.T >> 16);
+                linear.S += linear.StepS;
+                linear.T += linear.StepT;
+            }
+            if (!NDS4MiSTerSelectCachedDepthPixel(
+                    DepthBuffer, AttrBuffer, LowerLayerBufferSize, z, pixeladdr))
                 continue;
-        }
-        else if (!NDS4MiSTerModulateVisibleCachedPixel(
-                texel, vertexColor, polyAlpha, alphaRef, color))
-            continue;
-        const u8 alpha = color >> 24;
 
-        if (alpha == 31)
-        {
-            DepthBuffer[pixeladdr] = z;
-            ColorBuffer[pixeladdr] = color;
-            AttrBuffer[pixeladdr] = polyattr;
-        }
-        else
-        {
-            if (!writeTranslucentDepth) z = -1;
-            PlotTranslucentPixel(pixeladdr, color, z, polyattr, 0);
+            if constexpr (!fixed)
+                spanAttributes.InterpolateCachedPixel<ConstantColor, ConstantLinearDepth, ConstantTextureT>(
+                vertexColor, textureS, textureT, packedSpanColor);
+            const u32 texel = pixelState.TexturePixels[
+                NDS4MiSTerCachedTextureIndexForMode<WrapMode>(
+                    textureS, textureT,
+                    pixelState.TextureWidth, pixelState.TextureHeight,
+                    pixelState.TextureWidthMask, pixelState.TextureHeightMask,
+                    pixelState.TextureWrapFlags,
+                    pixelState.TextureWidthShift)];
+            u32 color;
+            if constexpr (NeutralOpaque)
+            {
+                static_assert(ConstantColor && ConstantLinearDepth);
+                if (!NDS4MiSTerNeutralOpaqueCachedPixel(texel, alphaRef, color))
+                    continue;
+            }
+            else if (!NDS4MiSTerModulateVisibleCachedPixel(
+                    texel, vertexColor, polyAlpha, alphaRef, color))
+                continue;
+            const u8 alpha = color >> 24;
 
-            if (NDS4MiSTerCachedPixelHasLowerLayer(
-                    AttrBuffer, LowerLayerBufferSize, pixeladdr))
-                PlotTranslucentPixel(
-                    pixeladdr + BufferSize, color, z, polyattr, 0);
+            if (alpha == 31)
+            {
+                DepthBuffer[pixeladdr] = z;
+                ColorBuffer[pixeladdr] = color;
+                AttrBuffer[pixeladdr] = polyattr;
+            }
+            else
+            {
+                if (!writeTranslucentDepth) z = -1;
+                PlotTranslucentPixel(pixeladdr, color, z, polyattr, 0);
+
+                if (NDS4MiSTerCachedPixelHasLowerLayer(
+                        AttrBuffer, LowerLayerBufferSize, pixeladdr))
+                    PlotTranslucentPixel(
+                        pixeladdr + BufferSize, color, z, polyattr, 0);
+            }
+        }
+    };
+    if constexpr (NeutralOpaque)
+    {
+        if (GPU3D.NiNoKuniRendererEnabled() && endX - firstX >= 4 &&
+            spanAttributes.PrepareLinearTexture(firstX, endX, linear))
+        {
+            draw(std::true_type{});
+            interpX.SetLinearX(endX - 1);
+            return;
         }
     }
+    draw(std::false_type{});
 }
 
 template<bool FrontFacing>
@@ -6918,6 +6942,7 @@ void SoftRenderer3D::RenderFrame()
         GPU3D.RectangleTextureXEnabled() : RectangleTextureXOverride != 0;
     TextureCache.NColor8PaletteExpansionEnabled = NColor8PaletteOverride < 0 ?
         GPU3D.NColor8PaletteExpansionEnabled() : NColor8PaletteOverride != 0;
+    TextureCache.ValidateBytes = GPU3D.NiNoKuniRendererEnabled();
     TextureCache.RangeHashReuseEnabled = TextureRangeHashOverride < 0 ?
         GPU3D.TextureRangeHashReuseEnabled() : TextureRangeHashOverride != 0;
     TextureCache.CompressedPaletteRangeEnabled = GPU3D.CompressedPaletteRangeEnabled();

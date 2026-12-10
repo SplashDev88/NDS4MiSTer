@@ -201,6 +201,8 @@ public:
     bool NColor8PaletteExpansionEnabled() const noexcept { return UseNColor8PaletteExpansion; }
     void SetFilterUnchangedTextureBlocks(bool enabled) noexcept { FilterUnchangedTextureBlocks = enabled; }
     bool FilterUnchangedTextureBlocksEnabled() const noexcept { return FilterUnchangedTextureBlocks; }
+    void SetNiNoKuniRenderer(bool enabled) noexcept { UseNiNoKuniRenderer = enabled; }
+    bool NiNoKuniRendererEnabled() const noexcept { return UseNiNoKuniRenderer; }
     void SetTextureRangeHashReuseEnabled(bool enabled) noexcept { UseTextureRangeHashReuse = enabled; }
     bool TextureRangeHashReuseEnabled() const noexcept { return UseTextureRangeHashReuse; }
     void SetCompressedPaletteRangeEnabled(bool enabled) noexcept { UseCompressedPaletteRange = enabled; }
@@ -459,6 +461,7 @@ public:
     bool PositionalDamageProbeEligible = false;
     bool UseSpriteRasterSpans = false;
     bool UseSpriteRasterSpansWithoutAA = false;
+    bool UseNiNoKuniRenderer = false;
     bool UseTextureRangeHashReuse = false;
     bool UseCompressedPaletteRange = false;
     bool UseTextureOpacity = false;

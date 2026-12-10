@@ -9,8 +9,59 @@
 static SoftRenderer3D& soft(NDS& n) {
     return *static_cast<SoftRenderer3D*>(static_cast<SoftRenderer&>(n.GetRenderer()).Rend3D.get());
 }
+static void check_linear_texture_steps()
+{
+    using Linear = SoftRenderer3D::Interpolator<0>;
+    for (s32 width = 1; width <= 256; ++width)
+    {
+        for (s32 fraction = 0; fraction < width; ++fraction)
+        {
+            Linear edge(-5, width-5, 4096, 4096, false);
+            const s32 delta = (65535 - fraction) / width * width + fraction;
+            Linear::SpanInterpolator span(edge, 0, 0, 0, 0, 0, 0,
+                -32768, -32768+delta, 32767, 32767-delta);
+            Linear::SpanInterpolator::LinearTexture fixed;
+            const s32 first = -5 + (fraction % 3);
+            if (first > width-5) continue;
+            require(span.PrepareLinearTexture(first, width-4, fixed), "in-range linear span rejected");
+            for (s32 x = first; x <= width-5; ++x)
+            {
+                s32 values[5] = {};
+                edge.SetLinearX(x);
+                span.Interpolate<3,true>(values);
+                require(static_cast<s16>(fixed.S >> 16) == values[3] &&
+                        static_cast<s16>(fixed.T >> 16) == values[4], "linear texcoord differs");
+                fixed.S += fixed.StepS;
+                fixed.T += fixed.StepT;
+            }
+        }
+    }
+    for (const auto& row : {std::array<int,4>{64,8192,0,64}, {257,4096,0,257},
+                            {0,4096,0,1}, {64,4096,-1,64}, {64,4096,0,66}})
+    {
+        Linear edge(0,row[0],4096,row[1],false);
+        Linear::SpanInterpolator span(edge,0,0,0,0,0,0,0,16,16,0);
+        Linear::SpanInterpolator::LinearTexture fixed;
+        require(!span.PrepareLinearTexture(row[2],row[3],fixed), "unsupported span accepted");
+    }
+}
 int main() try {
     using namespace nds4mister::replay;
+    check_linear_texture_steps();
+    GameQuerySelection japanese{GameQueryProfile::Fast,{{{'B','2','K','J'}},0,0x35d423a3u},true};
+    require(!matches_game_cartridge(japanese,NiNoKuniRendererCartridges),"Japanese pacing profile changed");
+    for (auto identity : NiNoKuniRendererCartridges) {
+        GameQuerySelection selected{GameQueryProfile::Fast, identity, true};
+        require(matches_game_cartridge(selected,NiNoKuniRendererCartridges),"exact cartridge rejected");
+        selected.identified=false;
+        require(!matches_game_cartridge(selected,NiNoKuniRendererCartridges),"unidentified cartridge accepted");
+        selected.identified=true;
+        ++selected.identity.revision;
+        require(!matches_game_cartridge(selected,NiNoKuniRendererCartridges),"wrong revision accepted");
+        --selected.identity.revision;
+        selected.identity.header_crc32 ^= 1;
+        require(!matches_game_cartridge(selected,NiNoKuniRendererCartridges),"wrong header accepted");
+    }
     verify_umk3_regions(umk3_texture_range_hash_profile);
     unsigned transitions=0;
     for(const char* setting : {static_cast<const char*>(nullptr),"auto","0","1","invalid"}) {
@@ -63,11 +114,27 @@ int main() try {
             }
         }
     }
-    unsigned frames=0;
+    // Snapshot checks must see every byte across a wrap, including the
+    // second pass of a range larger than the VRAM bank.
+    for (u32 size : {32u, 8192u, 131072u*2}) {
+        auto* bytes = ref->GPU.VRAMFlat_TexPal;
+        constexpr u32 region=131072, start=region-8;
+        std::vector<u8> saved;
+        cache.SnapshotRange(saved,bytes,region,start,size);
+        u64 dirty[16]; std::memset(dirty,255,sizeof(dirty));
+        auto differs=[&]{return cache.CheckInvalid(start,size,0,dirty,bytes,region,nullptr,&saved);};
+        require(!differs(),"unchanged snapshot");
+        bytes[1]^=1;require(differs(),"wrapped change missed");bytes[1]^=1;
+        saved.back()^=1;require(differs(),"last byte missed");
+        std::memset(dirty,0,sizeof(dirty));require(!differs(),"ignored clean range");
+    }
+    unsigned frames=0, snapshots=0, fallback=0;
+    for (bool full : {false,true})
     for(unsigned format:{0u,1u,2u,3u,4096u}) {
         ref=machine(true);test=machine(true);
         ref->GPU.GPU3D.SetTextureRangeHashReuseEnabled(false);
         test->GPU.GPU3D.SetTextureRangeHashReuseEnabled(true);
+        if (full) soft(*test).TextureCache.SnapshotBytes=soft(*test).TextureCache.MaxSnapshotBytes;
         for(auto* n:{ref.get(),test.get()}) {
             frame(*n,format);auto& gpu=n->GPU;
             for(unsigned i=0;i<32768;++i)gpu.VRAM_E[i]=u8(i*7+(i>>6));
@@ -77,6 +144,7 @@ int main() try {
             }
         }
         for(unsigned step=0;step<7;++step) {
+            test->GPU.GPU3D.SetNiNoKuniRenderer(step!=3);
             for(auto* n:{ref.get(),test.get()}) {
                 if(step==2 || step==5)n->GPU.VRAM_A[33]^=255;
                 if(step==3)n->GPU.VRAM_E[129]^=31;
@@ -89,10 +157,16 @@ int main() try {
                 render(*n);
             }
             auto& a=soft(*ref);auto& b=soft(*test);
+            for(const auto& kv:b.TextureCache.Cache) {
+                if(kv.second.CompareBytes) ++snapshots;
+                else if(full && step!=3) ++fallback;
+            }
             require(!std::memcmp(a.ColorBuffer,b.ColorBuffer,sizeof(a.ColorBuffer)),"color differs");
             require(!std::memcmp(a.DepthBuffer,b.DepthBuffer,sizeof(a.DepthBuffer)),"depth differs");
             require(!std::memcmp(a.AttrBuffer,b.AttrBuffer,sizeof(a.AttrBuffer)),"attributes differ");++frames;
         }
     }
+    require(snapshots && fallback,"missing snapshot or budget fallback coverage");
+    std::printf("TEXTURE_BYTES_PASS snapshots=%u fallback=%u\n",snapshots,fallback);
     std::printf("TEXTURE_RANGE_HASH_PASS checks=%u oracle_calls=%u render_frames=%u all_color_depth_attribute_planes_equal=1\n",checks,calls,frames);return 0;
 } catch(const std::exception& e) {std::fprintf(stderr,"FAIL %s\n",e.what());return 1;}

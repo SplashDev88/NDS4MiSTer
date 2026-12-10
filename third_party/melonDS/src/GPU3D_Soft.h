@@ -1901,6 +1901,38 @@ private:
                 return true;
             }
 
+            struct LinearTexture
+            {
+                u32 S, T, StepS, StepT;
+            };
+
+            // For d <= 256, rounding the signed 16.16 step upward introduces
+            // less than d/65536 <= 1/d error over the whole span. Every exact
+            // fraction is a multiple of 1/d, so its floor cannot change.
+            // Unsigned wrap preserves the signed 16-bit texture coordinate.
+            bool PrepareLinearTexture(s32 firstX, s32 endX, LinearTexture& out)
+            {
+                const s32 d = Parent.xdiff;
+                if (!Parent.linear || d <= 0 || d > 256 ||
+                    firstX < Parent.x0 || endX - 1 > Parent.x1)
+                    return false;
+                auto setup = [&](int i, u32& value, u32& step) {
+                    const u32 origin = static_cast<u32>(Base[i]) +
+                        (Ascending[i] ? 0u : Delta[i]);
+                    const u32 fraction = StepRemainder[i] << 16;
+                    step = static_cast<u32>(StepQuotient[i]) << 16;
+                    if (Ascending[i])
+                        step += Parent.divideSpanLinear(fraction + d - 1);
+                    else
+                        step -= Parent.divideSpanLinear(fraction);
+                    value = (origin << 16) + step * static_cast<u32>(firstX - Parent.x0);
+                };
+                setup(3, out.S, out.StepS);
+                setup(4, out.T, out.StepT);
+                Valid = false;
+                return true;
+            }
+
             struct PerspectiveBatchCoefficients
             {
                 s32 Origin256[5];

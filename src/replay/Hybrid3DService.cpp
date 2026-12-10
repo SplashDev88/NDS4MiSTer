@@ -904,6 +904,7 @@ public:
     void configure_sprite_spans_without_aa(bool enabled) { sprite_spans_without_aa_ = matched_display_test_ && enabled; }
     void configure_dawn_damage_probe(bool enabled) { dawn_damage_probe_ = enabled; }
 
+    void configure_nino_renderer(bool enabled) { nino_renderer_ = enabled; }
     void configure_radiant_capture(bool enabled) { radiant_capture_ = enabled; }
 
     void configure_ffiii_display(bool enabled) { ffiii_display_ = enabled; }
@@ -1423,6 +1424,7 @@ private:
         nds_->GPU.GPU3D.SetShadowOmissionEnabled(mkds_shadow_omission_);
         nds_->GPU.GPU3D.SetPairedTextureCoordinatesEnabled(paired_texcoords_);
         nds_->GPU.GPU3D.SetSolidSpansEnabled(solid_spans_);
+        nds_->GPU.GPU3D.SetNiNoKuniRenderer(nino_renderer_);
         nds_->GPU.GPU3D.SetTextureRangeHashReuseEnabled(texture_range_hash_reuse_ || lighting_result_reuse_);
         nds_->GPU.GPU3D.SetCompressedPaletteRangeEnabled(compressed_palette_range_);
         nds_->GPU.GPU3D.SetTextureOpacityEnabled(texture_opacity_);
@@ -6262,6 +6264,7 @@ private:
     bool cop_street_renderer_ = false;
     std::optional<melonDS::RendererSettings> golden_sun_dual_settings_;
     bool golden_sun_capture_only_ = false;
+    bool nino_renderer_ = false;
     bool radiant_capture_ = false;
     std::uint32_t radiant_finishing_capture_ = 0;
     bool golden_sun_display_ = false;
@@ -12565,6 +12568,7 @@ try {
 #ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
             bool fmv_receiver = false;
 #endif
+            bool nino_renderer = false;
             bool radiant_capture = false;
             bool golden_sun_display = false;
             bool ffiii_display = false;
@@ -12659,6 +12663,8 @@ try {
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
                 if (golden_sun_display || pinball_2d) regional_vram_replay = true;
+                nino_renderer = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::NiNoKuniRendererCartridges);
                 radiant_capture = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::RadiantHistoriaDrawCartridges);
                 draw_position_reuse = lighting_result_reuse || radiant_capture;
@@ -12711,6 +12717,7 @@ try {
                     << " filter_unchanged_texture_blocks=" << (cop_street_renderer || lighting_result_reuse)
                     << " row_depth_rectangles=" << row_depth_rectangles
                     << " strange_journey=" << strange_journey_profile
+                    << " nino_renderer=" << nino_renderer
                     << " radiant_capture=" << radiant_capture
                     << " lunar_knights=" << lunar_knights
                     << " pinball_2d=" << pinball_2d
@@ -12770,6 +12777,7 @@ try {
 #ifdef NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR
             candidate->configure_movie_receiver_before_initialize(fmv_receiver);
 #endif
+            candidate->configure_nino_renderer(nino_renderer);
             candidate->configure_radiant_capture(radiant_capture);
             candidate->configure_golden_sun_display(golden_sun_display);
             candidate->configure_sprite_spans_without_aa(sprite_spans_without_aa);

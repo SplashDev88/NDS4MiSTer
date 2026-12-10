@@ -96,6 +96,10 @@ inline constexpr GameQueryIdentity PinballTableCartridges[] = {
     {{{'A','P','2','J'}}, 0, 0xd08f11c4u},
 };
 
+inline constexpr GameQueryIdentity NiNoKuniRendererCartridges[] = {
+    {{{'B','2','K','J'}}, 0, 0xa909af4au},
+};
+
 inline constexpr GameQueryIdentity GoldenSunCartridges[] = {
     {{{'B','O','5','E'}}, 0, 0xda061ea1u},
     {{{'B','O','5','P'}}, 0, 0x70878a14u},

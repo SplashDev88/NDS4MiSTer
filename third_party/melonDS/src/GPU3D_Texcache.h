@@ -95,6 +95,7 @@ public:
 
     TexLoaderT& Loader() noexcept { return TexLoader; }
 
+    bool ValidateBytes = false;
     bool RangeHashReuseEnabled = false;
     bool CompressedPaletteRangeEnabled = false;
     bool NColor8PaletteExpansionEnabled = false;
@@ -127,7 +128,8 @@ public:
     }
 
     bool CheckInvalid(u32 start, u32 size, u64 oldHash, u64* dirty, u8* vram, u32 vramSize,
-                      NDS4MiSTerTextureRangeHashes* hashes = nullptr)
+                      NDS4MiSTerTextureRangeHashes* hashes = nullptr,
+                      const std::vector<u8>* snapshot = nullptr)
     {
         u32 startBit = start / VRAMDirtyGranularity;
         u32 bitsCount = ((start + size + VRAMDirtyGranularity - 1) / VRAMDirtyGranularity) - startBit;
@@ -140,6 +142,8 @@ public:
             {
                 // One dirty block is enough to check the entire input range.
                 // Later dirty blocks cannot change that same comparison.
+                if (snapshot)
+                    return !MatchesRange(*snapshot, vram, vramSize, start, size);
                 const auto calculate = [&] { return MaskedHash(vram, vramSize, start, size); };
                 const auto hash = hashes ? hashes->Get(vram, vramSize, start, size, calculate)
                                          : calculate();
@@ -260,7 +264,8 @@ public:
                         if (CheckInvalid(entry.TextureRAMStart[i], entry.TextureRAMSize[i],
                                 entry.TextureHash[i],
                                 textureDirty.Data,
-                                GPU.VRAMFlat_Texture, sizeof(GPU.VRAMFlat_Texture), hashes))
+                                GPU.VRAMFlat_Texture, sizeof(GPU.VRAMFlat_Texture), hashes,
+                                entry.CompareBytes ? &entry.SourceBytes[i] : nullptr))
                             goto invalidate;
                     }
                 }
@@ -270,7 +275,8 @@ public:
                     if (CheckInvalid(entry.TexPalStart, entry.TexPalSize,
                             entry.TexPalHash,
                             texPalDirty.Data,
-                            GPU.VRAMFlat_TexPal, sizeof(GPU.VRAMFlat_TexPal), hashes))
+                            GPU.VRAMFlat_TexPal, sizeof(GPU.VRAMFlat_TexPal), hashes,
+                            entry.CompareBytes ? &entry.SourceBytes[2] : nullptr))
                         goto invalidate;
                 }
 
@@ -444,15 +450,24 @@ public:
             }
         }
 
-        for (int i = 0; i < 2; i++)
+        // The snapshot budget is shared with texture history. If it is full,
+        // use the existing hashes. Remember the choice on the entry so a
+        // later policy change cannot read an uninitialized hash.
+        if (ValidateBytes || (ContentIdentityEnabled && width*height*4 <= 1024*1024))
+            CaptureSnapshot(entry);
+        entry.CompareBytes = ValidateBytes && !entry.SourceBytes[0].empty();
+        if (!entry.CompareBytes)
         {
-            if (entry.TextureRAMSize[i])
-                entry.TextureHash[i] = MaskedHash(GPU.VRAMFlat_Texture, sizeof(GPU.VRAMFlat_Texture),
-                    entry.TextureRAMStart[i], entry.TextureRAMSize[i]);
+            for (int i = 0; i < 2; i++)
+            {
+                if (entry.TextureRAMSize[i])
+                    entry.TextureHash[i] = MaskedHash(GPU.VRAMFlat_Texture, sizeof(GPU.VRAMFlat_Texture),
+                        entry.TextureRAMStart[i], entry.TextureRAMSize[i]);
+            }
+            if (entry.TexPalSize)
+                entry.TexPalHash = MaskedHash(GPU.VRAMFlat_TexPal, sizeof(GPU.VRAMFlat_TexPal),
+                    entry.TexPalStart, entry.TexPalSize);
         }
-        if (entry.TexPalSize)
-            entry.TexPalHash = MaskedHash(GPU.VRAMFlat_TexPal, sizeof(GPU.VRAMFlat_TexPal),
-                entry.TexPalStart, entry.TexPalSize);
 
         auto& texArrays = TexArrays[widthLog2][heightLog2];
         auto& freeTextures = FreeTextures[widthLog2][heightLog2];
@@ -479,8 +494,6 @@ public:
 
         entry.Texture = storagePlace;
 
-        if (ContentIdentityEnabled && width*height*4 <= 1024*1024)
-            CaptureSnapshot(entry);
         TexLoader.UploadTexture(storagePlace.TextureID, width, height, storagePlace.Layer, DecodingBuffer);
         //printf("using storage place %d %d | %d %d (%d)\n", width, height, storagePlace.TexArrayIdx, storagePlace.LayerIdx, array.ImageDescriptor);
 
@@ -574,6 +587,7 @@ private:
 
         u32 TextureRAMStart[2], TextureRAMSize[2];
         u32 TexPalStart, TexPalSize;
+        bool CompareBytes;
         u8 WidthLog2, HeightLog2;
         TexArrayEntry Texture;
 
