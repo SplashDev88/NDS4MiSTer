@@ -2911,7 +2911,9 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
     const bool neutralCachedSpan = rp->PixelState.CachedModulate &&
         constantSpanColor && polyalpha == 31 &&
         (rl >> 3) == 63 && (gl >> 3) == 63 && (bl >> 3) == 63;
-    const auto renderSpanPixel = [this, rp, neutralCachedSpan](
+    const bool reuseFlatTexel = GPU3D.SpanTexelReuseEnabled() && constantSpanColor;
+    u32 previousTexel = ~0u, previousColor = 0;
+    const auto renderSpanPixel = [this, rp, neutralCachedSpan, reuseFlatTexel, &previousTexel, &previousColor](
         u32 vr, u32 vg, u32 vb, s16 s, s16 t)
         __attribute__((always_inline)) -> u32
     {
@@ -2921,6 +2923,16 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
                 return LookupCachedTexel(rp->PixelState, s, t) & 0xff3f3f3fu;
             const u32 vertexColor = (vr >> 3) |
                 ((vg >> 3) << 8) | ((vb >> 3) << 16);
+            if (reuseFlatTexel)
+            {
+                const u32 texel = LookupCachedTexel(rp->PixelState, s, t);
+                if (texel != previousTexel)
+                {
+                    previousColor = NDS4MiSTerModulateCachedPixel(texel, vertexColor, rp->PixelState.PolyAlpha);
+                    previousTexel = texel;
+                }
+                return previousColor;
+            }
             return RenderPixelCachedModulate(
                 rp->PixelState, vertexColor, s, t);
         }

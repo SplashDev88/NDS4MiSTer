@@ -174,6 +174,8 @@ public:
         UseIntegralTextureSpans = enabled;
     }
     void SetFixedWClipRejectEnabled(bool enabled) noexcept { UseFixedWClipReject = enabled; }
+    void SetSpanTexelReuseEnabled(bool enabled) noexcept { ReuseSpanTexels = enabled; }
+    bool SpanTexelReuseEnabled() const noexcept { return ReuseSpanTexels; }
     void SetColoredQuadsEnabled(bool enabled) noexcept { UseColoredQuads = enabled; }
     void SetHorizontalFirstQuadsEnabled(bool enabled) noexcept { UseHorizontalFirstQuads = enabled; }
     bool HorizontalFirstQuadsEnabled() const noexcept { return UseHorizontalFirstQuads; }
@@ -470,6 +472,7 @@ public:
     bool UseSpriteTilesWithoutAA = false;
     bool UseHorizontalFirstQuads = false;
     bool UseColoredQuads = false;
+    bool ReuseSpanTexels = false;
     bool UseFixedWClipReject = false;
     bool OutsideFixedWViewport(int nverts) const noexcept;
     bool UseCoveredSpriteTiles = false;
