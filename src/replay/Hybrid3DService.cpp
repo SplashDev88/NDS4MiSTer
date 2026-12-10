@@ -865,6 +865,7 @@ public:
 
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_lunar_knights(bool enabled) { lunar_knights_ = enabled; }
+    void configure_fixed_w_clip_reject(bool enabled) { fixed_w_clip_reject_ = enabled; }
     void configure_colored_quads(bool enabled) { colored_quads_ = enabled; }
     void configure_summon_hud(bool enabled) { summon_hud_ = enabled; }
     void configure_linear_color_spans(bool enabled) { linear_color_spans_ = enabled; }
@@ -1438,6 +1439,7 @@ private:
         if (draw_position_reuse_) nds_->GPU.GPU3D.SetDrawPositionReuseEnabled();
         nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(occluded_spans_);
         nds_->GPU.GPU3D.SetLinearColorSpansEnabled(linear_color_spans_);
+        nds_->GPU.GPU3D.SetLinearDepthSpansEnabled(linear_color_spans_);
         nds_->GPU.GPU3D.SetApproximateFactorsEnabled(
             approximate_factors_ || cop_street_renderer_, approximate_factors_);
         // The Aliens cartridge profile also benefits from vector BG0 composition.
@@ -1456,6 +1458,7 @@ private:
         nds_->GPU.GPU3D.SetSpriteRasterSpansWithoutAA(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteTilesWithoutAA(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetCoveredSpriteTiles(sprite_spans_without_aa_);
+        nds_->GPU.GPU3D.SetFixedWClipRejectEnabled(fixed_w_clip_reject_);
         nds_->GPU.GPU3D.SetColoredQuadsEnabled(colored_quads_);
         nds_->GPU.GPU3D.SetHorizontalFirstQuadsEnabled(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
@@ -6271,6 +6274,7 @@ private:
     bool linear_color_spans_ = false;
     bool summon_hud_ = false;
     bool colored_quads_ = false;
+    bool fixed_w_clip_reject_ = false;
     bool lunar_knights_ = false;
     bool row_depth_rectangles_ = false;
     bool cop_street_renderer_ = false;
@@ -12589,6 +12593,7 @@ try {
             bool pinball_2d = false;
             bool summon_hud = false;
             bool colored_quads = false;
+            bool fixed_w_clip_reject = false;
             bool strange_journey_profile = false;
             bool occluded_spans = false;
             bool linear_color_spans = false;
@@ -12689,10 +12694,11 @@ try {
                     {{{'B','3','B','E'}}, 0, 0x044a4b9fu}, // Batman: The Brave and the Bold, USA.
                     {{{'Y','V','P','E'}}, 0, 0x8b623991u}, // Valkyrie Profile, USA.
                 };
-                static constexpr nds4mister::replay::GameQueryIdentity LinearColorCartridges[] = {
+                static constexpr nds4mister::replay::GameQueryIdentity ValkyrieCartridges[] = {
                     {{{'Y','V','P','E'}}, 0, 0x8b623991u},
                 };
-                linear_color_spans = nds4mister::replay::matches_game_cartridge(selected, LinearColorCartridges);
+                linear_color_spans = nds4mister::replay::matches_game_cartridge(selected, ValkyrieCartridges);
+                fixed_w_clip_reject = nds4mister::replay::matches_game_cartridge(selected, ValkyrieCartridges);
                 occluded_spans = golden_sun_display || strange_journey_profile ||
                     nds4mister::replay::matches_game_cartridge(selected, OccludedSpanCartridges);
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
@@ -12830,6 +12836,7 @@ try {
             candidate->configure_occluded_spans(occluded_spans);
             candidate->configure_linear_color_spans(linear_color_spans);
             candidate->configure_summon_hud(summon_hud);
+            candidate->configure_fixed_w_clip_reject(fixed_w_clip_reject);
             candidate->configure_colored_quads(colored_quads);
             candidate->configure_lunar_knights(lunar_knights);
             candidate->configure_row_depth_rectangles(row_depth_rectangles);

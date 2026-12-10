@@ -173,6 +173,7 @@ public:
     {
         UseIntegralTextureSpans = enabled;
     }
+    void SetFixedWClipRejectEnabled(bool enabled) noexcept { UseFixedWClipReject = enabled; }
     void SetColoredQuadsEnabled(bool enabled) noexcept { UseColoredQuads = enabled; }
     void SetHorizontalFirstQuadsEnabled(bool enabled) noexcept { UseHorizontalFirstQuads = enabled; }
     bool HorizontalFirstQuadsEnabled() const noexcept { return UseHorizontalFirstQuads; }
@@ -192,6 +193,8 @@ public:
     }
     void SetPositionalDamageProbeEligible(bool eligible) noexcept { PositionalDamageProbeEligible = eligible; }
     bool IsPositionalDamageProbeEligible() const noexcept { return PositionalDamageProbeEligible; }
+    void SetLinearDepthSpansEnabled(bool enabled) noexcept { UseLinearDepthSpans = enabled; }
+    bool LinearDepthSpansEnabled() const noexcept { return UseLinearDepthSpans; }
     void SetLinearColorSpansEnabled(bool enabled) noexcept { UseLinearColorSpans = enabled; }
     bool LinearColorSpansEnabled() const noexcept { return UseLinearColorSpans; }
     void SetRectangleTextureXEnabled(bool enabled) noexcept { UseRectangleTextureX = enabled; }
@@ -467,6 +470,8 @@ public:
     bool UseSpriteTilesWithoutAA = false;
     bool UseHorizontalFirstQuads = false;
     bool UseColoredQuads = false;
+    bool UseFixedWClipReject = false;
+    bool OutsideFixedWViewport(int nverts) const noexcept;
     bool UseCoveredSpriteTiles = false;
     bool PositionalDamageProbeEligible = false;
     bool UseSpriteRasterSpans = false;
@@ -478,6 +483,7 @@ public:
     bool UseNColor8PaletteExpansion = false;
     bool UseRectangleTextureX = false;
     bool UseLinearColorSpans = false;
+    bool UseLinearDepthSpans = false;
     BackgroundReuseMode BackgroundMode = BackgroundReuseMode::Off;
     bool UseSolidSpans = false;
     bool UseApproximateFactors = false;

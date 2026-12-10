@@ -100,6 +100,46 @@ void compare(const GPU3D& reference, const GPU3D& candidate)
             throw std::runtime_error("vertex mismatch");
     }
 }
+void check_fixed_w_clip(GPU3D& reference, GPU3D& candidate)
+{
+    constexpr s32 w = 1 << 19;
+    candidate.SetFixedWClipRejectEnabled(true);
+    unsigned cases = 0, rejected = 0;
+    for (int primitive : {0, 1, 2, 3})
+        for (int axis : {0, 1})
+            for (int sign : {-1, 1})
+                for (int offset : {-1, 0, 1})
+                    for (bool varyingW : {false, true})
+                    {
+                        for (auto* gpu : {&reference, &candidate})
+                        {
+                            prepare(*gpu, {-w/2, w/2, w/3, -w/3}, 31, 4, true);
+                            gpu->PolygonMode = primitive;
+                            for (int i = 0; i < 3 + (primitive & 1); ++i)
+                            {
+                                auto& position = gpu->TempVertexBuffer[i].Position;
+                                position[axis] = sign * (w + (i == 0 ? offset : i + 1));
+                                position[3] = w - (varyingW && i == 1 ? 16 : 0);
+                            }
+                        }
+                        const bool outside = candidate.OutsideFixedWViewport(3 + (primitive & 1));
+                        if (outside != (offset == 1 && !varyingW))
+                            throw std::runtime_error("fixed-W boundary classification mismatch");
+                        reference.SubmitPolygon();
+                        candidate.SubmitPolygon();
+                        compare(reference, candidate);
+                        if (primitive < 2 && outside)
+                        {
+                            if (reference.NumPolygons)
+                                throw std::runtime_error("discarded polygon was visible");
+                            ++rejected;
+                        }
+                        ++cases;
+                    }
+    candidate.SetFixedWClipRejectEnabled(false);
+    std::cout << "FIXED_W_CLIP_PASS cases=" << cases << " rejected=" << rejected << '\n';
+}
+
 }
 
 int main() try
@@ -108,6 +148,7 @@ int main() try
     auto trial = make_machine();
     auto& reference = base->GPU.GPU3D;
     auto& candidate = trial->GPU.GPU3D;
+    check_fixed_w_clip(reference, candidate);
     candidate.SetColoredQuadsEnabled(true);
     const Shape shapes[] = {{-W/2, W/2, W/2, -W/2}, {-W-183, W/3, W/2, -W/2},
         {-W/3, W+101, W/2, -W/2}, {-W/3, W/3, W+79, -W/2},

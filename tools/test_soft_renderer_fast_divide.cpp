@@ -189,10 +189,11 @@ static bool testZSpanInterpolator()
             {
                 melonDS::NDS4MiSTerZSpanInterpolator span(
                     z0, z1, xdiff, reciprocal);
+                auto depth = span.StartFixedStep(0, xdiff);
                 for (std::int32_t x = 0; x <= xdiff; ++x)
                 {
-                    if (span.Interpolate(x, xdiff) !=
-                            referenceZSpan(z0, z1, x, xdiff, reciprocal))
+                    const auto expected = referenceZSpan(z0, z1, x, xdiff, reciprocal);
+                    if (depth.Next() != expected || span.Interpolate(x, xdiff) != expected)
                         return false;
                 }
 
@@ -234,6 +235,10 @@ static bool testZSpanInterpolator()
         std::int32_t x = randomWord() % (xdiff + 1);
         for (unsigned probe = 0; probe < 8; ++probe)
         {
+            auto depth = span.StartFixedStep(x, xdiff);
+            for (auto index = x; index <= xdiff && index < x + 4; ++index)
+                if (depth.Next() != referenceZSpan(z0, z1, index, xdiff, reciprocal))
+                    return false;
             if (span.Interpolate(x, xdiff) !=
                     referenceZSpan(z0, z1, x, xdiff, reciprocal))
                 return false;

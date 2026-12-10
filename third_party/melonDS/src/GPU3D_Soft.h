@@ -534,6 +534,27 @@ NDS4MiSTerPerspectiveFactors4(
 class NDS4MiSTerZSpanInterpolator
 {
 public:
+    // The DS divides the native span depth by 8192 after multiplying.
+    // Keeping that numerator across adjacent pixels preserves all 13 low bits.
+    struct FixedStep
+    {
+        u64 value;
+        u64 step;
+        s32 Next() noexcept
+        {
+            const s32 result = static_cast<s32>(value >> 13);
+            value += step;
+            return result;
+        }
+    };
+
+    constexpr FixedStep StartFixedStep(s32 x, s32 width) const noexcept
+    {
+        if (Constant) return {static_cast<u64>(Z0) << 13, 0};
+        const u32 factor = static_cast<u32>(Ascending ? x : width - x);
+        return {(static_cast<u64>(Base) << 13) + StepNumerator * factor,
+                Ascending ? StepNumerator : 0u - StepNumerator};
+    }
     constexpr NDS4MiSTerZSpanInterpolator() = default;
 
     constexpr NDS4MiSTerZSpanInterpolator(
@@ -1767,6 +1788,14 @@ private:
                 : Parent(parent), Z0(z0), Z1(z1),
                   ZRecurrence(z0, z1, parent.xdiff, parent.xrecip_z)
             {
+            }
+
+            [[gnu::always_inline]] inline bool
+            StartLinearDepth(s32 x, NDS4MiSTerZSpanInterpolator::FixedStep& state) const noexcept
+            {
+                if (Parent.wbuffer) return false;
+                state = ZRecurrence.StartFixedStep(x - Parent.x0, Parent.xdiff);
+                return true;
             }
 
             [[gnu::always_inline]] inline bool

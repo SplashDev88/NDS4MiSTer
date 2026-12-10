@@ -1148,6 +1148,28 @@ bool ClipCoordsEqual(Vertex* a, Vertex* b)
            a->Position[3] == b->Position[3];
 }
 
+// At constant positive W, clipping an edge cannot extend either screen
+// coordinate beyond its endpoints. A strict comparison keeps boundary pixels.
+bool GPU3D::OutsideFixedWViewport(int nverts) const noexcept
+{
+    constexpr s32 w = 1 << 19;
+    const auto& v = TempVertexBuffer;
+    if (v[0].Position[3] != w || v[1].Position[3] != w || v[2].Position[3] != w ||
+        (nverts == 4 && v[3].Position[3] != w))
+        return false;
+
+    for (int axis = 0; axis < 2; ++axis)
+    {
+        if (v[0].Position[axis] > w && v[1].Position[axis] > w && v[2].Position[axis] > w &&
+            (nverts == 3 || v[3].Position[axis] > w))
+            return true;
+        if (v[0].Position[axis] < -w && v[1].Position[axis] < -w && v[2].Position[axis] < -w &&
+            (nverts == 3 || v[3].Position[axis] < -w))
+            return true;
+    }
+    return false;
+}
+
 void GPU3D::SubmitPolygon() noexcept
 {
 #if NDS4MISTER_GEOMETRY_TIMERS
@@ -1176,6 +1198,13 @@ void GPU3D::SubmitPolygon() noexcept
     PolygonPipeline = 8;
     VertexSlotCounter = 1;
     VertexSlotsFree = 0b11110;
+
+    // Strips may reuse transformed vertices from the preceding polygon.
+    if (UseFixedWClipReject && PolygonMode < 2 && OutsideFixedWViewport(nverts))
+    {
+        LastStripPolygon = nullptr;
+        return;
+    }
 
     // culling
     // TODO: work out how it works on the real thing

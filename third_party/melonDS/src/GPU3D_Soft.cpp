@@ -2178,9 +2178,11 @@ SoftRenderer3D::RenderCachedModulateInteriorSpanMode(
 
     Interpolator<0>::SpanInterpolator::LinearTexture linear{};
     Interpolator<0>::SpanInterpolator::LinearColorTexture colorTexture;
+    NDS4MiSTerZSpanInterpolator::FixedStep linearDepth;
     auto draw = [&](auto policy) {
         constexpr bool fixed = decltype(policy)::value == 1;
-        constexpr bool allFixed = decltype(policy)::value == 2;
+        constexpr bool allFixed = decltype(policy)::value >= 2;
+        constexpr bool fixedDepth = decltype(policy)::value == 3;
         for (s32 x = firstX; x < endX; ++x)
         {
             u32 pixeladdr = rowAddress + x;
@@ -2188,7 +2190,9 @@ SoftRenderer3D::RenderCachedModulateInteriorSpanMode(
             u32 vertexColor = packedSpanColor;
             s16 textureS, textureT;
             s32 z;
-            if constexpr (fixed)
+            if constexpr (fixedDepth)
+                z = linearDepth.Next();
+            else if constexpr (fixed)
                 z = constantSpanDepth;
             else if constexpr (ConstantLinearDepth)
             {
@@ -2277,7 +2281,12 @@ SoftRenderer3D::RenderCachedModulateInteriorSpanMode(
         if (GPU3D.LinearColorSpansEnabled() && endX - firstX >= 8 &&
             spanAttributes.PrepareLinearColorTexture(firstX, endX, colorTexture))
         {
-            draw(std::integral_constant<int, 2>{});
+            if (GPU3D.LinearDepthSpansEnabled() && spanDepth.StartLinearDepth(firstX, linearDepth))
+            {
+                draw(std::integral_constant<int, 3>{});
+                interpX.SetLinearX(endX - 1);
+            }
+            else draw(std::integral_constant<int, 2>{});
             return;
         }
     }
