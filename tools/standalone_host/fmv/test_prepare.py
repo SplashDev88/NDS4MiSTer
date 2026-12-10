@@ -172,6 +172,28 @@ class PrepareTests(unittest.TestCase):
         spec['source_sha256']='0'*64
         with self.assertRaises(ValueError):movie(source,spec)
 
+    def test_nino_matrix_workspace_and_hooks(self):
+        root = Path(__file__).parent
+        profiles = json.loads((root / 'profiles.json').read_text())['profiles']
+        selected = [p for p in profiles if 'skin_matrices' in p]
+        self.assertEqual({p['key'] for p in selected}, {'NINO', 'NINO_EN10'})
+        blob = (root / 'guest/nino_skin.bin').read_bytes()
+        self.assertEqual(len(blob) % 32, 0)
+        self.assertTrue(0 < len(blob) <= 0x2000)
+        arena = 0x0215c1e0
+        sites = [0x02036560, 0x0203520c, 0x02035450, 0x020355f4,
+                 0x02035840, 0x02041174, 0x02035134, 0x02009b6c]
+        for profile in selected:
+            self.assertEqual(profile['skin_matrices']['sha256'], digest(blob))
+            patches = {p['pc']: p for p in profile['code_patches'] if p['overlay'] is None}
+            low = patches[0x02007c50]
+            self.assertEqual(bytes.fromhex(low['before']), struct.pack('<I', arena))
+            self.assertEqual(bytes.fromhex(low['after']), struct.pack('<I', arena + len(blob)))
+            for index, pc in enumerate(sites):
+                insn, = struct.unpack('<I', bytes.fromhex(patches[pc]['after']))
+                self.assertEqual(insn >> 24, 0xeb if index in (2, 3) else 0xea)
+                self.assertEqual(pc + 8 + ((insn & 0xffffff) << 2), arena + index * 4)
+
     def test_registry_has_only_verified_generated_hooks_and_metadata(self):
         root=Path(__file__).parent
         registry=json.loads((root/'profiles.json').read_text())

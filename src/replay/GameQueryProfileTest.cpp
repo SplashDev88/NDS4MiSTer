@@ -482,8 +482,8 @@ int main(int argc, char** argv)
               "unqualified FFIII header uses the original movie path");
     }
     const GameQueryIdentity movies[] = {
-        {{{'B','2','K','J'}}, 0, 0x56588d29u},
-        {{{'B','2','K','J'}}, 0, 0xf2d6c66fu},
+        {{{'B','2','K','J'}}, 0, 0x35d423a3u},
+        {{{'B','2','K','J'}}, 0, 0xa909af4au},
         {{{'Y','Q','U','E'}}, 0, 0x93bba687u},
         {{{'B','M','T','E'}}, 0, 0xae6c8af6u},
         {{{'A','X','F','E'}}, 0, 0x4fa8f939u},

@@ -214,12 +214,12 @@
       "source_size": 536870912,
       "source_sha256": "7c78318ae93bd5639e592be98b22114e2160c54397f7bfff5e1bfe61b54a4f3c",
       "output_size": 536870912,
-      "qualified_image_sha256": "3938a8549a20893414c769b1d21e9d8ac763f0af84c4097d2b90ca93b29669ad",
+      "qualified_image_sha256": "80c60ab537fe091c62b6a93a2da57fac437cedbe397c2203b922da75c1f457b4",
       "capacity": 12,
-      "used": 480013824,
-      "arm9_offset": 479495168,
-      "arm9_bytes": 448964,
-      "arm9_sha256": "f3d1e15d67969affc25de6bd0fd376b186fd34aead6e75c3e9637487b6bd73a2",
+      "used": 480469504,
+      "arm9_offset": 480013824,
+      "arm9_bytes": 455568,
+      "arm9_sha256": "67344b79db97d4243747d8b8ef59a8772e8afda30fd8d1bc9544a8cab2fb568a",
       "overlays": [
         {
           "id": 13,
@@ -471,15 +471,72 @@
           "pc": 34070176,
           "before": "f0432de9",
           "after": "4706feea"
+        },
+        {
+          "overlay": null,
+          "pc": 33586256,
+          "before": "e0c11502",
+          "after": "a0db1502"
+        },
+        {
+          "overlay": null,
+          "pc": 33776992,
+          "before": "006081e5",
+          "after": "1e9704ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33772044,
+          "before": "009083e5",
+          "after": "f49b04ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33772624,
+          "before": "c237ffeb",
+          "after": "649b04eb"
+        },
+        {
+          "overlay": null,
+          "pc": 33773044,
+          "before": "6537ffeb",
+          "after": "fc9a04eb"
+        },
+        {
+          "overlay": null,
+          "pc": 33773632,
+          "before": "0c0084e5",
+          "after": "6a9a04ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33821044,
+          "before": "003082e5",
+          "after": "1e6c04ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33771828,
+          "before": "f04f2de9",
+          "after": "2f9c04ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33594220,
+          "before": "02c080e0",
+          "after": "a24905ea"
         }
       ],
-      "assembled_sha256": "3938a8549a20893414c769b1d21e9d8ac763f0af84c4097d2b90ca93b29669ad",
+      "assembled_sha256": "80c60ab537fe091c62b6a93a2da57fac437cedbe397c2203b922da75c1f457b4",
       "compact_files": {
         "prefix": 2212352,
         "alignment": 128,
         "source_fat_sha256": "48f67fdb7dd58aac6cd358a9708e31e809069a23cf43ba99c0466f349df795c3",
         "output_fat_sha256": "6355f54a4ebb2368b4ff71ab2b8d8f54433d321f751cf6893455a84cb8744331",
         "files_end": 479495100
+      },
+      "skin_matrices": {
+        "sha256": "604da6598929bdd3d16c0b4ce951b3ebc29976c93b860ee9a5ef9ea1f52cbc55"
       }
     },
     {
@@ -1746,12 +1803,12 @@
       "source_size": 536870912,
       "source_sha256": "1ce3fdaf9d83a813328d642e4c7ef41ec8d6273f497b98a09355f9f6f821c627",
       "output_size": 536870912,
-      "qualified_image_sha256": "e109dfb3171c023050348f3fbf024cd6064e5d4eaad7b20d4b7ba5c6c749ef1d",
+      "qualified_image_sha256": "7468cb652c956bfe1ef1ac736d7caa6a9375ea2741a315a78fec5b9bc87acd97",
       "capacity": 12,
-      "used": 486051328,
-      "arm9_offset": 485532672,
-      "arm9_bytes": 448964,
-      "arm9_sha256": "fb79214088f48bba88526c2a97fb47e3e7ef3c68e3484cdc80af581b271e5164",
+      "used": 486507008,
+      "arm9_offset": 486051328,
+      "arm9_bytes": 455568,
+      "arm9_sha256": "0e17b9658fe24898bd6dc9e723e7978184382db5fabdab0312c8466ba884bb04",
       "overlays": [
         {
           "id": 13,
@@ -2003,9 +2060,63 @@
           "pc": 34070176,
           "before": "f0432de9",
           "after": "4706feea"
+        },
+        {
+          "overlay": null,
+          "pc": 33586256,
+          "before": "e0c11502",
+          "after": "a0db1502"
+        },
+        {
+          "overlay": null,
+          "pc": 33776992,
+          "before": "006081e5",
+          "after": "1e9704ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33772044,
+          "before": "009083e5",
+          "after": "f49b04ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33772624,
+          "before": "c237ffeb",
+          "after": "649b04eb"
+        },
+        {
+          "overlay": null,
+          "pc": 33773044,
+          "before": "6537ffeb",
+          "after": "fc9a04eb"
+        },
+        {
+          "overlay": null,
+          "pc": 33773632,
+          "before": "0c0084e5",
+          "after": "6a9a04ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33821044,
+          "before": "003082e5",
+          "after": "1e6c04ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33771828,
+          "before": "f04f2de9",
+          "after": "2f9c04ea"
+        },
+        {
+          "overlay": null,
+          "pc": 33594220,
+          "before": "02c080e0",
+          "after": "a24905ea"
         }
       ],
-      "assembled_sha256": "e109dfb3171c023050348f3fbf024cd6064e5d4eaad7b20d4b7ba5c6c749ef1d",
+      "assembled_sha256": "7468cb652c956bfe1ef1ac736d7caa6a9375ea2741a315a78fec5b9bc87acd97",
       "description": "Ni no Kuni: The Jet-Black Mage, English translation v1.0",
       "compact_files": {
         "prefix": 2211840,
@@ -2013,6 +2124,9 @@
         "source_fat_sha256": "c679bc5935e7d1b2a2cc492aeffc06a7a58f2525d336064ca91c2e240fc826dc",
         "output_fat_sha256": "aa9db188307d1f01db0a5d6c5c8090f653046910bdd9ec1006ad73279eaf67e0",
         "files_end": 485532220
+      },
+      "skin_matrices": {
+        "sha256": "604da6598929bdd3d16c0b4ce951b3ebc29976c93b860ee9a5ef9ea1f52cbc55"
       }
     },
     {

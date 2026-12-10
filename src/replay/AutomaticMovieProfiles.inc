@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Qualified virtual headers; keep GameQueryProfile.h training line positions stable.
-        {{{'B','2','K','J'}}, 0, 0x56588d29u},
-        {{{'B','2','K','J'}}, 0, 0xf2d6c66fu}, // English translation v1.0, exact virtual image.
+        {{{'B','2','K','J'}}, 0, 0x35d423a3u},
+        {{{'B','2','K','J'}}, 0, 0xa909af4au}, // English translation v1.0, exact virtual image.
         {{{'Y','Q','U','E'}}, 0, 0x93bba687u},
         {{{'B','M','T','E'}}, 0, 0xae6c8af6u},
         {{{'A','X','F','E'}}, 0, 0x4fa8f939u},

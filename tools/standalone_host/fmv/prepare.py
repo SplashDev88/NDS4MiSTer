@@ -374,6 +374,22 @@ def assemble(source, profile, root=ROOT, progress=lambda n: None,
         require(raw[at:at+len(before)] == before and len(before)==len(after), 'code guard differs')
         raw[at:at+len(after)] = after
     main.sections.append(code.MainCodeFile.Section(extension,extension_address,0))
+    if 'skin_matrices' in profile:
+        spec = profile['skin_matrices']
+        data = (root/'guest'/'nino_skin.bin').read_bytes()
+        require(profile['key'] in ('NINO', 'NINO_EN10') and digest(data) == spec['sha256'] and
+                0 < len(data) <= 0x2000 and len(data) % 32 == 0,
+                'Ni no Kuni matrix helper differs')
+        # The exact cartridge ends its largest overlay here. The guarded
+        # arena-low patch reserves this section before the game creates its heap.
+        arena = 0x0215c1e0
+        table, size = struct.unpack_from('<II', header, 0x50)
+        top = max(row[1]+row[2]+row[3] for row in
+                  struct.iter_unpack('<8I', source.read(table, size)))
+        raw, at = region(0x02007c50, None)
+        require(top == arena and struct.unpack_from('<I', raw, at)[0] == arena+len(data),
+                'Ni no Kuni matrix workspace differs')
+        main.sections.append(code.MainCodeFile.Section(bytearray(data), arena, 0))
     arm9 = main.save(compress=False)
     require(arm9[:0x800] == source.read(armoff,0x800), 'secure area changed')
     require(len(arm9) == profile['arm9_bytes'] and digest(arm9) == profile['arm9_sha256'],

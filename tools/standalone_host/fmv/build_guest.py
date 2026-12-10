@@ -72,4 +72,26 @@ def main():
    subprocess.run([a.prefix+'gcc','-c','-march=armv5te','-marm','-mfloat-abi=soft',*defines,str(root/'guest'/(source+'.S')),'-o',str(obj)],check=True)
    subprocess.run([a.prefix+'ld','-Ttext='+hex(address),str(obj),'-o',str(elf)],check=True)
    subprocess.run([a.prefix+'objcopy','-O','binary',str(elf),str(root/'guest'/(name+'.bin'))],check=True)
+  build_nino_skin(root / 'guest', Path(temp), a.prefix)
+
+
+def build_nino_skin(guest, temp, prefix):
+    # The linker places the branch table at the end of the largest overlay.
+    # Keep the assembly first so every guarded branch reaches its entry.
+    objects = []
+    flags = ['-mcpu=arm946e-s', '-mfloat-abi=soft', '-marm', '-O3',
+             '-fno-pic', '-fno-pie', '-ffreestanding', '-fno-stack-protector',
+             '-fno-builtin', '-fno-unwind-tables']
+    for suffix in ('S', 'c'):
+        obj = temp / ('nino_skin_' + suffix + '.o')
+        subprocess.run([prefix + 'gcc', *flags, '-c', guest / ('nino_skin.' + suffix),
+                        '-o', obj], check=True)
+        objects.append(obj)
+    elf = temp / 'nino_skin.elf'
+    subprocess.run([prefix + 'ld', '-T', guest / 'nino_skin.ld', '-o', elf,
+                    *objects], check=True)
+    subprocess.run([prefix + 'objcopy', '-O', 'binary', elf,
+                    guest / 'nino_skin.bin'], check=True)
+
+
 if __name__=='__main__':main()
