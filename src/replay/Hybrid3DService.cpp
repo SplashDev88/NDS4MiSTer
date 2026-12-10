@@ -1464,6 +1464,7 @@ private:
         nds_->GPU.GPU3D.SetSpanTexelReuseEnabled(colored_quads_);
         nds_->GPU.GPU3D.SetTintedRectanglesEnabled(colored_quads_);
         nds_->GPU.GPU3D.SetBlendedTilesEnabled(colored_quads_);
+        nds_->GPU.GPU3D.SetNarrowTintedTilesEnabled(colored_quads_);
         nds_->GPU.GPU3D.SetHorizontalFirstQuadsEnabled(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
@@ -1738,6 +1739,19 @@ private:
                     trace(TimelineLane::Intake, TimelineKind::InputLcd,
                         packet_header_.packet_sequence, timeline_input_lcd_,
                         timeline_input_line_, packet_header_.frame);
+            }
+            if (colored_quads_ && frame_packet::packed_vertex_words(record)) {
+                // These words accept any 32-bit payload. The matrix prefix is
+                // their only intake-side consumer; the renderer still replays all three.
+                if (matrix_prefix_mode_) {
+                    matrix_prefix_.vertex_triplet(
+                        frame_packet::packed_gx_tag(record, 0), frame_packet::packed_gx_tag(record, 1),
+                        frame_packet::packed_gx_tag(record, 2), frame_packet::packed_gx_data(record, 0),
+                        frame_packet::packed_gx_data(record, 1), frame_packet::packed_gx_data(record, 2));
+                }
+                events_applied_ += 3;
+                heartbeat();
+                continue;
             }
             if (kind == frame_packet::RecordKind::GxPacked) {
                 if (!valid_packed_gx_record(record))

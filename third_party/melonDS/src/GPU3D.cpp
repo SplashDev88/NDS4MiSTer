@@ -800,6 +800,7 @@ void GPU3D::UpdateClipMatrix() noexcept
     // For Z=0, only the X, Y and translation rows contribute to a point.
     ClipMatrixSeparatesXY = !(ClipMatrix[1] | ClipMatrix[2] | ClipMatrix[3] |
                               ClipMatrix[4] | ClipMatrix[6] | ClipMatrix[7]);
+    ClipMatrixIntegralXY = ClipMatrixSeparatesXY && !((ClipMatrix[0] | ClipMatrix[5]) & 0xfff);
 }
 
 
@@ -1680,7 +1681,9 @@ void GPU3D::SubmitVertex() noexcept
     Vertex* vertextrans = &TempVertexBuffer[VertexNumInPoly];
 
     UpdateClipMatrix();
-    if ((UseLightingResultReuse || UseHorizontalFirstQuads) && vertex[2] == 0 && ClipMatrixSeparatesXY)
+    if (UseColoredQuads && vertex[2] == 0 && ClipMatrixIntegralXY)
+        NDS4MiSTerGXTransformIntegralXY(vertex, ClipMatrix, vertextrans->Position);
+    else if ((UseLightingResultReuse || UseHorizontalFirstQuads) && vertex[2] == 0 && ClipMatrixSeparatesXY)
     {
         // Match the general transform's arithmetic shift and low 32-bit result.
         const s64 x = static_cast<s64>(vertex[0]) * ClipMatrix[0];

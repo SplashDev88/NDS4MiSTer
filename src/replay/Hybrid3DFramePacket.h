@@ -190,6 +190,14 @@ constexpr std::uint8_t packed_gx_tag(
         record.metadata >> (8u + static_cast<unsigned>(index) * 8u));
 }
 
+// All three tags are color, normal, texcoord or vertex words (0x20..0x27).
+// None can swap buffers, address a texture register or carry a readback fence.
+constexpr bool packed_vertex_words(const Record& record)
+{
+    return (record.metadata & 0xf8f8f8ffu) ==
+        (0x20202000u | static_cast<std::uint32_t>(RecordKind::GxPacked));
+}
+
 constexpr std::uint32_t packed_gx_data(
     const Record& record, std::size_t index)
 {

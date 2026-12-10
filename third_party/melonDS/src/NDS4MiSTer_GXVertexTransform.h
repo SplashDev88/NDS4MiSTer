@@ -59,6 +59,19 @@ inline void NDS4MiSTerGXTransformVertex4(
 #endif
 }
 
+// At Z=0, separated X/Y axes with integer 20.12 scales reduce to two
+// multiply-adds. Unsigned arithmetic preserves the DS low 32 result bits.
+inline void NDS4MiSTerGXTransformIntegralXY(
+    const std::int32_t* point, const std::int32_t* matrix, std::int32_t* output) noexcept
+{
+    output[0] = static_cast<std::int32_t>(static_cast<std::uint32_t>(point[0]) *
+        static_cast<std::uint32_t>(matrix[0] >> 12) + static_cast<std::uint32_t>(matrix[12]));
+    output[1] = static_cast<std::int32_t>(static_cast<std::uint32_t>(point[1]) *
+        static_cast<std::uint32_t>(matrix[5] >> 12) + static_cast<std::uint32_t>(matrix[13]));
+    output[2] = matrix[14];
+    output[3] = matrix[15];
+}
+
 // SubmitVertex supplies signed-16-bit XYZ and the fixed homogeneous input W
 // 4096. Keep every output component, including the projected W. The three
 // widened products fit s64 even with full-range s32 matrix coefficients.

@@ -1379,8 +1379,10 @@ void SoftRenderer3D::SetupPolygon(
 #endif
     const bool blendedTile = GPU3D.BlendedTilesEnabled() && pixelState.PolyAlpha > 0 &&
         pixelState.PolyAlpha < 31 && (EffectiveDispCnt & (1u << 3));
+    const s32 tileWidth = rp->XR - rp->XL;
+    const bool narrowTile = GPU3D.NarrowTintedTilesEnabled() && tileWidth > 1 && tileWidth < 16;
     const bool tintedTile = GPU3D.TintedRectanglesEnabled() && !white &&
-        (pixelState.PolyAlpha == 31 || blendedTile) && rp->XR - rp->XL == 16 &&
+        (pixelState.PolyAlpha == 31 || blendedTile) && (tileWidth == 16 || narrowTile) &&
         !pixelState.TextureWrapFlags && GPU3D.RenderAlphaRef < 31 &&
         (pixelState.TextureFormat == 3 || pixelState.TextureFormat == 4);
     if ((UseSpriteRasterSpans || tintedTile) && nverts == 4 &&
@@ -1445,9 +1447,9 @@ void SoftRenderer3D::SetupPolygon(
                 const int deltaT = int(bl[1]) - tl[1];
                 const int lastY = firstY + (deltaT > 0 ? height - 1 : 1 - height);
                 if (constantDepth && tl[0] == bl[0] && tr[0] == br[0] &&
-                    tl[1] == tr[1] && bl[1] == br[1] && int(tr[0]) - tl[0] == 16 * 16 &&
+                    tl[1] == tr[1] && bl[1] == br[1] && int(tr[0]) - tl[0] == 16 * tileWidth &&
                     (deltaT == 16 * height || deltaT == -16 * height) &&
-                    firstX >= 0 && firstX + 16 <= pixelState.TextureWidth &&
+                    firstX >= 0 && firstX + tileWidth <= pixelState.TextureWidth &&
                     firstY >= 0 && firstY < pixelState.TextureHeight &&
                     lastY >= 0 && lastY < pixelState.TextureHeight)
                 {
@@ -4182,10 +4184,14 @@ static inline void DrawTranslucentSpriteSpan(const u32* texels, int width, bool 
             continue;
         }
 #endif
-        const u32* block = texels + (reverse ? width - group - 8 : group);
-        const uint32x4_t any = vorrq_u32(vld1q_u32(block), vld1q_u32(block + 4));
-        const uint32x2_t pairs = vorr_u32(vget_low_u32(any), vget_high_u32(any));
-        if (!(vget_lane_u64(vreinterpret_u64_u32(pairs), 0) & 0xff000000ff000000ull)) continue;
+        // A clipped sprite may end partway through this group at the atlas boundary.
+        if (group + 8 <= width)
+        {
+            const u32* block = texels + (reverse ? width - group - 8 : group);
+            const uint32x4_t any = vorrq_u32(vld1q_u32(block), vld1q_u32(block + 4));
+            const uint32x2_t pairs = vorr_u32(vget_low_u32(any), vget_high_u32(any));
+            if (!(vget_lane_u64(vreinterpret_u64_u32(pairs), 0) & 0xff000000ff000000ull)) continue;
+        }
 
         for (int x = begin; x < stop; ++x)
         {
@@ -4241,12 +4247,12 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
                 {
                     PlotTranslucentPixel(address, color, depth, attr, 0);
                 };
-                DrawTranslucentSpriteSpan<FrontFacing>(texels, 16, false, tint, rp->PixelState.PolyAlpha,
+                DrawTranslucentSpriteSpan<FrontFacing>(texels, rp->XR - rp->XL, false, tint, rp->PixelState.PolyAlpha,
                     z, polygon->Attr & (1u << 11), rp->PolyAttr, left - rp->XL, right - rp->XL,
                     row + left, BufferSize, LowerLayerBufferSize, DepthBuffer, AttrBuffer, plot);
             }
         }
-        else if (!LowerLayerBufferSize && !(EffectiveDispCnt & 16) && rp->XL >= clipStartX && rp->XR <= clipEndX)
+        else if (rp->XR - rp->XL == 16 && !LowerLayerBufferSize && !(EffectiveDispCnt & 16) && rp->XL >= clipStartX && rp->XR <= clipEndX)
         {
             const u32 address = row + rp->XL;
             DrawSixteenTilePixels<FrontFacing, true>(texels, false, z, rowAttr,

@@ -83,6 +83,24 @@ public:
         command_ordered(tag, value);
     }
 
+    // The caller has proved all three tags lie in 0x20..0x27. Only VTX_16
+    // has two words; a complete adjacent pair has no matrix or query result.
+    void vertex_triplet(std::uint8_t a, std::uint8_t b, std::uint8_t c,
+                        std::uint32_t x, std::uint32_t y, std::uint32_t z)
+    {
+        if (!valid_ || !enabled_) return;
+        if (!swapped_ && !partial_count_ && deferred_head_ == deferred_.size())
+        {
+            const bool first = a == 0x23, middle = b == 0x23, last = c == 0x23;
+            if ((!last && first == middle) || (!first && middle == last))
+                return;
+        }
+        // Preserve partial command errors, deferred ordering and busy state.
+        command(a, x);
+        command(b, y);
+        command(c, z);
+    }
+
     void vblank()
     {
         if (!valid_ || !enabled_) return;

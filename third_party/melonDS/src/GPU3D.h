@@ -177,6 +177,8 @@ public:
     void SetSpanTexelReuseEnabled(bool enabled) noexcept { ReuseSpanTexels = enabled; }
     void SetTintedRectanglesEnabled(bool enabled) noexcept { TintedRectangles = enabled; }
     void SetBlendedTilesEnabled(bool enabled) noexcept { BlendedTiles = enabled; }
+    void SetNarrowTintedTilesEnabled(bool enabled) noexcept { NarrowTintedTiles = enabled; }
+    bool NarrowTintedTilesEnabled() const noexcept { return NarrowTintedTiles; }
     bool BlendedTilesEnabled() const noexcept { return BlendedTiles; }
     bool TintedRectanglesEnabled() const noexcept { return TintedRectangles; }
     bool SpanTexelReuseEnabled() const noexcept { return ReuseSpanTexels; }
@@ -450,6 +452,7 @@ public:
     s32 ClipMatrix[16] {};
     bool ClipMatrixDirty = false;
     bool ClipMatrixSeparatesXY = false;
+    bool ClipMatrixIntegralXY = false;
     u32 Viewport[6] {};
 
     s32 ProjMatrixStack[16] {};
@@ -479,6 +482,7 @@ public:
     bool ReuseSpanTexels = false;
     bool TintedRectangles = false;
     bool BlendedTiles = false;
+    bool NarrowTintedTiles = false;
     bool UseFixedWClipReject = false;
     bool OutsideFixedWViewport(int nverts) const noexcept;
     bool UseCoveredSpriteTiles = false;
