@@ -12653,6 +12653,11 @@ try {
                 raster_only_integral_texture_spans =
                     nds4mister::replay::dawn_regional_raster_only_profile(selected);
 #endif
+                static constexpr nds4mister::replay::GameQueryIdentity BatmanIntegral[] = {
+                    {{{'B','3','B','E'}}, 0, 0x044a4b9fu},
+                };
+                raster_only_integral_texture_spans = raster_only_integral_texture_spans ||
+                    nds4mister::replay::matches_game_cartridge(selected, BatmanIntegral);
 #ifdef NDS4MISTER_DAWN_REGIONAL_VRAM
                 regional_vram_replay =
                     nds4mister::replay::dawn_regional_raster_only_profile(selected);
