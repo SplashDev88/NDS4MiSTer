@@ -865,6 +865,7 @@ public:
 
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_lunar_knights(bool enabled) { lunar_knights_ = enabled; }
+    void configure_occluded_spans(bool enabled) { occluded_spans_ = enabled; }
     void configure_strange_journey(bool enabled) { strange_journey_profile_ = enabled; }
     void configure_row_depth_rectangles(bool enabled) { row_depth_rectangles_ = enabled; }
     void configure_paired_texcoords(bool enabled) { paired_texcoords_ = enabled; }
@@ -1432,7 +1433,7 @@ private:
         nds_->GPU.GPU3D.SetRectangleTextureXEnabled(rectangle_texture_x_);
         nds_->GPU.GPU3D.SetBackgroundRowReuseEnabled(background_row_reuse_);
         if (draw_position_reuse_) nds_->GPU.GPU3D.SetDrawPositionReuseEnabled();
-        nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(golden_sun_display_ || strange_journey_profile_);
+        nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(occluded_spans_);
         nds_->GPU.GPU3D.SetApproximateFactorsEnabled(
             approximate_factors_ || cop_street_renderer_, approximate_factors_);
         // The Aliens cartridge profile also benefits from vector BG0 composition.
@@ -6261,6 +6262,7 @@ private:
     bool draw_position_reuse_ = false;
     bool pinball_2d_ = false;
     bool strange_journey_profile_ = false;
+    bool occluded_spans_ = false;
     bool lunar_knights_ = false;
     bool row_depth_rectangles_ = false;
     bool cop_street_renderer_ = false;
@@ -12578,6 +12580,7 @@ try {
             bool dawn_damage_probe = false;
             bool pinball_2d = false;
             bool strange_journey_profile = false;
+            bool occluded_spans = false;
             bool lunar_knights = false;
             bool row_depth_rectangles = false;
             bool cop_street_renderer = false;
@@ -12667,6 +12670,12 @@ try {
 #endif
                 golden_sun_display = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::GoldenSunCartridges);
+                static constexpr nds4mister::replay::GameQueryIdentity OccludedSpanCartridges[] = {
+                    {{{'B','3','B','E'}}, 0, 0x044a4b9fu}, // Batman: The Brave and the Bold, USA.
+                    {{{'Y','V','P','E'}}, 0, 0x8b623991u}, // Valkyrie Profile, USA.
+                };
+                occluded_spans = golden_sun_display || strange_journey_profile ||
+                    nds4mister::replay::matches_game_cartridge(selected, OccludedSpanCartridges);
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
                 if (golden_sun_display || pinball_2d) regional_vram_replay = true;
@@ -12796,6 +12805,7 @@ try {
             candidate->configure_draw_position_reuse(draw_position_reuse);
             candidate->configure_pinball_2d(pinball_2d);
             candidate->configure_strange_journey(strange_journey_profile);
+            candidate->configure_occluded_spans(occluded_spans);
             candidate->configure_lunar_knights(lunar_knights);
             candidate->configure_row_depth_rectangles(row_depth_rectangles);
             candidate->configure_cop_street_renderer(cop_street_renderer);
