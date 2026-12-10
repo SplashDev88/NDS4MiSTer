@@ -2177,8 +2177,10 @@ SoftRenderer3D::RenderCachedModulateInteriorSpanMode(
     const u32 rowAddress = FirstPixelOffset + y * ScanlineWidth;
 
     Interpolator<0>::SpanInterpolator::LinearTexture linear{};
+    Interpolator<0>::SpanInterpolator::LinearColorTexture colorTexture;
     auto draw = [&](auto policy) {
-        constexpr bool fixed = decltype(policy)::value;
+        constexpr bool fixed = decltype(policy)::value == 1;
+        constexpr bool allFixed = decltype(policy)::value == 2;
         for (s32 x = firstX; x < endX; ++x)
         {
             u32 pixeladdr = rowAddress + x;
@@ -2206,11 +2208,21 @@ SoftRenderer3D::RenderCachedModulateInteriorSpanMode(
                 linear.S += linear.StepS;
                 linear.T += linear.StepT;
             }
+            if constexpr (allFixed)
+            {
+                const u32* value = colorTexture.value;
+                vertexColor = (value[0] >> 19) | ((value[1] >> 19) << 8) |
+                              ((value[2] >> 19) << 16);
+                textureS = static_cast<s16>(value[3] >> 16);
+                textureT = static_cast<s16>(value[4] >> 16);
+                for (unsigned i = 0; i < 5; ++i)
+                    colorTexture.value[i] += colorTexture.step[i];
+            }
             if (!NDS4MiSTerSelectCachedDepthPixel(
                     DepthBuffer, AttrBuffer, LowerLayerBufferSize, z, pixeladdr))
                 continue;
 
-            if constexpr (!fixed)
+            if constexpr (!fixed && !allFixed)
                 spanAttributes.InterpolateCachedPixel<ConstantColor, ConstantLinearDepth, ConstantTextureT>(
                 vertexColor, textureS, textureT, packedSpanColor);
             const u32 texel = pixelState.TexturePixels[
@@ -2257,6 +2269,15 @@ SoftRenderer3D::RenderCachedModulateInteriorSpanMode(
         {
             draw(std::true_type{});
             interpX.SetLinearX(endX - 1);
+            return;
+        }
+    }
+    if constexpr (WrapMode == 3 && !ConstantColor && !ConstantLinearDepth)
+    {
+        if (GPU3D.LinearColorSpansEnabled() && endX - firstX >= 8 &&
+            spanAttributes.PrepareLinearColorTexture(firstX, endX, colorTexture))
+        {
+            draw(std::integral_constant<int, 2>{});
             return;
         }
     }

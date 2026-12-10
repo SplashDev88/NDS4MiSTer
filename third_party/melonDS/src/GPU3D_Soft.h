@@ -1916,19 +1916,26 @@ private:
                 if (!Parent.linear || d <= 0 || d > 256 ||
                     firstX < Parent.x0 || endX - 1 > Parent.x1)
                     return false;
-                auto setup = [&](int i, u32& value, u32& step) {
-                    const u32 origin = static_cast<u32>(Base[i]) +
-                        (Ascending[i] ? 0u : Delta[i]);
-                    const u32 fraction = StepRemainder[i] << 16;
-                    step = static_cast<u32>(StepQuotient[i]) << 16;
-                    if (Ascending[i])
-                        step += Parent.divideSpanLinear(fraction + d - 1);
-                    else
-                        step -= Parent.divideSpanLinear(fraction);
-                    value = (origin << 16) + step * static_cast<u32>(firstX - Parent.x0);
-                };
-                setup(3, out.S, out.StepS);
-                setup(4, out.T, out.StepT);
+                PrepareLinearAttribute(3, firstX, out.S, out.StepS);
+                PrepareLinearAttribute(4, firstX, out.T, out.StepT);
+                Valid = false;
+                return true;
+            }
+
+            struct LinearColorTexture {
+                u32 value[5], step[5];
+            };
+
+            bool PrepareLinearColorTexture(s32 firstX, s32 endX, LinearColorTexture& out)
+            {
+                if (!Parent.linear || Parent.xdiff <= 0 || Parent.xdiff > 256 ||
+                    firstX < Parent.x0 || endX - 1 > Parent.x1)
+                    return false;
+                for (unsigned i = 0; i < 3; ++i)
+                    if (Base[i] < 0 || static_cast<u32>(Base[i]) + Delta[i] > 511)
+                        return false;
+                for (unsigned i = 0; i < 5; ++i)
+                    PrepareLinearAttribute(i, firstX, out.value[i], out.step[i]);
                 Valid = false;
                 return true;
             }
@@ -2138,6 +2145,20 @@ private:
             }
 
         private:
+            void PrepareLinearAttribute(unsigned i, s32 firstX, u32& value, u32& step)
+            {
+                const s32 d = Parent.xdiff;
+                const u32 origin = static_cast<u32>(Base[i]) +
+                    (Ascending[i] ? 0u : Delta[i]);
+                const u32 fraction = StepRemainder[i] << 16;
+                step = static_cast<u32>(StepQuotient[i]) << 16;
+                if (Ascending[i])
+                    step += Parent.divideSpanLinear(fraction + d - 1);
+                else
+                    step -= Parent.divideSpanLinear(fraction);
+                value = (origin << 16) + step * static_cast<u32>(firstX - Parent.x0);
+            }
+
 #if defined(__arm__) && defined(__ARM_NEON)
             [[gnu::always_inline, gnu::hot]] inline int32x4_t
             InterpolatePerspectiveAttribute4(

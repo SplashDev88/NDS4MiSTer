@@ -2,6 +2,7 @@
 #define main original_raster_benchmark_main
 #include "benchmark_raster_batch.cpp"
 #undef main
+#include <iostream>
 #include "GPU_Soft.h"
 #include "GPU3D_Soft.h"
 #include "replay/GameQueryProfile.h"
@@ -45,9 +46,61 @@ static void check_linear_texture_steps()
         require(!span.PrepareLinearTexture(row[2],row[3],fixed), "unsupported span accepted");
     }
 }
+static void check_linear_color_steps()
+{
+    using Linear = SoftRenderer3D::Interpolator<0>;
+    unsigned tested = 0;
+    for (s32 width = 1; width <= 256; ++width)
+    {
+        for (s32 remainder = 0; remainder < width; ++remainder)
+        {
+            const s32 red = (511 - remainder) / width * width + remainder;
+            const s32 tex = (65535 - remainder) / width * width + remainder;
+            const s32 first = -5 + remainder % 3;
+            if (first > width - 5) continue;
+            for (bool reverse : {false, true})
+            {
+                Linear edge(-5, width - 5, 4096, 4096, reverse);
+                Linear::SpanInterpolator span(edge, reverse ? red : 0, reverse ? 0 : red,
+                    reverse ? 0 : 511 - remainder, reverse ? 511 - remainder : 0, 73, 73,
+                    -32768, -32768 + tex, 32767, 32767 - tex);
+                Linear::SpanInterpolator::LinearColorTexture fixed;
+                require(span.PrepareLinearColorTexture(first, width - 4, fixed),
+                        "in-range color span rejected");
+                for (s32 x = first; x <= width - 5; ++x)
+                {
+                    edge.SetXFast(x);
+                    // Simulate a depth rejection and check the following accepted pixel.
+                    if ((x & 7) != 2)
+                    {
+                        s32 expected[5];
+                        span.Interpolate(expected);
+                        for (unsigned i = 0; i < 5; ++i)
+                            require(static_cast<s16>(fixed.value[i] >> 16) == expected[i],
+                                    "linear color or texture differs from scalar interpolation");
+                        ++tested;
+                    }
+                    for (unsigned i = 0; i < 5; ++i) fixed.value[i] += fixed.step[i];
+                }
+            }
+        }
+    }
+    Linear wide(0, 257, 4096, 4096, false), perspective(0, 20, 4096, 8192, false);
+    Linear clipped(0, 20, 4096, 4096, false);
+    Linear::SpanInterpolator::LinearColorTexture out;
+    for (auto* edge : {&wide, &perspective, &clipped})
+    {
+        Linear::SpanInterpolator span(*edge, 0, 511, 12, 488, 30, 80, -10, 300, 56, 2);
+        require(!span.PrepareLinearColorTexture(edge == &clipped ? -1 : 0, 15, out),
+                "unsupported color span accepted");
+    }
+    std::cout << "LINEAR_COLOR_SPAN_PASS samples=" << tested << '\n';
+}
+
 int main() try {
     using namespace nds4mister::replay;
     check_linear_texture_steps();
+    check_linear_color_steps();
     GameQuerySelection japanese{GameQueryProfile::Fast,{{{'B','2','K','J'}},0,0x35d423a3u},true};
     require(!matches_game_cartridge(japanese,NiNoKuniRendererCartridges),"Japanese pacing profile changed");
     for (auto identity : NiNoKuniRendererCartridges) {

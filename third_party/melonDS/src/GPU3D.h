@@ -191,6 +191,8 @@ public:
     }
     void SetPositionalDamageProbeEligible(bool eligible) noexcept { PositionalDamageProbeEligible = eligible; }
     bool IsPositionalDamageProbeEligible() const noexcept { return PositionalDamageProbeEligible; }
+    void SetLinearColorSpansEnabled(bool enabled) noexcept { UseLinearColorSpans = enabled; }
+    bool LinearColorSpansEnabled() const noexcept { return UseLinearColorSpans; }
     void SetRectangleTextureXEnabled(bool enabled) noexcept { UseRectangleTextureX = enabled; }
     bool RectangleTextureXEnabled() const noexcept { return UseRectangleTextureX; }
     enum class BackgroundReuseMode : u8 { Off, Rows, DrawPositions };
@@ -473,6 +475,7 @@ public:
     bool UseTextureOpacity = false;
     bool UseNColor8PaletteExpansion = false;
     bool UseRectangleTextureX = false;
+    bool UseLinearColorSpans = false;
     BackgroundReuseMode BackgroundMode = BackgroundReuseMode::Off;
     bool UseSolidSpans = false;
     bool UseApproximateFactors = false;
