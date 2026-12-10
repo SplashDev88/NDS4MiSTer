@@ -499,6 +499,7 @@ int main(int argc, char** argv)
         {{{'A','C','B','P'}}, 0, 0x6a6a7703u},
         {{{'A','C','B','J'}}, 0, 0xc16c5c05u},
         {{{'A','C','B','J'}}, 1, 0x903e2dbeu},
+        {{{'A','R','F','E'}}, 0, 0x77721a8du},
     };
     for (const auto& movie : movies) {
         check(automatic_movie_receiver_profile({GameQueryProfile::Fast, movie, true}),
@@ -522,7 +523,9 @@ int main(int argc, char** argv)
     for (unsigned i = 14; i < 17; ++i)
         check(!portrait_sprite_raster_profile({GameQueryProfile::Fast, movies[i], true}),
               "regional Portrait keeps its existing query policy");
-    std::cout << "MOVIE_RECEIVER_PROFILE_PASS qualified_headers=17 unknown_off=1 reset_default_off=1\n";
+    check(!automatic_movie_receiver_profile({GameQueryProfile::Fast, {{{'A','R','F','E'}}, 0, 0x30068002u}, true}),
+          "unprepared Rune Factory uses the cartridge decoder");
+    std::cout << "MOVIE_RECEIVER_PROFILE_PASS qualified_headers=18 unknown_off=1 reset_default_off=1\n";
 
     constexpr GameQueryIdentity siblings[] = {
         {{{'A','C','B','E'}}, 0, 0xa9935ea4u}, {{{'A','C','B','E'}}, 0, 0x2b8de1e5u},

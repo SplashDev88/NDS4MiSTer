@@ -20,6 +20,9 @@ for game,table,decoder in [('ff12',0x27e0b40,0x1ff82f0),('sonic',0x27e0ae0,0x1ff
  SPECS['packed_vx_'+game+'_color']=(0x1fff600,['-DOLD_COLOR_TABLE='+hex(table)])
  SPECS['packed_vx_'+game+'_decode']=(0x1fffa80,['-DORIGINAL_DECODER='+hex(decoder)])
 
+# Rune Factory uses the FF12 color table and its own decoder fallback.
+SPECS['packed_vx_rune_decode'] = (0x1fffa80, ['-DORIGINAL_DECODER=0x01ff8640'])
+
 # Portrait uses the same qualified VX converter with a different table address.
 # Japanese Rev 1 moved the original decoder; retain its own fallback target.
 SPECS.update({

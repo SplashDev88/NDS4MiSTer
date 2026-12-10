@@ -27,3 +27,4 @@
         {{{'A','F','F','P'}}, 0, 0xa3c3019bu}, // Final Fantasy III Europe, prepared movie decoding.
         {{{'A','F','F','J'}}, 0, 0xdecdd0b6u}, // Final Fantasy III Japan, native movie color.
         {{{'A','F','F','J'}}, 0, 0x9c9e5ef1u}, // Final Fantasy III Japan, prepared movie decoding.
+        {{{'A','R','F','E'}}, 0, 0x77721a8du}, // Rune Factory USA, prepared opening movie.
