@@ -335,6 +335,12 @@ if(NDS4MISTER_USE_MELONDS)
     set_property(TARGET nds_texcoord_mode1_replay PROPERTY
         INTERPROCEDURAL_OPTIMIZATION_RELEASE ${NDS4MISTER_ENABLE_LTO_RELEASE})
     # Focused ROM-free background oracle/timer; built explicitly.
+    add_executable(nds_indexed_quad_test EXCLUDE_FROM_ALL
+        tools/test_indexed_quad_submission.cpp src/melonds/HeadlessPlatform.cpp)
+    target_include_directories(nds_indexed_quad_test PRIVATE src third_party/melonDS/src)
+    target_compile_options(nds_indexed_quad_test PRIVATE -fno-access-control)
+    target_link_libraries(nds_indexed_quad_test PRIVATE core ${CMAKE_DL_LIBS})
+
     add_executable(nds_background_palette_test EXCLUDE_FROM_ALL
         tools/test_background_palette_cache.cpp src/melonds/HeadlessPlatform.cpp)
     target_include_directories(nds_background_palette_test PRIVATE src third_party/melonDS/src)

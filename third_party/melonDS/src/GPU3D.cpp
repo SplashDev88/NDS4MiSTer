@@ -1159,6 +1159,9 @@ void GPU3D::SubmitPolygon() noexcept
     if (UseHorizontalFirstQuads && PolygonMode == 1 && TrySubmitOrthographicQuad<1 << 22, true>())
         return;
 
+    if (UseColoredQuads && PolygonMode == 1 && TrySubmitOrthographicQuad<1 << 22, true, true>())
+        return;
+
     Vertex clippedvertices[10];
     Vertex* reusedvertices[2];
     int clipstart = 0;
@@ -3908,17 +3911,26 @@ static void ClipRectangleEdge(const Vertex* input, Vertex (&output)[4])
 
 // These games submit axis-aligned quads at fixed W. Aliens supplies the
 // top edge first, while NSMB and Dawn supply the left edge first.
-template<s32 w, bool horizontalFirst>
+template<s32 w, bool horizontalFirst, bool colored>
 bool GPU3D::TrySubmitOrthographicQuad() noexcept
 {
     static_assert(w == 4096 || w == (1 << 22));
     static_assert(!horizontalFirst || w == (1 << 22));
+    static_assert(!colored || horizontalFirst);
     constexpr s32 white = 0x1FFFF;
     const u32 format = (TexParam >> 26) & 7;
     if constexpr (w == 4096)
     {
         if (!(CurPolygonAttr & (1u << 7)) || ((CurPolygonAttr >> 16) & 31) != 31 ||
             (CurPolygonAttr & 0x30) == 0x30 || format == 1 || format == 6)
+            return false;
+    }
+    else if constexpr (colored)
+    {
+        // Batman uses polygon IDs and partial alpha on normal indexed quads.
+        // Wireframes, shadows, other texture formats and culling modes use the full path.
+        if ((CurPolygonAttr & ~(0x3F1F1000u)) != 0xC0u ||
+            !(CurPolygonAttr & 0x001F0000u) || (format != 3 && format != 4))
             return false;
     }
     else if ((CurPolygonAttr & ~0x1000u) != 0x001F00C0u || (format != 3 && format != 4))
@@ -3941,6 +3953,15 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
 
     const bool crossesEdge = left < -w || right > w || bottom < -w || top > w;
     const bool whollyOutside = horizontalFirst && (right < -w || left > w || top < -w || bottom > w);
+    if constexpr (colored)
+    {
+        // Flat vertex colors survive the clipper's successive normalization passes.
+        // Leave gradients at a screen edge to the full interpolation path.
+        if (crossesEdge && !whollyOutside)
+            for (unsigned i = 1; i < 4; ++i)
+                if (!std::equal(v[0].Color, v[0].Color + 3, v[i].Color))
+                    return false;
+    }
     if (crossesEdge)
     {
         if constexpr (horizontalFirst)
@@ -3966,7 +3987,7 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
         if (v[i].Position[3] != w || v[i].Position[2] < -w || v[i].Position[2] > w ||
             v[i].Clipped)
             return false;
-        if constexpr (w != 4096)
+        if constexpr (w != 4096 && !colored)
         {
             if (v[i].Color[0] != white || v[i].Color[1] != white || v[i].Color[2] != white)
                 return false;
@@ -4021,7 +4042,7 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
     poly.Degenerate = false;
     poly.Type = 0;
     poly.FacingView = !horizontalFirst;
-    poly.Translucent = false;
+    poly.Translucent = colored && ((CurPolygonAttr >> 16) & 31u) != 31u;
     poly.IsShadowMask = false;
     poly.IsShadow = false;
     poly.WBuffer = false;
@@ -4032,7 +4053,8 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
     poly.YTop = y0;
     poly.YBottom = y1;
     poly.SortKey = (y1 << 8) | y0;
-    ++NumOpaquePolygons;
+    if (poly.Translucent) poly.SortKey |= 0x10000u;
+    else ++NumOpaquePolygons;
 
     for (unsigned i = 0; i < 4; ++i)
     {
@@ -4047,7 +4069,7 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
         out.HiresPosition[0] = x << 4;
         out.HiresPosition[1] = y << 4;
         poly.Vertices[i] = &out;
-        if constexpr (w == 4096)
+        if constexpr (w == 4096 || colored)
         {
             // The clipper normalizes the low 12 color bits even on an
             // entirely visible face. Preserve both raw and displayed colors.
@@ -4057,12 +4079,15 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
                 const s32 component = out.Color[channel] >> 12;
                 out.FinalColor[channel] = component ? component * 16 + 15 : 0;
             }
+        }
+        else std::fill_n(out.FinalColor, 3, 0x1FF);
+        if constexpr (w == 4096)
+        {
             poly.FinalW[i] = w;
             poly.FinalZ[i] = std::clamp((out.Position[2] * 4 + 0x3FFF) * 0x200, 0, 0xFFFFFF);
         }
         else
         {
-            std::fill_n(out.FinalColor, 3, 0x1FF);
             poly.FinalW[i] = w >> 8;
             poly.FinalZ[i] = std::clamp((out.Position[2] / 256 + 0x3FFF) * 0x200, 0, 0xFFFFFF);
         }

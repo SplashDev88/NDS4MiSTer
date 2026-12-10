@@ -865,6 +865,7 @@ public:
 
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_lunar_knights(bool enabled) { lunar_knights_ = enabled; }
+    void configure_colored_quads(bool enabled) { colored_quads_ = enabled; }
     void configure_summon_hud(bool enabled) { summon_hud_ = enabled; }
     void configure_linear_color_spans(bool enabled) { linear_color_spans_ = enabled; }
     void configure_occluded_spans(bool enabled) { occluded_spans_ = enabled; }
@@ -1455,6 +1456,7 @@ private:
         nds_->GPU.GPU3D.SetSpriteRasterSpansWithoutAA(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteTilesWithoutAA(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetCoveredSpriteTiles(sprite_spans_without_aa_);
+        nds_->GPU.GPU3D.SetColoredQuadsEnabled(colored_quads_);
         nds_->GPU.GPU3D.SetHorizontalFirstQuadsEnabled(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
@@ -6268,6 +6270,7 @@ private:
     bool occluded_spans_ = false;
     bool linear_color_spans_ = false;
     bool summon_hud_ = false;
+    bool colored_quads_ = false;
     bool lunar_knights_ = false;
     bool row_depth_rectangles_ = false;
     bool cop_street_renderer_ = false;
@@ -12585,6 +12588,7 @@ try {
             bool dawn_damage_probe = false;
             bool pinball_2d = false;
             bool summon_hud = false;
+            bool colored_quads = false;
             bool strange_journey_profile = false;
             bool occluded_spans = false;
             bool linear_color_spans = false;
@@ -12670,8 +12674,8 @@ try {
                 static constexpr nds4mister::replay::GameQueryIdentity BatmanIntegral[] = {
                     {{{'B','3','B','E'}}, 0, 0x044a4b9fu},
                 };
-                raster_only_integral_texture_spans = raster_only_integral_texture_spans ||
-                    nds4mister::replay::matches_game_cartridge(selected, BatmanIntegral);
+                colored_quads = nds4mister::replay::matches_game_cartridge(selected, BatmanIntegral);
+                raster_only_integral_texture_spans = raster_only_integral_texture_spans || colored_quads;
 #ifdef NDS4MISTER_DAWN_REGIONAL_VRAM
                 regional_vram_replay =
                     nds4mister::replay::dawn_regional_raster_only_profile(selected);
@@ -12826,6 +12830,7 @@ try {
             candidate->configure_occluded_spans(occluded_spans);
             candidate->configure_linear_color_spans(linear_color_spans);
             candidate->configure_summon_hud(summon_hud);
+            candidate->configure_colored_quads(colored_quads);
             candidate->configure_lunar_knights(lunar_knights);
             candidate->configure_row_depth_rectangles(row_depth_rectangles);
             candidate->configure_cop_street_renderer(cop_street_renderer);
