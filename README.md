@@ -36,15 +36,9 @@ See the [release notes](docs/RELEASE_NOTES_V108.md) for details.
 
 ### Option 1: Update All / Downloader (recommended)
 
-Append this section to `/media/fat/downloader.ini` at the SD card root, keeping your existing sections:
+Run **Scripts → update_all.sh** and press **Up** during the countdown. In Settings, enable **Other Cores → Hybrid Cores → NDS4MiSTer**, then choose **Save and Run**.
 
-```ini
-[nds4mister]
-db_url = https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/downloader/db.json
-filter = all
-```
-
-Run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). This installs or updates the complete stable NDS package. ROMs, saves, button mappings and saved preferences are preserved. Keep `filter = all` so the entire runtime is installed. See [updater details and troubleshooting](docs/DOWNLOADER.md).
+If you already added `[nds4mister]` to `downloader.ini`, Update All recognizes it as enabled. Keep that entry. Both methods update the same files and preserve your saves, button mappings and preferences. For standalone Downloader or custom download filters, see the [Downloader guide](docs/DOWNLOADER.md).
 
 Put your games in `games/NDS/`. For CRTs or scalers, follow [Video setup](#video-setup); HDMI usually needs no changes. After installation finishes, reboot the MiSTer if Update All updated MiSTer or Linux, then launch **Scripts → NDS.sh**.
 
@@ -62,7 +56,7 @@ Do not move the `.rbf` to `_Console`.
 
 ### Upgrading
 
-**Update All / Downloader (recommended):** keep the configuration above in `/media/fat/downloader.ini` (add it if you installed manually). Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh** with MiSTer Downloader enabled (or run **downloader.sh** directly). After it finishes, reboot the MiSTer if MiSTer or Linux was updated, then launch **Scripts → NDS.sh**.
+**Update All / Downloader (recommended)** — Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh**. If you installed from a ZIP, enable NDS4MiSTer in Update All as described above. If you use standalone Downloader with the NDS feed enabled, run **downloader.sh**. After the update, reboot if MiSTer or Linux was updated, then launch **Scripts → NDS.sh**.
 
 **Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.8 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 

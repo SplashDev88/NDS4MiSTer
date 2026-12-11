@@ -1,7 +1,14 @@
 # Update All / MiSTer Downloader
 
-Append this block to `downloader.ini` at the SD card root
-(`/media/fat/downloader.ini`). Keep the sections already in that file:
+Run **Scripts → update_all.sh** and press **Up** during the countdown. In
+Settings, enable **Other Cores → Hybrid Cores → NDS4MiSTer**, then choose
+**Save and Run**. Future runs pick up stable NDS4MiSTer releases automatically.
+
+If you previously added `[nds4mister]` to `downloader.ini`, the menu already
+shows NDS4MiSTer as enabled. Keep your existing entry, including `filter = all`.
+
+For standalone MiSTer Downloader, use the following section in the SD card's
+`/media/fat/downloader.ini`. Add it only if the section is missing.
 
 ```ini
 [nds4mister]
@@ -22,8 +29,10 @@ kernel support, movie support and licenses. The core stays in `Scripts/.NDS/`,
 not `_Console`. No extra NDS updater script or BIOS is needed. Put your own
 uncompressed games in `games/NDS/` as usual.
 
-`filter = all` applies only to this section. Keep it so filters for other cores
-cannot exclude part of NDS's runtime. The feed manages only `Scripts/NDS.sh` and
+`filter = all` applies only to this section. If you enabled NDS through the
+menu and use a global filter such as `filter = arcade`, it can exclude the
+entire NDS package. Add `filter = all` under the existing `[nds4mister]`
+section and run the updater again. The feed manages only `Scripts/NDS.sh` and
 shipped files inside `Scripts/.NDS/`. It does not include ROMs, saves, button
 mappings, saved preferences, `MiSTer.ini`, or RetroTINK profiles. The shipped
 `defaults/NDS_speed.cfg` can update; user preferences still override it.
