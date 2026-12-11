@@ -16,7 +16,7 @@ Now available in Update All under **Other Cores → Hybrid Cores → NDS4MiSTer*
 * Rune Factory: A Fantasy Harvest Moon's opening movie now plays at native speed.
 * Restored support for MiSTer Linux 5.15.1 and fixed the position of filenames on the loading screen.
 
-See the [release notes](docs/RELEASE_NOTES_V109.md) for FPS measurements and regional coverage.
+See the [release notes](docs/RELEASE_NOTES_V109.md) for FPS measurements.
 
 ---
 
