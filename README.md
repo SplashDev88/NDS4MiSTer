@@ -122,7 +122,6 @@ Go to **System → Define NDS buttons** to assign **Screen Peek**, **Blow into M
 - Castlevania: Order of Ecclesia
 - Castlevania: Portrait of Ruin
 - Chrono Trigger
-- C.O.P.: The Recruit
 - Final Fantasy III
 - Final Fantasy IV
 - Final Fantasy Tactics A2: Grimoire of the Rift
