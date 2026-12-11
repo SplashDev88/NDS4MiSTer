@@ -179,6 +179,8 @@ public:
     void SetBlendedTilesEnabled(bool enabled) noexcept { BlendedTiles = enabled; }
     void SetTileTintCacheEnabled(bool enabled) noexcept { CacheTileTints = enabled; }
     void SetSkipEmptyTintedRows(bool enabled) noexcept { SkipEmptyTintedRows = enabled; }
+    void SetVisibleTileScheduling(bool enabled) noexcept { ScheduleVisibleTiles = enabled; }
+    bool VisibleTileSchedulingEnabled() const noexcept { return ScheduleVisibleTiles; }
     bool SkipEmptyTintedRowsEnabled() const noexcept { return SkipEmptyTintedRows; }
     bool TileTintCacheEnabled() const noexcept { return CacheTileTints; }
     void SetNarrowTintedTilesEnabled(bool enabled) noexcept { NarrowTintedTiles = enabled; }
@@ -489,6 +491,7 @@ public:
     bool NarrowTintedTiles = false;
     bool CacheTileTints = false;
     bool SkipEmptyTintedRows = false;
+    bool ScheduleVisibleTiles = false;
     bool UseFixedWClipReject = false;
     bool OutsideFixedWViewport(int nverts) const noexcept;
     bool UseCoveredSpriteTiles = false;

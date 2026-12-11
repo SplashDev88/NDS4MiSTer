@@ -4783,11 +4783,61 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
     rp->XR = rp->SlopeR.Step();
 }
 
-u32 SoftRenderer3D::BuildScanlinePolygonLists(int npolys)
+u32 SoftRenderer3D::BuildScanlinePolygonLists(int npolys, bool omitCoveredTiles)
 {
     u16 startCounts[VisibleScanlines] = {};
     u16 endCounts[VisibleScanlines] = {};
     u32 polygonScanlines = 0;
+    SoftwareScheduleCulled = false;
+    struct OpaqueRect { s32 left, right, top, end, depth; };
+    std::array<OpaqueRect, 8> earlier;
+    unsigned used = 0, replace = 0;
+    // A fully opaque prepared rectangle establishes an upper bound on depth at
+    // every covered pixel, including pixels that already held a nearer surface.
+    const auto occluded = [&](const RendererPolygon& rp) {
+        const auto& ps = rp.PixelState;
+        const auto& poly = *rp.PolyData;
+        if (ps.PolyAlpha != 31 || ps.Wireframe || poly.IsShadow || poly.IsShadowMask ||
+            (poly.Attr & (1u << 14)) || (ps.TextureFormat != 3 && ps.TextureFormat != 4))
+        {
+            used = replace = 0;
+            return false;
+        }
+        if ((!rp.TintedTileRow && !rp.TileFirstRow) || !ps.FlatRectangle ||
+            rp.XL < 0 || rp.XR > 256 || rp.XL >= rp.XR ||
+            poly.YTop < 0 || poly.YBottom > VisibleScanlines || poly.YBottom <= poly.YTop)
+            return false;
+
+        // These two raster paths have already proven rectangular 1:1 sampling
+        // and constant depth. A front-facing target can still win at equal Z.
+        const s32 depth = poly.FinalZ[0];
+        if (rp.TintedTileRow)
+            for (unsigned j = 0; j < used; ++j)
+            {
+                const auto& r = earlier[j];
+                if (r.left <= rp.XL && rp.XR <= r.right && r.top <= poly.YTop && poly.YBottom <= r.end &&
+                    (r.depth < depth || (r.depth == depth && rp.DepthTest == DepthTest_LessThan)))
+                    return true;
+            }
+        if (!ps.TexturePixels[ps.TextureWidth * ps.TextureHeight + ps.TextureHeight])
+            return false;
+        for (unsigned j = 0; j < used; ++j)
+        {
+            auto& r = earlier[j];
+            if (r.depth == depth && r.top == poly.YTop && r.end == poly.YBottom &&
+                r.left <= rp.XR && rp.XL <= r.right)
+            {
+                r.left = std::min(r.left, s32(rp.XL));
+                r.right = std::max(r.right, s32(rp.XR));
+                return false;
+            }
+        }
+        unsigned slot = used;
+        if (used < earlier.size()) ++used;
+        else { slot = replace; replace = (replace + 1) % earlier.size(); }
+        earlier[slot] = {rp.XL, rp.XR, poly.YTop, poly.YBottom, depth};
+        return false;
+    };
 
     for (int i = 0; i < npolys; i++)
     {
@@ -4795,7 +4845,9 @@ u32 SoftRenderer3D::BuildScanlinePolygonLists(int npolys)
         int first = 0;
         int end = 0;
 
-        if (polygon->YBottom >= polygon->YTop)
+        if (omitCoveredTiles && occluded(PolygonList[i]))
+            SoftwareScheduleCulled = true;
+        else if (polygon->YBottom >= polygon->YTop)
         {
             first = std::clamp(polygon->YTop, 0, VisibleScanlines);
             end = std::clamp(polygon->YBottom, 0, VisibleScanlines);
@@ -5734,9 +5786,15 @@ int SoftRenderer3D::SetupRenderPolygons(Polygon** polygons, int npolys, bool cle
         !(EffectiveDispCnt & (1u << 4)))
         PrepareCoveredTileRows(j);
 #endif
+    SoftwareScheduleCulled = false;
+    const bool omitCoveredTiles = GPU3D.VisibleTileSchedulingEnabled() && UseScanlinePolygonLists &&
+        clearedFrame && FullFrameCompletion && !LowerLayerBufferSize && !BackgroundRowsPrepared &&
+        !FpgaEmitting && !AlternateRows && !(EffectiveDispCnt & 16) && GPU3D.RenderAlphaRef < 31 &&
+        TextureCache.Loader().TrackOpacity &&
+        std::none_of(polygons, polygons + npolys, [](const Polygon* p) { return p->IsShadow || p->IsShadowMask; });
     const u32 polygonScanlines =
         (UseScanlinePolygonLists || Parent.StageProfileEnabled) ?
-            BuildScanlinePolygonLists(j) : 0;
+            BuildScanlinePolygonLists(j, omitCoveredTiles) : 0;
     if (Parent.StageProfileEnabled)
     {
         Parent.StageProfile.ThreeDSetupNs +=
@@ -5845,6 +5903,7 @@ void SoftRenderer3D::RebaseRasterContext(
 
     for (int index = 0; index < CurrentPolygonCount; ++index)
     {
+        if (SoftwareScheduleCulled && PolygonFirstScanline[index] == PolygonEndScanline[index]) continue;
         RendererPolygon* rp = &polygonList[index];
         Polygon* polygon = rp->PolyData;
         const bool active = firstLine >= polygon->YTop &&
@@ -6039,6 +6098,7 @@ void SoftRenderer3D::PrepareParallelRasterBand(
 
     for (int i = 0; i < npolys; i++)
     {
+        if (SoftwareScheduleCulled && PolygonFirstScanline[i] == PolygonEndScanline[i]) continue;
         if (copyVisibleRanges)
         {
             if (PolygonEndScanline[i] <= firstLine || PolygonFirstScanline[i] > firstLine)
@@ -6080,6 +6140,7 @@ u32 SoftRenderer3D::BuildRasterScanlineWork(int npolys, u32* lineWork) const
     s32 scanlineDelta[VisibleScanlines + 1] = {};
     for (int i = 0; i < npolys; i++)
     {
+        if (SoftwareScheduleCulled && PolygonFirstScanline[i] == PolygonEndScanline[i]) continue;
         const Polygon* polygon = PolygonList[i].PolyData;
         int first = std::clamp(polygon->YTop, 0, VisibleScanlines);
         int end = std::clamp(polygon->YBottom, 0, VisibleScanlines);
@@ -6538,6 +6599,8 @@ bool SoftRenderer3D::TryFpgaFrame()
     if(needsToon)for(unsigned half=0;half<2;half++)
         FpgaFrame.append(fpga3d::toon(half,GPU3D.RenderToonTable));
     FpgaEmitting=true;
+    if (SoftwareScheduleCulled && !compactFrame)
+        BuildScanlinePolygonLists(CurrentPolygonCount);
     if(compactFrame)
     {
         FinishDeferredColorClear();
@@ -7209,7 +7272,7 @@ void SoftRenderer3D::RenderFrame()
 {
     // A policy transition changes each cached layer's metadata stride.
     // Discard the previous layout before any new lookup or worker starts.
-    const bool trackOpacity = GPU3D.TextureOpacityEnabled() ||
+    const bool trackOpacity = GPU3D.TextureOpacityEnabled() || GPU3D.VisibleTileSchedulingEnabled() ||
         (GPU3D.CoveredSpriteTilesEnabled() && !GPU3D.IntegralTextureSpansEnabled() && GPU3D.SpriteTilesForFrame(0));
     const bool cacheTints = GPU3D.TileTintCacheEnabled();
     if (TextureCache.Loader().TrackOpacity != trackOpacity || TextureCache.Loader().CacheTileTints != cacheTints)

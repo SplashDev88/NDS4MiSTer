@@ -1467,6 +1467,7 @@ private:
         nds_->GPU.GPU3D.SetNarrowTintedTilesEnabled(colored_quads_);
         nds_->GPU.GPU3D.SetTileTintCacheEnabled(colored_quads_);
         nds_->GPU.GPU3D.SetSkipEmptyTintedRows(colored_quads_);
+        nds_->GPU.GPU3D.SetVisibleTileScheduling(colored_quads_);
         nds_->GPU.GPU3D.SetHorizontalFirstQuadsEnabled(sprite_spans_without_aa_);
         nds_->GPU.GPU3D.SetSpriteRasterSpansEnabled(
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);

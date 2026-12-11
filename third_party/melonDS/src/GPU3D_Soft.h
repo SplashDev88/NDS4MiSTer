@@ -2765,7 +2765,8 @@ private:
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
         u16* finalPassMinX, u16* finalPassMaxX);
-    u32 BuildScanlinePolygonLists(int npolys);
+    bool SoftwareScheduleCulled = false;
+    u32 BuildScanlinePolygonLists(int npolys, bool omitCoveredTiles = false);
     void RenderScanline(
         s32 y, RendererPolygon* polygonList, u32* activePolygonMask,
         bool& prevIsShadowMask, u8* stencilBuffer,
