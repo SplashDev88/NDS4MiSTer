@@ -1582,6 +1582,7 @@ void SoftRenderer2D::DrawBG_ExtendedImpl(u32 line, u32 bgnum)
                 if (rotY & overflowmask) return;
                 const u32 mapRow = ((rotY & coordmask) >> 11) << yshift;
                 const u32 tileY = (rotY >> 5) & 56u;
+                const bool noWindow = GPU2D.WindowlessAffineRowsEnabled() && !(GPU2D.DispCnt & 0xE000u);
                 const u32 layer = 0x01000000u << bgnum;
                 const u8 windowBit = 1u << bgnum;
                 int i = 0;
@@ -1610,6 +1611,29 @@ void SoftRenderer2D::DrawBG_ExtendedImpl(u32 line, u32 bgnum)
                         // for every scanline; this introduces no lifetime cache.
                         if (AffinePackedRows && run == 8)
                         {
+                            if constexpr (cached)
+                            {
+                                if (noWindow)
+                                {
+                                    // With all three hardware windows disabled, every column enables this BG.
+                                    // Transparent indices still preserve both prior layer values.
+                                    u64 indices;
+                                    std::memcpy(&indices, pixels, sizeof(indices));
+                                    if (indices != 0)
+                                    {
+                                        if (flipX) indices = __builtin_bswap64(indices);
+                                        #pragma GCC unroll 8
+                                        for (unsigned x = 0; x < 8; ++x)
+                                        {
+                                            const u8 index = static_cast<u8>(indices >> (x * 8));
+                                            if (index) DrawPalettePixel<true>(&BGOBJLine[i+x], palette[index], layer);
+                                        }
+                                    }
+                                    i += 8;
+                                    rotX += 8 * 0x100;
+                                    continue;
+                                }
+                            }
                             u32 windows[2];
                             std::memcpy(windows, &WindowMask[i], sizeof(windows));
                             const u32 bits = windowBit * 0x01010101u;

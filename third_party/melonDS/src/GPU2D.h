@@ -50,6 +50,8 @@ public:
         DirectOpaque3D = enabled && directOutput;
     }
     bool DirectOpaque3DEnabled() const noexcept { return DirectOpaque3D; }
+    void SetWindowlessAffineRows(bool enabled) noexcept { WindowlessAffineRows = enabled; }
+    bool WindowlessAffineRowsEnabled() const noexcept { return WindowlessAffineRows; }
     bool Opaque3DSeedEnabled() const noexcept { return UseOpaque3DSeed; }
     void SetZeroBrightnessEnabled(bool enabled) noexcept { UseZeroBrightness = enabled; }
     bool ZeroBrightnessEnabled() const noexcept { return UseZeroBrightness; }
@@ -124,6 +126,7 @@ private:
     friend class Renderer2D;
 
     bool UseVector3DLayer = false;
+    bool WindowlessAffineRows = false;
     bool UseOpaque3DSeed = false;
     bool DirectOpaque3D = false;
     bool UseZeroBrightness = false;

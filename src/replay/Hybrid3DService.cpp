@@ -1445,6 +1445,8 @@ private:
         // The Aliens cartridge profile also benefits from vector BG0 composition.
         const bool tiled3DLayer = sprite_spans_without_aa_ || colored_quads_;
         nds_->GPU.GPU2D_A.SetVector3DLayerEnabled(tiled3DLayer);
+        nds_->GPU.GPU2D_A.SetWindowlessAffineRows(summon_hud_);
+        nds_->GPU.GPU2D_B.SetWindowlessAffineRows(summon_hud_);
         nds_->GPU.GPU2D_A.SetOpaque3DSeedEnabled(opaque_3d_seed_ || tiled3DLayer, tiled3DLayer);
         nds_->GPU.GPU2D_A.SetZeroBrightnessEnabled(zero_brightness_);
         nds_->GPU.GPU2D_B.SetZeroBrightnessEnabled(zero_brightness_);
