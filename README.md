@@ -116,27 +116,44 @@ Go to **System → Define NDS buttons** to assign **Screen Peek**, **Blow into M
 
 ### Game-specific optimizations
 
-These games have targeted renderer or game-code profiles:
-
-- New Super Mario Bros.
-- Castlevania: Dawn of Sorrow, Portrait of Ruin and Order of Ecclesia
+- Aliens: Infestation
+- Batman: The Brave and the Bold
+- Castlevania: Dawn of Sorrow
+- Castlevania: Order of Ecclesia
+- Castlevania: Portrait of Ruin
+- Chrono Trigger
 - C.O.P.: The Recruit
-- Final Fantasy III and IV
-- Final Fantasy Tactics A2
+- Final Fantasy III
+- Final Fantasy IV
+- Final Fantasy Tactics A2: Grimoire of the Rift
+- Final Fantasy XII: Revenant Wings
 - Golden Sun: Dark Dawn
+- Grand Theft Auto: Chinatown Wars
+- Hotel Dusk: Room 215
+- Last Window: The Secret of Cape West
+- Lunar Knights
 - Mario & Luigi: Bowser's Inside Story
 - Mario Kart DS
 - Metroid Prime Pinball
-- Pokémon Platinum, HeartGold, SoulSilver, Black, White and Conquest
+- New Super Mario Bros.
+- Ni no Kuni
+- Pokémon Black
+- Pokémon Conquest
+- Pokémon HeartGold
+- Pokémon Platinum
+- Pokémon SoulSilver
+- Pokémon White
 - Radiant Historia
-- Ultimate Mortal Kombat 3
 - Resident Evil: Deadly Silence
-- Grand Theft Auto: Chinatown Wars
-- Hotel Dusk and Last Window
-- Devil Survivor and Devil Survivor 2
 - Rhythm Heaven
-
-These profiles are selected for supported retail ROM identities. ROM hacks may run without them.
+- Rune Factory: A Fantasy Harvest Moon
+- Shin Megami Tensei: Devil Survivor
+- Shin Megami Tensei: Devil Survivor 2
+- Shin Megami Tensei: Strange Journey
+- Sonic Chronicles: The Dark Brotherhood
+- Summon Night: Twin Age
+- Ultimate Mortal Kombat 3
+- Valkyrie Profile: Covenant of the Plume
 
 ---
 
