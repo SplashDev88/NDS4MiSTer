@@ -2556,6 +2556,7 @@ private:
         s32 RectangleStepS, RectangleStepT;
         const u32* TileFirstRow;
         const u32* TintedTileRow;
+        const u32* TileFirstAlphaRow;
         s32 TileRowStride;
 
     };

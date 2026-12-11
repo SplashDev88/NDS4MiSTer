@@ -1375,6 +1375,7 @@ void SoftRenderer3D::SetupPolygon(
     // this specialization to the qualified Castlevania cartridge.
     rp->TileFirstRow = nullptr;
     rp->TintedTileRow = nullptr;
+    rp->TileFirstAlphaRow = nullptr;
     pixelState.TileColorsPrepared = false;
     rp->PixelState.TileRunLength = 0;
     pixelState.RectangleTextureX = nullptr;
@@ -1469,6 +1470,8 @@ void SoftRenderer3D::SetupPolygon(
                     lastY >= 0 && lastY < pixelState.TextureHeight)
                 {
                     const u32* tile = pixelState.TexturePixels;
+                    if (GPU3D.SkipEmptyTintedRowsEnabled())
+                        rp->TileFirstAlphaRow = tile + size_t(pixelState.TextureWidth) * pixelState.TextureHeight + firstY;
                     if (TextureCache.Loader().CacheTileTints && pixelState.TextureWidth == 16 &&
                         pixelState.TextureHeight == 16)
                     {
@@ -4264,6 +4267,10 @@ void SoftRenderer3D::RenderFlatRectangleScanline(
             finalPassMinX[y] = std::min<u16>(finalPassMinX[y], first);
             finalPassMaxX[y] = std::max<u16>(finalPassMaxX[y], end);
         }
+        // UploadTexture stores the largest alpha on each decoded source row.
+        // The validated texture coordinates already guarantee an in-bounds row.
+        if (rp->TileFirstAlphaRow && !rp->TileFirstAlphaRow[rp->TileRowStride > 0 ? dy : -dy])
+            return;
         if (rp->PixelState.PolyAlpha < 31)
         {
             const int left = std::max(rp->XL, clipStartX), right = std::min(rp->XR, clipEndX);
