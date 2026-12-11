@@ -15,6 +15,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from audit_public_repo import privacy_patterns, secret_patterns
+
 REPOSITORY = "SplashDev88/NDS4MiSTer"
 DB_ID = "nds4mister"
 PREFIX = "Scripts/.NDS/"
@@ -73,6 +75,22 @@ def asset_url(version):
             f"NDS4MiSTer_{version}_Standalone.zip")
 
 
+def validate_manifest_privacy(value):
+    """Reject private metadata before it becomes immutable feed history."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            validate_manifest_privacy(key)
+            validate_manifest_privacy(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            validate_manifest_privacy(item)
+    elif isinstance(value, str):
+        # Inspect decoded strings, including JSON-escaped Windows paths.
+        data = value.encode("utf-8")
+        for label, pattern in secret_patterns() + privacy_patterns():
+            require(not pattern.search(data), "Private release manifest metadata: " + label)
+
+
 def validate_archive(archive, version, expected_sha256, timestamp):
     asset_url(version)
     require(re.fullmatch(r"[0-9a-f]{64}", expected_sha256), "Invalid SHA256")
@@ -97,7 +115,11 @@ def validate_archive(archive, version, expected_sha256, timestamp):
             require(managed_path(name), "Unmanaged/user-data ZIP path: " + name)
             files[name] = z.read(info)  # ZipFile also checks each member's CRC.
 
-    manifest = json.loads(files[PREFIX + "manifest.json"])
+    manifest_data = files[PREFIX + "manifest.json"]
+    # Preserve every decoded value for privacy checks, even duplicate keys that
+    # normal JSON object parsing would overwrite.
+    validate_manifest_privacy(json.loads(manifest_data, object_pairs_hook=list))
+    manifest = json.loads(manifest_data)
     require(manifest["version"] == version, "Manifest version differs from release")
     require(manifest["remote_kit"] == "/media/fat/Scripts/.NDS", "Unexpected install layout")
     pins = {

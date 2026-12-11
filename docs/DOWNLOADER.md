@@ -59,7 +59,8 @@ binaries. Identity, secret and privacy scans continue across all branches.
 The **Update NDS Downloader feed** workflow runs after publication of a stable
 GitHub release. It resolves GitHub's latest stable release, verifies the runtime
 asset's GitHub SHA256 digest and size, checks the package manifest and complete
-support-file SHA256 inventory, and publishes the `downloader` branch.
+support-file SHA256 inventory, rejects private paths and credentials in manifest
+metadata (including nested fields), and publishes the `downloader` branch.
 Drafts and prereleases do not advance the feed. Failed validation leaves the
 previous feed intact. The workflow needs permission to push to `downloader`.
 It commits the verified payload first, then pins the database to that commit,

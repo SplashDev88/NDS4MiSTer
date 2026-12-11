@@ -101,6 +101,39 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Component mismatch"):
             self.build(package(manifest_change={"host_sha256": "0" * 64}))
 
+    def test_reject_private_manifest_metadata_with_valid_checksums(self):
+        private_values = (
+            ("absolute macOS home path", "/" + "Users" + "/private/catalog.dat"),
+            ("absolute Linux home path", "/" + "home" + "/private/catalog.dat"),
+            ("absolute Windows home path", "C:" + "\\Users\\private\\catalog.dat"),
+            ("personal email address", "private" + "@gmail.com"),
+            ("GitHub token", "gh" + "p_" + "a" * 30),
+            ("private-key header", "-----BEGIN " + "PRIVATE" + " KEY-----"),
+        )
+        for label, value in private_values:
+            for metadata in ({"provenance": [{"reference_catalog": value}]},
+                             {"provenance": {value: "nested key"}}):
+                with self.subTest(label=label, metadata_kind=type(metadata["provenance"]).__name__):
+                    # package() recomputes the full inventory and outer digest.
+                    with self.assertRaisesRegex(ValueError, label) as caught:
+                        self.build(package(manifest_change=metadata))
+                    self.assertNotIn(value, str(caught.exception))
+
+    def test_accept_public_manifest_metadata(self):
+        self.build(package(manifest_change={"provenance": [
+            {"reference_catalog": "evidence/catalog.dat", "optional": None},
+            {"contact": "123+builder@users.noreply.github.com", "verified": True},
+        ]}))
+
+    def test_reject_private_metadata_hidden_by_duplicate_json_key(self):
+        name = feed.PREFIX + "manifest.json"
+        with zipfile.ZipFile(io.BytesIO(package())) as archive:
+            manifest = archive.read(name).decode()
+        private = json.dumps("/" + "Users" + "/private/catalog.dat").replace("U", "\\u0055")
+        manifest = manifest[:-1] + ', "reference_catalog": ' + private + ', "reference_catalog": "public.dat"}'
+        with self.assertRaisesRegex(ValueError, "absolute macOS home path"):
+            self.build(package(extra={name: manifest.encode()}))
+
     def test_reject_wrong_release_and_prerelease(self):
         with self.assertRaisesRegex(ValueError, "Manifest version"):
             self.build(package(), version="v1.2.4")
