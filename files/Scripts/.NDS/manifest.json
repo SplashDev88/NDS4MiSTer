@@ -1,0 +1,2029 @@
+{
+  "automatic_movie_files": {
+    "Kickstart.sh": "dc09953f383ab273776a05d4ec7208bd197b77265c13c71b92f2b22e22f15919",
+    "NDS_Standalone.rbf": "b40d80d70ee4caf6671c443da17f7b898eaf206af7b414b519674795d05b74e2",
+    "RELEASE_NOTES.txt": "81b07c8890f91e13cd367e46cef7a8f32a2a0e1681672df540c17899ca8fa184",
+    "auto_movies.py": "1a9ec2bb4d549436926684d0438bdea841490c2359ec3e10e894e6f7070cdcbd",
+    "clock_control.py": "1ff17e6b13f0fa1013ef9a7e1325f27572049b5dccf4b77da081e03181aaa46f",
+    "defaults/NDS_speed.cfg": "3c46da5de7566e009d75baae736e970aae9f1ff75712febd4f5fe8bbe7665f52",
+    "fmv/guest/ff12_eu_wait_before_header.bin": "7dd3402fd228d06ce96aad96b389abace5b8c8fe6f235ba2e25f137aa66db99d",
+    "fmv/guest/ff12_jp_wait_before_header.bin": "734cab8c86699c68306bb7c17734a0b2d116058807012d246debaac7af61135e",
+    "fmv/guest/ff12_wait_before_header.bin": "bec94be04f5de2ec9e810a1b56e53bf97b56374e905a1e8848e531f4c0b43546",
+    "fmv/guest/ffiii_eu_wait_before_header.bin": "65f080dc63531427b28414bac6f84531ddae9dd20b1d69a2cfbeebe6d72ceee3",
+    "fmv/guest/ffiii_jp_wait_before_header.bin": "41c08947c0583c5bee7095017066f8c324ecc8258ed8312909b52077b77ccd13",
+    "fmv/guest/ffiii_us_wait_before_header.bin": "86ddc1750eff9714e39fec44130e799425e3ee0aed5b5be993fdcc30f167815c",
+    "fmv/guest/packed_chrono_video_color.bin": "51651d3cdf384c976aa4c0524249d1122157877f9444108a3b6e07e30560251e",
+    "fmv/guest/packed_nino_video_color.bin": "ee42706a6eba8a1d71f11c158a78294c0244d1c2540512b885c3a0de9ff5e6c2",
+    "fmv/guest/packed_nino_video_decode_j.bin": "148c17cd85d27e1c62058f1862ace0075abf67ca6d31ae899cae86265d3412de",
+    "fmv/guest/packed_sj_jp_color.bin": "be1e42438126d844f68a36776686262d17c2144a7f841d90434dd06b0cc10bda",
+    "fmv/guest/packed_video_color.bin": "17048b2ac7d7afd889a2c4cad3c1bd613a0a21621334ec1d708d074929971bf5",
+    "fmv/guest/packed_video_decode_j.bin": "04043ff89751ed5859ddf3a862106bc3063fbbd48f64aa704efcba6a2b9eafb3",
+    "fmv/guest/packed_vx_ecclesia_color.bin": "7f1370be83112707b8f815e71e457264be62c4d687348778e1786228ac0d8592",
+    "fmv/guest/packed_vx_ecclesia_decode.bin": "0a4aa90e01d5927fa4dd7ab7b2e9d56d05b668f1a5c7e4fb7a76a9ef87676c1f",
+    "fmv/guest/packed_vx_ff12_color.bin": "9f5deb473df1be4224ea2b4b9831eac32b0e792d38517d2eaf64cfd653d5681e",
+    "fmv/guest/packed_vx_ff12_decode.bin": "ba5c51bc818fac12e3baceba0ef36bc2cc7332457905fbe8e9f7b18e71e6b331",
+    "fmv/guest/packed_vx_ff12_jp_decode.bin": "e5ec21d43b00163c7e65977e5a228e0ac7153007953a6ae3b963962c114fbcd5",
+    "fmv/guest/packed_vx_ffiii_color.bin": "72ceac338238b479c3db11b9883a2468aade2dfd0523e4c9b2071c9575cfae74",
+    "fmv/guest/packed_vx_portrait_color.bin": "9033fee8a988ea1c8de3f83aa0b779916c0c4c9e3964a819ee29dbb6c765237a",
+    "fmv/guest/packed_vx_portrait_decode.bin": "67e55f4bd412f3be80376cc9094e7b3469302f950bb3da776c23abf6378fa54f",
+    "fmv/guest/packed_vx_portrait_jp1_decode.bin": "18128407d9c86c786d2028fca6422455cbfb4cfcae0d6e70aa6cb8c6d328a485",
+    "fmv/guest/packed_vx_sonic_color.bin": "7cf2f076adcbc9382d5dda199102405dd28fb34a2c5946d987b8aa33588a0641",
+    "fmv/guest/packed_vx_sonic_decode.bin": "4db8979ea85e4420696a9989725635e82b69d9578dfeb3442320053ccb93fbae",
+    "fmv/guest/portrait_eu_wait_before_header.bin": "ccecb7e45862e9969897e327fe9a4afb8046ec9c521631d91215ee432acd7080",
+    "fmv/guest/portrait_jp1_wait_before_header.bin": "be960a3cfa74a9c91f750736ac133cbbb08ab60940ef20f1c9e7eb9137bc0bf0",
+    "fmv/guest/portrait_jp_wait_before_header.bin": "bba90f45c9fbea30215eaa2e654bf5ff42b93a91a98f1e4f3890c66b81376cce",
+    "fmv/guest/portrait_us_wait_before_header.bin": "b9f6faa51fe22be59c3a035ada32f3f82d81894fa57d7376bff8cf03e6abbf08",
+    "fmv/guest/sj_jp_queue_rebase.bin": "cacc9d096f18a9ce401640d3f74d696ddd566ecd41dd5d989c3e8b0bb8455321",
+    "fmv/guest/sj_queue_rebase.bin": "6cfaf4a41cbd2ebe07c8f9ab0b083c07c46ad87dd0931e5fe0253a9f49ac6e40",
+    "fmv/guest_byte_patch.py": "5f454d06111b317b6b4a296f3cf2ea35580b3185125168fdd4ecbaaa30515bff",
+    "fmv/guest_catalog.json": "989a3028cb1deb3f8517473077f2991a51f3a4cab21adc7e8a3ca11260191797",
+    "fmv/guest_catalog_perf1.json": "cd429415b0fd5c2fadc983e4dd50699ce7fd727d2a38fe3e141ca85bdfdfed91",
+    "fmv/guest_catalog_perf3.json": "093fe06450630e4bdaf155776911fb68c9e39a6a57911f462ccde62822e87007",
+    "fmv/hook_guard.py": "c7f77c0f4f1f398e8ef0e64bad17bff82a6f5f22f2e63d1da4229a9bb0b5d8cc",
+    "fmv/load_progress.py": "9502ada3f53bd2e2769deb77f5b1d8fc6f954c25c6b7c7e15d9a628babbbbc2d",
+    "fmv/ndspy/LICENSE": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b",
+    "fmv/ndspy/PROVENANCE.txt": "c0297983ac96ea933d05e8bbd9fd6a13ce3d5147bd362ebb1a9e5f7fba77822d",
+    "fmv/ndspy/__init__.py": "c6590f5abcf63eac62339f2abb176d72d54f9ffe7e628044b548915149ca59ed",
+    "fmv/ndspy/_common.py": "85a6422ae23edc38f9a6016d9c8746adee5a76735f2d518abde139b748a5e08c",
+    "fmv/ndspy/_lzCommon.py": "0cf8c6f186a8fc44f0e657a5b4ca6c8f25c6ca9301b698fd7181f0782bd4b255",
+    "fmv/ndspy/code.py": "f9867fcca6a9c738b946ee4a57019dc80f3b1275c23c44e037dc16bfaba543e3",
+    "fmv/ndspy/codeCompression.py": "977513a94e20bee7d61b522764182c8e680dc48b3b4588d2fcbf5f4804d178a3",
+    "fmv/nsmb_hooks.json": "6dd7cb4275c3888aafb0c86c877aeebe8aa378ca0ac805914c1ed7d568a68bcc",
+    "fmv/nsmb_runtime.py": "29241ce6682d63bbf80ddbe6bbee7969e9d912e093740c0ff9a1162dbee03504",
+    "fmv/nsmb_stream.py": "3605e79ea3df754ceafb5457c42b06bdc3bcd85cbd1a2b116bda7a7bad13701e",
+    "fmv/prepare.py": "9501c1d18286217cf815268fffe1e28b789470dd7dc034cacf1e781badc803b6",
+    "fmv/prepared_cache.py": "4d0497e3b4a39f54d09467a17c91cfd5ddb02e3c16788e90174f3c48d44e674c",
+    "fmv/profiles.json": "5e5baf0cdb0be08a321bc020690b2e265cfc0b5e0246caf490e42b4d402ffb56",
+    "fmv/stream.py": "13b42ea4d4a9d500f520e3a8337731c739d62d43c5aba781fa8692981e932c14",
+    "fmv/stream_load.py": "bdf3f26399aba90b9214473c62e747c9827b2058d85d8e7ebfaee3dd8e24a4d2",
+    "install_layout.py": "cd1c009fdae0305ff50139a6495c4edfd76f00b34e01d2f1b9e246f2db54b4c5",
+    "nds_standalone_host": "d005cbe3d39a3059bb9a075109bd85c657fc7be910116c72a477aa9cd763efe5",
+    "packet_memory.py": "2f077c88c208aa9756fcf03f9c4f59be65f03f7269dd25ee7e4db1ed444a01f9",
+    "supervisor.py": "9de7337699bc86c329c71d558459e01e4132ac6f9fa274c5d8158e4647091210",
+    "support/modules/5.15.1-MiSTer/PACKET_NC_BUILD_PROVENANCE.json": "87d3546cb12861102b8f37bd0a14dfa4691db581e86f4ed7d74122fb5ef7b58a",
+    "support/modules/5.15.1-MiSTer/nds_mem_input_nc.ko": "6bf1ab1f751d1bb365b5fd15f7cc7c19bb755b7e45a808bfeecde2f2e4250eef",
+    "support/modules/5.15.1-MiSTer/nds_mem_input_nc.ko.sha256": "fb79898c0b4a287312a44ba883ec8eb8764a68dce2bc3d8d8475176c00c49566",
+    "support/modules/6.18.38-MiSTer/BUILD_PROVENANCE.json": "789485bc2b6d421cdca7b22d7eb6b000456b1b5b0167b598dd55e13571adf077",
+    "support/modules/6.18.38-MiSTer/nds_mem_input_nc.ko": "4634cf157ac5f2ff43ec9f98a074ac19d8ab901150b8da680c055bfb16ace3fb",
+    "support/modules/6.18.38-MiSTer/nds_mem_input_nc.ko.sha256": "51acd4ef32dbf742abba9cf54a5fb2d4190c268136dc9777ccdf469e1c53e723",
+    "support/modules/6.18.38-MiSTer/nds_mem_wc.ko": "c613e032ff795422453178d58bc89f5c282f3681ef0c5ecf303cb39807f81fe3",
+    "support/modules/6.18.38-MiSTer/nds_mem_wc.ko.sha256": "bc43cd6142ed0ba3c3da07ef6349e63005db0da036320189e5f5e92b1d70e85e",
+    "support/modules/nds_mem_input_nc.COPYING": "8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa",
+    "support/nds_hybrid_3d_service": "995048233fbb0b5099426c4a4a925d4b7e2f28bfe0dd0f083e168cddfd1ee4f2",
+    "support/nds_hybrid_3d_service.sha256": "41f512dfb9abf412ff4b53872d5647616f6631e5936f950a5c79075f63f10865",
+    "support/nds_mem_wc.ko": "c3c67f88de36a853db7d4537ddce3202df6329a54b2600fa90b7104c803a7113",
+    "support/nds_mem_wc.ko.sha256": "3aec0972f8f23d9bd04acbea238daf3e6af344c5dae46c974df5cda400b44547",
+    "video_target.py": "bfead8ca386c0f4cd491d221c5e93b22fd6dd24d9aa0a70f877206c138ab18c3",
+    "fmv/guest/nino_skin.bin": "604da6598929bdd3d16c0b4ce951b3ebc29976c93b860ee9a5ef9ea1f52cbc55",
+    "fmv/guest/packed_vx_rune_decode.bin": "14763955e6011a3f836cfbd02035e5b6fd4971a42911145cce9629fda4fa8829",
+    "fmv/guest/packed_vx_rune_1ff8630_decode.bin": "f90f5aa3becef2490c9ad53b7ea9345d7f70ffa4b9fa4d3fd8f7cea685c1859c",
+    "fmv/guest/packed_rune_kr_video_color.bin": "d172ba3dc325437b1d014e3aa22eec9ebc1a040fa6ed8739f7ada94ee2a57e5d"
+  },
+  "automatic_movie_scope": "28 registered movie profiles.",
+  "base_manifest_sha256": "2847c1ae40947d659af40cec5fa18aab4927663a8ba980b3c8478a2e85fc03f1",
+  "base_source_revision": "0de9d79a975dba232885809b5045135edbcf77ed",
+  "base_version": "v1.0.8",
+  "base_zip_sha256": "cca358cfe0c783d0aa0c2bee83c55cdc23eb4fd9f6f809ef50738b90e2ea693d",
+  "build_configuration_fix": "Restore packed-color, MODSN3 and VX movie decoders, release ARM definitions and retained PGO inputs; reject missing movie support before launch.",
+  "compatibility": {
+    "dawn_no_touch_us_r0": "Verified existing automatic policies and guarded movie patches; boss seal sequence not exercised."
+  },
+  "core_sha256": "b40d80d70ee4caf6671c443da17f7b898eaf206af7b414b519674795d05b74e2",
+  "core_source_revision": "f6d0b1b349b076be3967857a1e209e0f2900d719",
+  "ecclesia_fmv_and_gameplay_variants": [
+    "YR9E0",
+    "YR9P0",
+    "YR9J0",
+    "YR9K0"
+  ],
+  "excluded_experiments": [
+    "cached edge spans v2",
+    "sparse 3D compositor",
+    "deliberate stall variants"
+  ],
+  "ffiii_audio_buffer_wait": {
+    "fix": "Reload audio-ring counters while waiting for free space; original soundtrack timing retained.",
+    "regions": [
+      "AFFE0",
+      "AFFP0",
+      "AFFJ0"
+    ],
+    "source_revision": "bbaa2628c406f3a6f8f04a900b106fc7484cab69"
+  },
+  "ffiii_audio_reserve": {
+    "behavior": "Use the existing video-skip path earlier during movie rendering load; original audio decoder, ring capacity and clock retained.",
+    "frames": 6,
+    "previous_frames": 3
+  },
+  "ffiii_movie_decoding": {
+    "opening_source_fps": 12,
+    "original_audio_decoder_and_timing_preserved": true,
+    "original_movie_and_audio_payloads_preserved": true,
+    "regions": [
+      "AFFE0",
+      "AFFP0",
+      "AFFJ0"
+    ]
+  },
+  "fpga_source_revision": "f6d0b1b349b076be3967857a1e209e0f2900d719",
+  "full_cartridge_support": {
+    "ddr_bytes": 486539264,
+    "hardware_verified": true,
+    "maximum_bytes": 536870912,
+    "original_rom_preserved": true,
+    "sdram_tail_bytes": 50331648
+  },
+  "graphics_defaults": {
+    "anti_aliasing": "Off",
+    "resolution": "Native 256x192"
+  },
+  "graphics_options": {
+    "anti_aliasing": "Display options: On/Off",
+    "persistence": "System > Save settings",
+    "reduced_resolution": "Experimental optional modes; excluded from reported gains"
+  },
+  "gta_compressed_palette_dependency": {
+    "cpu_reduction_percent": 5.675193167557968,
+    "measurement_scope": "60 consecutive saved driving GPU states; persistent cache, net512-byte VRAM changes;885 renders per mode on physical Cortex-A9. Not a live dirty-write trace or measured gameplay FPS gain.",
+    "output_exact_in_tests": true,
+    "performance_measurements_region": "USA; retained earlier results, no new regional FPS claim",
+    "policy": "Track the palette bytes actually read by compressed texture decoding; retain texture and auxiliary-selector dependencies.",
+    "qualified_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "validation": "GTA_PALETTE_VALIDATION.json"
+  },
+  "gta_perspective_factors": {
+    "cpu_reduction_percent": 5.929672640223382,
+    "lighting_cache_enabled": false,
+    "measurement_scope": "Twelve saved driving GPU states on physical Cortex-A9, Native AA Off; full render CPU time. No measured gameplay FPS gain claimed.",
+    "performance_measurements_region": "USA; retained earlier results, no new regional FPS claim",
+    "policy": "Existing bounded perspective-factor approximation and exact neutral-white shortcut; AA-off eligible spans only; exact fallback otherwise.",
+    "qualified_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "validation": "GTA_PERSPECTIVE_VALIDATION.json"
+  },
+  "gta_regional_coverage": {
+    "catalog_source": "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Nintendo%20-%20Nintendo%20DS.dat",
+    "catalogued_retail_entries": 3,
+    "identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "performance_measurements_region": "USA; no new regional FPS claim",
+    "scope": "All three entries in the checked retail catalog; unrecognized revisions and modified headers retain the prior renderer paths.",
+    "separate_revisions_found": false,
+    "validation": "GTA_REGIONAL_VALIDATION.json"
+  },
+  "gta_texture_constants": {
+    "cpu_reduction_percent": 0.5779442679389568,
+    "measurement_scope": "60 consecutive saved driving GPU states; persistent cache, net512-byte VRAM changes;885 renders per mode on physical Cortex-A9. Not a live dirty-write trace or measured gameplay FPS gain.",
+    "output_exact_in_tests": true,
+    "performance_measurements_region": "USA; retained earlier results, no new regional FPS claim",
+    "policy": "Prepare repeated texture addressing constants once per span inside the existing qualified GTA perspective path. All other wrap modes retain their original lookup.",
+    "qualified_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "validation": "GTA_TEXTURE_CONSTANTS_VALIDATION.json"
+  },
+  "gta_texture_opacity": {
+    "cpu_reduction_percent": 1.6507046762195832,
+    "measurement_scope": "60 consecutive saved driving GPU states; persistent cache, net512-byte VRAM changes;885 renders per mode on physical Cortex-A9. Not a live dirty-write trace or measured gameplay FPS gain.",
+    "output_exact_in_tests": true,
+    "performance_measurements_region": "USA; retained earlier results, no new regional FPS claim",
+    "policy": "Track whether every decoded texel is opaque; skip redundant four-pixel opacity reductions only when proven opaque. Default off outside the exact GTA retail profiles.",
+    "qualified_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXP",
+        "header_crc32": "05635a2b",
+        "revision": 0
+      },
+      {
+        "game_code": "YGXJ",
+        "header_crc32": "63c7d103",
+        "revision": 0
+      }
+    ],
+    "validation": "GTA_OPACITY_VALIDATION.json"
+  },
+  "guest_catalog_sha256": "989a3028cb1deb3f8517473077f2991a51f3a4cab21adc7e8a3ca11260191797",
+  "guest_catalog_source_revision": "f6d0b1b349b076be3967857a1e209e0f2900d719",
+  "guest_optimization_variants": [
+    "AFFE0",
+    "AFFJ0",
+    "AFFP0",
+    "ALKE0",
+    "ALKJ0",
+    "ALKJ1",
+    "ALKP0",
+    "AMCE0",
+    "AMCJ0",
+    "AMCK0",
+    "AMCP0",
+    "AP2E0",
+    "AP2J0",
+    "AP2P0",
+    "BDUE0",
+    "BO5E0",
+    "BO5J0",
+    "BO5P0",
+    "CLJE0",
+    "CPUD0",
+    "CPUE0",
+    "CPUE1",
+    "CPUF0",
+    "CPUI0",
+    "CPUJ0",
+    "CPUK0",
+    "CPUS0",
+    "IPGD0",
+    "IPGE0",
+    "IPGF0",
+    "IPGI0",
+    "IPGJ0",
+    "IPGK0",
+    "IPGS0",
+    "IPKD0",
+    "IPKE0",
+    "IPKF0",
+    "IPKI0",
+    "IPKJ0",
+    "IPKK0",
+    "IPKS0",
+    "YF4E0"
+  ],
+  "helper_sha256": "995048233fbb0b5099426c4a4a925d4b7e2f28bfe0dd0f083e168cddfd1ee4f2",
+  "host_sha256": "d005cbe3d39a3059bb9a075109bd85c657fc7be910116c72a477aa9cd763efe5",
+  "host_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "hps_clock_khz": 1000000,
+  "included_changes": [
+    "Portrait of Ruin and Order of Ecclesia renderer ports",
+    "42 physical releases across ten additional games use the qualified Dawn renderer profile",
+    "Mario Kart DS exact paired arithmetic for AMCE/AMCP/AMCJ/AMCK, all revision values",
+    "New Super Mario Bros. USA Wii U Virtual Console speed-profile support",
+    "Remove Built-in personal settings menu footer",
+    "Reset settings matches fresh-install Top/bottom and independent-output defaults",
+    "Restore FMV decoder build features and validate renderer capabilities before preparing movies",
+    "Restore Mario Kart wait fix: USA/Australia, Europe, Japan, Korea rev0 and Japan Wii U; preserve USA prepared renderer profile",
+    "P002: exact constant-time polygon culling normal normalization, enabled in perf1; preliminary short-run MKDS speed improvement; no effect cuts",
+    "P009: steadier game progression in quick USA MKDS changing-load screens",
+    "P011: complete lower-screen updates remove reviewed USA race map bands; independently switchable; no new effect cuts",
+    "Regional Strange Journey, Radiant Historia and Lunar Knights performance improvements",
+    "Lunar Knights cartridge loading and local ARM9 cache",
+    "Detect controllers connected after NDS starts",
+    "AA-off sprite rasterization for Aliens: Infestation (USA revision 0).",
+    "Batch adjacent 16-pixel sprite tiles in Aliens: Infestation (USA, revision 0) with 3D anti-aliasing off.",
+    "Speed up 3D layer composition in Aliens: Infestation (USA).",
+    "Calculate recognized bone matrices locally in Ni no Kuni (Japan and English translation v1.0).",
+    "Speed up texture checks and linear texture coordinates in the English v1.0 translation of Ni no Kuni.",
+    "Skip tile rows fully covered by nearer opaque tiles in Aliens: Infestation (USA, revision 0) with AA off.",
+    "Accelerate submission of fully visible horizontal-first orthographic tile quads in Aliens: Infestation (USA, revision 0).",
+    "Accelerate offscreen and single-edge tile clipping in Aliens: Infestation (USA, revision 0).",
+    "Use opaque 3D rows as the starting background when drawing the main engine in Aliens: Infestation (USA, revision 0).",
+    "Use the exact independent-axis vertex transform on qualifying Aliens: Infestation tiles (USA, revision 0).",
+    "Write opaque 3D rows directly when no 2D layers are visible in Aliens: Infestation (USA, revision 0).",
+    "Use the rectangle raster setup for matching horizontal-first quads in Aliens: Infestation (USA, revision 0).",
+    "Move the loading-screen ROM name up one pixel without clipping its top strokes or underscores.",
+    "Rune Factory: A Fantasy Harvest Moon (USA) opening movie playback.",
+    "Faster rooftop gameplay in Batman: The Brave and the Bold (USA).",
+    "Cull hidden pixels in Batman: The Brave and the Bold and Valkyrie Profile: Covenant of the Plume (USA).",
+    "Faster color and texture interpolation in Valkyrie Profile: Covenant of the Plume (USA).",
+    "Faster field gameplay in Summon Night: Twin Age (USA).",
+    "Faster geometry setup for colored and translucent quads in Batman: The Brave and the Bold (USA).",
+    "Faster first battle in Valkyrie Profile: Covenant of the Plume (USA).",
+    "Faster rendering of tinted background tiles in Batman: The Brave and the Bold (USA).",
+    "Faster vertex command handling and drawing of clipped tiles in Batman: The Brave and the Bold (USA).",
+    "Cache tinted 16x16 tiles in Batman: The Brave and the Bold (USA).",
+    "Skip transparent background tile rows in Batman: The Brave and the Bold (USA).",
+    "Cull background tiles behind opaque foreground scenery in Batman: The Brave and the Bold (USA).",
+    "Skip covered 2D backgrounds when Batman: The Brave and the Bold (USA) draws an opaque 3D row.",
+    "Faster indexed tile rendering in Summon Night: Twin Age (USA).",
+    "Regional renderer and opening-movie profiles for Batman, Aliens, Summon Night, Valkyrie Profile, Ni no Kuni and Rune Factory."
+  ],
+  "input_mapping_fix": "Device-local release gates and Xbox unsigned trigger startup neutral; affected Elite Series 2 user confirmed working.",
+  "installation_scope": "Permanent Scripts/NDS.sh and Scripts/.NDS; standard saves/NDS",
+  "kernel_module_sha256": {
+    "5.15.1-MiSTer": "c3c67f88de36a853db7d4537ddce3202df6329a54b2600fa90b7104c803a7113",
+    "6.18.38-MiSTer": "c613e032ff795422453178d58bc89f5c282f3681ef0c5ecf303cb39807f81fe3"
+  },
+  "known_issues": [
+    "Slowdowns, stutter, audio hitches and graphical glitches remain possible",
+    "Perf3 new timing/map changes are USA retail rev0 only; full cup, battle/replay, audio/input and native60 remain unqualified"
+  ],
+  "launcher_sha256": "97ec6f6e2c28331d3936c5048301c54c2b9648da9629778a68c80e8e9651a1ed",
+  "mario_kart_coverage": {
+    "catalog_date": "2026.11.14",
+    "catalog_sha256": "6cb477b781dceb11fdef07fb5ee11ad9ff24da342271e323aeb26f7af20e85d2",
+    "exact_versions": [
+      {
+        "game_code": "AMCP",
+        "instruction_cases": 192,
+        "name": "Mario Kart DS (Europe) (En,Fr,De,Es,It).nds",
+        "revision": 0,
+        "source_sha256": "d1dd7a96e6c8c912faac2e4accb83682de0f42bac34f1ad5313d6cb78fb8d225"
+      },
+      {
+        "game_code": "AMCJ",
+        "instruction_cases": 192,
+        "name": "Mario Kart DS (Japan).nds",
+        "revision": 0,
+        "source_sha256": "dc20205921af99f6b3bfd36a50d9bb0077799a1c432432cc984594d2da0c31ec"
+      },
+      {
+        "game_code": "AMCK",
+        "instruction_cases": 192,
+        "name": "Mario Kart DS (Korea).nds",
+        "revision": 0,
+        "source_sha256": "011637e4dd39472ed590395687de08e020b82b7a97e01e60ea86e1c6597a1e7d"
+      },
+      {
+        "game_code": "AMCE",
+        "instruction_cases": 192,
+        "name": "Mario Kart DS (USA, Australia) (En,Fr,De,Es,It).nds",
+        "revision": 0,
+        "source_sha256": "0ea8a91a0ae3e9db26337c25a6a8568f6737fa36c1e0761988c0fa0ecbf210ed"
+      },
+      {
+        "game_code": "AMCJ",
+        "instruction_cases": 192,
+        "name": "Mario Kart DS (Japan) (Wii U Virtual Console).nds",
+        "revision": 0,
+        "source_sha256": "d349ac3bc870a28943b514775a4c40198bab853e8caae714f584d15cd4e5f490"
+      }
+    ],
+    "missing_local_reissues": [
+      "Mario Kart DS (Europe) (En,Fr,De,Es,It) (Wii U Virtual Console).nds",
+      "Mario Kart DS (USA) (En,Fr,De,Es,It) (Wii U Virtual Console).nds"
+    ],
+    "reference_catalog": "nointro.dat",
+    "renderer": "Exact paired texture arithmetic remains enabled for all 256 revision values of AMCE/AMCP/AMCJ/AMCK; unrelated approximate factors remain USA rev0 only.",
+    "retail_revisions": "All four catalogued physical retail releases are revision 0. No rev1/rev2 retail image is listed in this local catalog; unknown images retain the original wait."
+  },
+  "mario_kart_restoration": "USA P009/P011 and Europe P013 timing/map retained; P020 exact command admission; projected shadows enabled by default",
+  "menu_version": "v1.0.9",
+  "mkds_paired_texcoords": {
+    "codes": [
+      "AMCE",
+      "AMCP",
+      "AMCJ",
+      "AMCK"
+    ],
+    "demos": false,
+    "revision_values": "0-255"
+  },
+  "name": "NDS4MiSTer v1.0.9",
+  "nino_story_variants": [
+    "NINO",
+    "NINO_EN10"
+  ],
+  "nsmb_regions": [
+    "A2DE",
+    "A2DP",
+    "A2DJ",
+    "A2DK"
+  ],
+  "nsmb_virtual_console": [
+    {
+      "region": "USA",
+      "sha256": "c3c2ce91b38eb0b7eb44255c1a61a59aada1ff519d39484c5a125ada894ee8dc"
+    }
+  ],
+  "package_revision": 60,
+  "packager_sha256": "c83d6def2a0501944a92a3cd0f9440c505208ea6ebf9ec100be9b220ff175e66",
+  "packaging_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "perf1": {
+    "change": "Exact constant-time culling-normal shift; no effect cuts",
+    "exact_replay_images": 2092,
+    "experiment": "P002",
+    "flag": "NDS4MISTER_CULL_NORMAL_CLZ=ON",
+    "limitations": "Short, variable gameplay screens; replay throughput effectively unchanged; publications are not unique displayed FPS. Existing tearing/speed variation persists. Audio, input latency and all-scene long-run qualification remain unverified.",
+    "mkds_150cc_figure8_short_pairs": [
+      {
+        "baseline_game_speed_percent": 70.255475874803,
+        "baseline_publications_per_second": 25.17402890327176,
+        "candidate_game_speed_percent": 75.51446023139417,
+        "candidate_publications_per_second": 24.937799201083752,
+        "order": "baseline-candidate"
+      },
+      {
+        "baseline_game_speed_percent": 79.59647364270805,
+        "baseline_publications_per_second": 23.797320991860374,
+        "candidate_game_speed_percent": 80.93690169705643,
+        "candidate_publications_per_second": 25.394087982387532,
+        "order": "candidate-baseline"
+      }
+    ],
+    "native_60_fps_verified": false,
+    "regressions_publications_per_second": {
+      "Dawn_bat": [
+        58.4969730866854,
+        57.90742797900314
+      ],
+      "Dawn_fight": [
+        48.66326740769451,
+        49.99687070414378
+      ],
+      "NSMB_castle": [
+        42.05013599144211,
+        42.386281047219
+      ]
+    },
+    "replay_mismatches": 0,
+    "tearing_fixed": false
+  },
+  "perf3": {
+    "accuracy_tradeoffs": [
+      "Lower-screen recognized updates may appear one display interval later; no effects removed"
+    ],
+    "changes": [
+      "Consume pending VBlank once independently of elapsed work",
+      "Commit complete recognized lower-screen race updates during blank in the ARM mirror"
+    ],
+    "experiments": [
+      "P009",
+      "P011"
+    ],
+    "limitations": "Quick USA Figure-8 screens only. Sustained unique FPS, full Grand Prix cup, battle/replay, other tracks, human motion, audio and input latency remain unqualified. Rasterizer remains about 23 ms per admitted race picture.",
+    "mkds_load_transition": {
+      "comparison": "Same helper OFF/ON, shared P009 timing",
+      "dev_independently_verified": "MENU/800000 before NSMB smoke",
+      "early_game_speed_change_percent": 0.057360186732946516,
+      "experiment": "P011",
+      "late_game_speed_change_percent": -0.08929569935732795,
+      "limitations": "Single quick pair; endpoints estimated by linear interpolation of race-clock observations. Static view can legitimately repeat; publications are not unique presented frames. No audio, input-latency or full-race validation.",
+      "native_unique_fps_claim": false,
+      "play_changed": false,
+      "preservation": {
+        "cpu_khz": "800000",
+        "dev_core": "MENU",
+        "protected_files": 1700,
+        "unchanged": true
+      },
+      "results": {
+        "AMCE-1-control": {
+          "batch_receipts": [],
+          "clean_stop": 0,
+          "early": {
+            "game_ms": [
+              1300,
+              4000
+            ],
+            "game_speed_percent": 96.5287955852706,
+            "publications_per_second": 20.07694652347534,
+            "wall_seconds": 2.797092809072607
+          },
+          "game_second_windows": [
+            {
+              "game_ms": [
+                2000,
+                3000
+              ],
+              "game_speed_percent": 101.78157939122536,
+              "publications_per_second": 20.497461365844497,
+              "wall_seconds": 0.9824960528036475
+            },
+            {
+              "game_ms": [
+                3000,
+                4000
+              ],
+              "game_speed_percent": 96.82916925317872,
+              "publications_per_second": 22.285693545433297,
+              "wall_seconds": 1.0327466482597876
+            },
+            {
+              "game_ms": [
+                4000,
+                5000
+              ],
+              "game_speed_percent": 101.93411141235332,
+              "publications_per_second": 23.61911765024794,
+              "wall_seconds": 0.9810258667529923
+            },
+            {
+              "game_ms": [
+                5000,
+                6000
+              ],
+              "game_speed_percent": 99.88575297775824,
+              "publications_per_second": 23.260400939193158,
+              "wall_seconds": 1.001143776953528
+            },
+            {
+              "game_ms": [
+                6000,
+                7000
+              ],
+              "game_speed_percent": 99.21154389004346,
+              "publications_per_second": 23.017078182490355,
+              "wall_seconds": 1.0079472214526808
+            },
+            {
+              "game_ms": [
+                7000,
+                8000
+              ],
+              "game_speed_percent": 100.27235522841262,
+              "publications_per_second": 23.24474552007582,
+              "wall_seconds": 0.9972838453051969
+            },
+            {
+              "game_ms": [
+                8000,
+                9000
+              ],
+              "game_speed_percent": 98.38695863375244,
+              "publications_per_second": 23.56537291965692,
+              "wall_seconds": 1.0163948696925589
+            },
+            {
+              "game_ms": [
+                9000,
+                10000
+              ],
+              "game_speed_percent": 98.40158103536034,
+              "publications_per_second": 22.777181059279016,
+              "wall_seconds": 1.0162438341723927
+            },
+            {
+              "game_ms": [
+                10000,
+                11000
+              ],
+              "game_speed_percent": 99.16190024956734,
+              "publications_per_second": 23.770444893507733,
+              "wall_seconds": 1.0084518322896532
+            }
+          ],
+          "late": {
+            "game_ms": [
+              8000,
+              11500
+            ],
+            "game_speed_percent": 99.4859085611044,
+            "publications_per_second": 23.433369398021686,
+            "wall_seconds": 3.5180861798636487
+          },
+          "maximum_sample_gap_seconds": 0.20349082502070814,
+          "overall": {
+            "game_ms": [
+              1040,
+              12010
+            ],
+            "game_speed_percent": 98.62922606665481,
+            "publications_per_second": 22.297217925734177,
+            "wall_seconds": 11.12246383499587
+          },
+          "stable_epoch": true,
+          "zero_faults": true
+        },
+        "AMCE-2-candidate": {
+          "batch_receipts": [
+            "H3D_MKDS_B_BATCH completed=1051 committed=1051 coalesced=0 fallbacks=0"
+          ],
+          "clean_stop": 0,
+          "early": {
+            "game_ms": [
+              1300,
+              4000
+            ],
+            "game_speed_percent": 96.58416468266938,
+            "publications_per_second": 20.188732736015165,
+            "wall_seconds": 2.795489311183612
+          },
+          "game_second_windows": [
+            {
+              "game_ms": [
+                2000,
+                3000
+              ],
+              "game_speed_percent": 96.33737692579062,
+              "publications_per_second": 19.721133076069595,
+              "wall_seconds": 1.0380187128930314
+            },
+            {
+              "game_ms": [
+                3000,
+                4000
+              ],
+              "game_speed_percent": 101.34611884480567,
+              "publications_per_second": 23.490779615724723,
+              "wall_seconds": 0.9867176083292639
+            },
+            {
+              "game_ms": [
+                4000,
+                5000
+              ],
+              "game_speed_percent": 99.27926894395439,
+              "publications_per_second": 23.892907814269066,
+              "wall_seconds": 1.0072596329899697
+            },
+            {
+              "game_ms": [
+                5000,
+                6000
+              ],
+              "game_speed_percent": 100.62554130168235,
+              "publications_per_second": 24.434093704100217,
+              "wall_seconds": 0.9937834739213285
+            },
+            {
+              "game_ms": [
+                6000,
+                7000
+              ],
+              "game_speed_percent": 98.86174738779744,
+              "publications_per_second": 24.204340266114134,
+              "wall_seconds": 1.0115135797442223
+            },
+            {
+              "game_ms": [
+                7000,
+                8000
+              ],
+              "game_speed_percent": 100.30941419175909,
+              "publications_per_second": 24.059398752068063,
+              "wall_seconds": 0.9969154022655582
+            },
+            {
+              "game_ms": [
+                8000,
+                9000
+              ],
+              "game_speed_percent": 99.0623817772459,
+              "publications_per_second": 23.74105089483334,
+              "wall_seconds": 1.0094649271088842
+            },
+            {
+              "game_ms": [
+                9000,
+                10000
+              ],
+              "game_speed_percent": 99.67667945341653,
+              "publications_per_second": 24.062671352012856,
+              "wall_seconds": 1.0032436929917452
+            },
+            {
+              "game_ms": [
+                10000,
+                11000
+              ],
+              "game_speed_percent": 98.4443345716107,
+              "publications_per_second": 23.888217115139753,
+              "wall_seconds": 1.015802488128534
+            }
+          ],
+          "late": {
+            "game_ms": [
+              8000,
+              11500
+            ],
+            "game_speed_percent": 99.39707192329277,
+            "publications_per_second": 23.89358354114594,
+            "wall_seconds": 3.5212304872532245
+          },
+          "maximum_sample_gap_seconds": 0.22948190895840526,
+          "overall": {
+            "game_ms": [
+              1028,
+              12079
+            ],
+            "game_speed_percent": 98.2572297867754,
+            "publications_per_second": 22.761606031503486,
+            "wall_seconds": 11.247009532002266
+          },
+          "stable_epoch": true,
+          "zero_faults": true
+        }
+      },
+      "scene": "150cc Figure-8 GP: player remains stationary on starting grid while AI racers depart; fixed camera, no racing inputs; workload diagnostic, not moving-race or unique-FPS qualification",
+      "source": "b4dff1d",
+      "verdict": "Qualification continues; timing benefit retained and map continuity improved; secondary regressions pending",
+      "visual_review": {
+        "finding": "Same stationary starting-grid camera, AI racers leave view; candidate map remains continuous while control has horizontal displaced bands. Ranking offsets occur in both and original-wait reference, not treated alone as a defect.",
+        "images": [
+          "p011-transition/results/early.png",
+          "p011-transition/results/late.png"
+        ]
+      }
+    },
+    "mkds_moving_first": {
+      "candidate_helper_sha256": "7f68a946e46e0b1c4e08418f00646f4f88c8d4082c97cb4dfcf0c67f8f34787a",
+      "comparison": "Same helper OFF/ON, shared P009 guest patch",
+      "dev_independently_verified": "MENU/800000 before subsequent offline replay",
+      "experiment": "P011",
+      "fixed_input_renderer_check": {
+        "limits": "Same recorded input only; no blanket conclusion about live-game AI/items/latency.",
+        "lower_screen_changed": 68,
+        "main_screen_hashes_identical": 2092,
+        "race_main_hashes_identical": 158,
+        "report": "P011_REPLAY_REPORT.json"
+      },
+      "game_speed_change_percent": 2.732270422221794,
+      "limitations": "Single short pair ending near six game seconds; adaptive picture admission/AI timing can vary. No per-VBlank uniqueness, audio, input-latency or sustained FPS qualification.",
+      "native_unique_fps_claim": false,
+      "play_changed": false,
+      "preservation": {
+        "cpu_khz": "800000",
+        "dev_core": "MENU",
+        "protected_files": 1700,
+        "unchanged": true
+      },
+      "publication_change_percent": 8.933533673546235,
+      "results": {
+        "AMCE-1-control": {
+          "actual_game_ms": [
+            1027,
+            6078
+          ],
+          "batch_receipts": [],
+          "clean_stop": 0,
+          "game_speed_percent": 88.93174609153849,
+          "moving_start_window": {
+            "actual_game_ms": [
+              1027,
+              3997
+            ],
+            "game_speed_percent": 87.90668027447663,
+            "publications_per_second": 16.57499695411007,
+            "wall_seconds": 3.37858282297384
+          },
+          "publications_per_second": 17.606760263618785,
+          "stable_epoch": true,
+          "wall_seconds": 5.679636599961668,
+          "zero_faults": true
+        },
+        "AMCE-2-candidate": {
+          "actual_game_ms": [
+            1077,
+            6031
+          ],
+          "batch_receipts": [
+            "H3D_MKDS_B_BATCH completed=686 committed=686 coalesced=0 fallbacks=0"
+          ],
+          "clean_stop": 0,
+          "game_speed_percent": 91.36160188596298,
+          "moving_start_window": {
+            "actual_game_ms": [
+              1077,
+              3988
+            ],
+            "game_speed_percent": 89.91935401911444,
+            "publications_per_second": 16.98922868791238,
+            "wall_seconds": 3.237345320987515
+          },
+          "publications_per_second": 19.179666120589726,
+          "stable_epoch": true,
+          "wall_seconds": 5.422409302962478,
+          "zero_faults": true
+        }
+      },
+      "scene": "150cc Figure-8 GP opening moving route, eight racers/items enabled; brief 1..6 game-second strategy screen; identical provisional P009 timing patch in both arms",
+      "source": "b4dff1d4c63444bbba06d93b5acd0680abbe5685",
+      "verdict": "PROMISING; not KEPT, further verification in progress",
+      "visual_review": {
+        "finding": "Candidate lower-screen road/track map is continuous across reviewed checkpoints; control has horizontal displaced map bands. Ranking offsets alone are not counted as defects because original-wait references contain them too.",
+        "image": "p011-native/results/comparison.png",
+        "limitation": "Stills do not qualify motion/audio or all geometry; main-screen character visibility differs at the final checkpoint, requiring same-input renderer replay before a no-regression claim.",
+        "reviewed_pairs": 4
+      }
+    },
+    "mkds_moving_reverse": {
+      "candidate_helper_sha256": "7f68a946e46e0b1c4e08418f00646f4f88c8d4082c97cb4dfcf0c67f8f34787a",
+      "comparison": "Same helper, candidate then control; shared P009 guest patch",
+      "dev_independently_verified": "MENU/800000 before subsequent changing-load test",
+      "experiment": "P011",
+      "game_speed_change_percent": 2.939982639050309,
+      "limitations": "Single short pair ending near six game seconds; adaptive picture admission/AI timing can vary. No per-VBlank uniqueness, audio, input-latency or sustained FPS qualification.",
+      "native_unique_fps_claim": false,
+      "play_changed": false,
+      "preservation": {
+        "cpu_khz": "800000",
+        "dev_core": "MENU",
+        "protected_files": 1700,
+        "unchanged": true
+      },
+      "publication_change_percent": 7.255379425556163,
+      "results": {
+        "AMCE-1-candidate": {
+          "actual_game_ms": [
+            1062,
+            6131
+          ],
+          "batch_receipts": [
+            "H3D_MKDS_B_BATCH completed=690 committed=690 coalesced=0 fallbacks=0"
+          ],
+          "clean_stop": 0,
+          "game_speed_percent": 93.49325597251442,
+          "moving_start_window": {
+            "actual_game_ms": [
+              1062,
+              3974
+            ],
+            "game_speed_percent": 92.4927897489795,
+            "publications_per_second": 18.104701290150523,
+            "wall_seconds": 3.1483535180450417
+          },
+          "publications_per_second": 19.36632842200437,
+          "stable_epoch": true,
+          "wall_seconds": 5.421781440032646,
+          "zero_faults": true
+        },
+        "AMCE-2-control": {
+          "actual_game_ms": [
+            1011,
+            6041
+          ],
+          "batch_receipts": [],
+          "clean_stop": 0,
+          "game_speed_percent": 90.82307338280795,
+          "moving_start_window": {
+            "actual_game_ms": [
+              1011,
+              3954
+            ],
+            "game_speed_percent": 89.21793395359389,
+            "publications_per_second": 16.67341613132064,
+            "wall_seconds": 3.29866414697608
+          },
+          "publications_per_second": 18.05627701447474,
+          "stable_epoch": true,
+          "wall_seconds": 5.538240242982283,
+          "zero_faults": true
+        }
+      },
+      "scene": "150cc Figure-8 GP opening moving route, eight racers/items enabled; brief 1..6 game-second strategy screen; identical provisional P009 timing patch in both arms",
+      "source": "b4dff1d4c63444bbba06d93b5acd0680abbe5685",
+      "verdict": "PROMISING; not KEPT, qualification continues",
+      "visual_review": {
+        "finding": "Candidate map continuous across all reviewed checkpoints; control includes displaced horizontal map bands. Main character visible in candidate final checkpoint. Ranking-bar overlap not treated as a defect by itself.",
+        "image": "p011-native-reverse/results/comparison.png",
+        "reviewed_pairs": 4
+      }
+    },
+    "native_60_fps_verified": false,
+    "regressions": {
+      "batch_flag": "Default OFF in these regression kits; exact non-MKDS exclusion also checked by focused native profile test with flag ON",
+      "dawn": [
+        {
+          "baseline_lowest_second": 56.375293898162845,
+          "baseline_publications_per_second": [
+            58.56964939276503
+          ],
+          "candidate_lowest_second": 56.99432185835014,
+          "candidate_publications_per_second": [
+            58.424481109754225
+          ],
+          "run": "20261202T172328Z-0109da1a",
+          "scene": "bat",
+          "verdict": "NO_CLEAR_CHANGE"
+        },
+        {
+          "baseline_lowest_second": 45.5217959991506,
+          "baseline_publications_per_second": [
+            48.997142756066076
+          ],
+          "candidate_lowest_second": 46.621127971436145,
+          "candidate_publications_per_second": [
+            52.050382236533466
+          ],
+          "run": "20261202T172328Z-39315f9e",
+          "scene": "fight",
+          "verdict": "WIN"
+        }
+      ],
+      "dev_restored": "Independently verified MENU/800000 after both scenes",
+      "helper_sha256": "7f68a946e46e0b1c4e08418f00646f4f88c8d4082c97cb4dfcf0c67f8f34787a",
+      "nsmb": {
+        "retail": {
+          "clock_khz": 1000000,
+          "lowest_one_second": 39.67359023728656,
+          "publication_fps": 42.08385868008677,
+          "visible": {
+            "changes_per_second": {
+              "main": 41.91626846211628,
+              "touch": 0.0
+            },
+            "method": "Sparse visible color samples on both screens during the same input window",
+            "missed_publications": 0,
+            "sampler_cpu_seconds": 0.354877,
+            "seconds": 12.000114,
+            "total_publications": 504
+          }
+        },
+        "trial": {
+          "clock_khz": 1000000,
+          "lowest_one_second": 40.34639848299064,
+          "publication_fps": 41.91576182055039,
+          "visible": {
+            "changes_per_second": {
+              "main": 41.41570720278314,
+              "touch": 0.0
+            },
+            "method": "Sparse visible color samples on both screens during the same input window",
+            "missed_publications": 0,
+            "sampler_cpu_seconds": 0.356933,
+            "seconds": 12.000278,
+            "total_publications": 503
+          }
+        }
+      },
+      "passed": true,
+      "scope": "Quick normal-helper secondary gameplay regression screen; no comprehensive no-regression or native-FPS claim",
+      "visual_review": "NSMB before/after and all six main-screen checkpoints per Dawn scene reviewed; expected scenes, no new visible defect established"
+    },
+    "renderer_replay": {
+      "bottom_images_changed": 68,
+      "main_images_unchanged": 2092,
+      "missing": 0,
+      "scope": "Same recorded inputs; not physical scanout FPS"
+    },
+    "scope": "Exact USA/Australia retail rev0 MKDS only; other 35 catalog entries unchanged",
+    "selectors": {
+      "NDS4MISTER_MKDS_B_BATCH": "0 disables P011; 1 (launcher default) enables exact-profile admission",
+      "NDS4MISTER_MKDS_FRAME_WAIT": "0 uses pinned perf1 guest catalog; 1 (default) uses P009"
+    },
+    "status": "INCREMENTAL_PRIVATE_BETA_QUICK_SCENES_QUALIFIED"
+  },
+  "pixel_grid": {
+    "default": "Off",
+    "dsp_blocks": 3,
+    "integer_scales": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "menu": "Display options > Pixel Grid",
+    "modes": [
+      "1280x720",
+      "1920x1080"
+    ],
+    "persistence": "System > Save settings",
+    "pipeline_cycles": 4,
+    "ram_blocks": 0,
+    "values": [
+      "Off",
+      "Light",
+      "Medium",
+      "Strong"
+    ]
+  },
+  "portrait_fmv_variants": [
+    "ACBE0",
+    "ACBP0",
+    "ACBJ0",
+    "ACBJ1"
+  ],
+  "prepared_cache_budget_bytes": 2147483648,
+  "previous_private_beta": "NDS4MiSTer v1.0.9 private Beta 16",
+  "previous_private_zip_sha256": "5677f1373b0b5ab8f01c12be7e3636fae60382ff0ad0516ca9cb7b1aae027dbd",
+  "release_channel": "stable",
+  "release_defaults": "defaults/NDS_speed.cfg; user preferences override it",
+  "release_performance_preset_included": true,
+  "renderer_build_flags": {
+    "NDS4MISTER_CULL_NORMAL_CLZ": "ON",
+    "NDS4MISTER_GEOMETRY_TIMERS": "OFF",
+    "NDS4MISTER_LOGIC_MARKERS": "OFF",
+    "NDS_PGO_MODE": "USE",
+    "NDS_PGO_ROOT": "Retained perf1 compiler profiles; exact identities in P020_BUILD.json",
+    "NDS_PGO_STRICT": "OFF",
+    "NDS4MISTER_GEOMETRY_POLICY_PADDING": "OFF",
+    "NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER": "OFF",
+    "NDS4MISTER_SHADOW_WEIGHTED_BANDS": "OFF",
+    "NDS4MISTER_MKDS_BATCH_TRIPLES": "ON"
+  },
+  "renderer_capabilities": {
+    "fmv_packed_color": 1,
+    "fmv_video_decode": 1,
+    "fmv_vx_decode": 1
+  },
+  "renderer_source_revision": "037b91ec09e335c58626a2e90ec653a7994e91db",
+  "required_firmware_capability": 21504,
+  "required_renderer_capabilities": [
+    "fmv_packed_color",
+    "fmv_video_decode",
+    "fmv_vx_decode"
+  ],
+  "resident_evil_background_raster": {
+    "behavior": "Exact existing rectangle raster and horizontal texture sampling paths. Native resolution, original guest timing and exact perspective math.",
+    "qualified_identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "saved_frame_cpu_reduction_percent": {
+      "first_combat_maximum": 14.6209,
+      "first_combat_minimum": 11.9926,
+      "maximum": 17.6798,
+      "minimum": 9.3572
+    },
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "resident_evil_background_rows": {
+    "behavior": "Exact fixed-background3D row reuse, with moving-model spans redrawn normally. Native resolution, AAOff. Texture writes, effects, shadows, reset and cancellation conservatively invalidate reuse. Existing FPGA/software choices retained.",
+    "comparison_baseline": "beta8 renderer paths with new row cache disabled",
+    "qualified_identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "saved_combat_sequence_cpu_reduction_percent": 5.469993950554663,
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "resident_evil_background_spans": {
+    "behavior": "Exact partial-row reuse using ordered unchanged background polygons and conservative old/current dirty spans. Native resolution, AA off. Texture writes, effects, shadows, reset and cancellation invalidate reuse. Existing FPGA/software admission retained.",
+    "comparison_baseline": "beta9 whole-row background reuse",
+    "qualified_identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "saved_combat_sequence_cpu_reduction_percent": 1.9459251454167048,
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "resident_evil_paired_a_cache": {
+    "behavior": "Reuse only proven-equal current 2D/3D composition rows. No future-row waits, resolution reduction or guest timing changes.",
+    "kernel_cpu_reduction_percent": 16.7793,
+    "qualified_identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "resident_evil_regional_coverage": {
+    "catalogued_retail_entries": 3,
+    "identities": [
+      {
+        "game_code": "ABHE",
+        "header_crc32": "c7e5cdf1",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHP",
+        "header_crc32": "34b87b43",
+        "revision": 0
+      },
+      {
+        "game_code": "ABHJ",
+        "header_crc32": "244cb079",
+        "revision": 0
+      }
+    ],
+    "performance_measurements_region": "USA; regional port does not claim an additional FPS gain",
+    "scope": "All three entries in checked No-Intro metadata; unrecognized revisions remain disabled.",
+    "separate_revisions_found": false,
+    "validation": "RESIDENT_EVIL_REGIONAL_VALIDATION.json"
+  },
+  "runtime_environment": {
+    "NDS4MISTER_ADAPTIVE_RASTER_SPLIT": "1",
+    "NDS4MISTER_APPROX_FACTORS": "auto",
+    "NDS4MISTER_BLACK_EVENT_TRACE": "0",
+    "NDS4MISTER_DIRECT_PLANE_PUBLICATION": "1",
+    "NDS4MISTER_DUAL_CORE_3D": "1",
+    "NDS4MISTER_FPGA3D": "1",
+    "NDS4MISTER_FPGA3D_ALL_SUPPORTED": "0",
+    "NDS4MISTER_FPGA3D_FAST_COMMANDS": "0",
+    "NDS4MISTER_FPGA3D_HASH_TEXTURES": "0",
+    "NDS4MISTER_FPGA3D_PACKED_TEXTURES": "1",
+    "NDS4MISTER_FPGA3D_PREPARED_TEXTURES": "0",
+    "NDS4MISTER_FPGA3D_PROFILE": "0",
+    "NDS4MISTER_FPGA3D_SEGMENTED": "0",
+    "NDS4MISTER_FPGA3D_TEXTURE_RESIDENCY": "0",
+    "NDS4MISTER_GX_MATRIX_PREFIX": "auto",
+    "NDS4MISTER_GX_QUERY_FAST_POLL": "1",
+    "NDS4MISTER_H3D_DIAGNOSTICS": "0",
+    "NDS4MISTER_H3D_DISABLE_WC": "0",
+    "NDS4MISTER_H3D_UPLOAD_SNAPSHOT": "1",
+    "NDS4MISTER_MATCHED_DISPLAY_FULL_RATE": "1",
+    "NDS4MISTER_MATCHED_DISPLAY_TEST": "1",
+    "NDS4MISTER_MKDS_B_BATCH": "1",
+    "NDS4MISTER_MKDS_FRAME_WAIT": "1",
+    "NDS4MISTER_NEUTRAL_WHITE": "auto",
+    "NDS4MISTER_OPAQUE3D_SEED": "auto",
+    "NDS4MISTER_PACKET_NC": "1",
+    "NDS4MISTER_PARALLEL_CLEAR": "0",
+    "NDS4MISTER_PARALLEL_FINAL_PASS": "1",
+    "NDS4MISTER_RASTER_BAND_QUEUE": "1",
+    "NDS4MISTER_RASTER_X_PARTITION": "1",
+    "NDS4MISTER_SOLID_SPANS": "auto",
+    "NDS4MISTER_STANDALONE_CAUSAL_TRACE": "1",
+    "NDS4MISTER_STANDALONE_FRAME_SKIP": "off",
+    "NDS4MISTER_STANDALONE_LOW_TIMER_SLACK": "1",
+    "NDS4MISTER_STANDALONE_PACING_PACKETS": "16",
+    "NDS4MISTER_STANDALONE_PACING_TRACE": "1",
+    "NDS4MISTER_STANDALONE_QUERY_BURST": "0",
+    "NDS4MISTER_STANDALONE_QUERY_PRIORITY": "1",
+    "NDS4MISTER_STANDALONE_QUERY_SHORT_IDLE": "1",
+    "NDS4MISTER_STANDALONE_REUSE_3D": "1",
+    "NDS4MISTER_STANDALONE_UPLOAD_CPU0": "1",
+    "NDS4MISTER_TEXTURE_HISTORY": "1",
+    "NDS4MISTER_WEIGHTED_RASTER_BANDS": "1",
+    "NDS4MISTER_ZERO_BRIGHTNESS": "auto",
+    "NDS_GPU_AFFINE_PACKED_ROWS": "1",
+    "NDS_GPU_STANDARD_PALETTE_CACHE": "1",
+    "NDS4MISTER_MKDS_DROP_SHADOWS": "0",
+    "NDS4MISTER_MKDS_B_BATCH_REGIONS": "1",
+    "NDS4MISTER_MKDS_REGION_FIX": "1",
+    "NDS4MISTER_POSITIONAL_DAMAGE_PROBE": "1"
+  },
+  "runtime_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "save_padding_fix": "Accept verified erased padding without truncating existing saves.",
+  "settings_migration": "Automatic once from RC15, then RC14; existing .NDS files win",
+  "shared_saves": true,
+  "short_perspective_spans": {
+    "behavior": "Avoid entering four-pixel perspective kernels when the span contains fewer than four pixels; preserve existing scalar interpolation and shading.",
+    "comparison_baseline": "beta10 with identical background span reuse",
+    "saved_resident_evil_barry_scene_cpu_reduction_percent": 1.941262761337792,
+    "validation": "RESIDENT_EVIL_VALIDATION.json",
+    "whole_game_fps_gain_claimed": false
+  },
+  "source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "static_timing_clean": false,
+  "supervisor_provenance": "Beta 16 supervisor with the qualified renderer checksum.",
+  "supervisor_sha256": "9de7337699bc86c329c71d558459e01e4132ac6f9fa274c5d8158e4647091210",
+  "supervisor_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "tested_runtime_source_revision": "037b91ec09e335c58626a2e90ec653a7994e91db",
+  "touch_rotation_fix": {
+    "behavior": "Matching touch/display CW or CCW labels; v1 saved settings preserve effective movement; explicit saves write v2",
+    "source_commit": "85cb969"
+  },
+  "touchpad_fix": {
+    "base_host_sha256": "30c0f63f76a71ba517197bd18582ac1ecc2639e7ce80d728eb7fe325afa383f4",
+    "behavior": "Sony pointer/buttonpad absolute contact events converted to relative mouse; excluded from D-pad mapping",
+    "source_revision": "6e3ac37ca58f84be8d687fa8d437c99115c33ad6",
+    "validation": "sony-touchpad-fix-20261121"
+  },
+  "touchpad_sensitivity": {
+    "config": "NDS_touchpad.cfg",
+    "default": 100,
+    "menu": "First NDS menu: Display options, blank row, Right Stick Range, Touchpad Sensitivity",
+    "percentages": [
+      100,
+      125,
+      150,
+      200,
+      300,
+      400
+    ],
+    "source_revision": "4b00f47ac100a80320dff04d1f05644d542db779",
+    "validation": "sony-touchpad-menu-order-20261121"
+  },
+  "umk3_palette_decode": {
+    "automatic": true,
+    "comparison": "Kitana mirror match versus prior Scorpion opponent, separate bouts. Do not attribute the full observed difference to the decoder. Sustained60FPS not achieved.",
+    "exact_decoder_cases": 1536,
+    "exact_render_frames": 128,
+    "gameplay_faults": 0,
+    "minimum_texels": 512,
+    "native_cpu_decode_time_saved_percent_range": [
+      42.108,
+      82.539
+    ],
+    "observed_candidate_combat_fps": 49.39436935533137,
+    "performance_measurements_region": "USA; preserved prior results, no new regional FPS claim",
+    "preserved_beta3_combat_fps": 43.78252512599234,
+    "qualified_identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ]
+  },
+  "umk3_rectangle_sampling": {
+    "automatic": true,
+    "comparison": "Kitana versus Jade instead of prior Kitana mirror match, separate bouts. Full difference is not isolated code gain; sustained60FPS not achieved.",
+    "exact_render_frames": 584,
+    "gameplay_faults": 0,
+    "native_render_cost_saved_percent_range": [
+      6.07,
+      42.795
+    ],
+    "observed_candidate_combat_fps": 53.522289364792364,
+    "performance_measurements_region": "USA; preserved prior results, no new regional FPS claim",
+    "preserved_beta4_combat_fps": 49.39436935533137,
+    "qualified_identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ],
+    "signed_coordinate_checks": 3176460,
+    "table_budget_bytes": 65536
+  },
+  "umk3_regional_coverage": {
+    "catalogued_retail_entries": 2,
+    "hardware_validation": "See UMK3_REGIONAL_VALIDATION.json",
+    "identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ],
+    "separate_revisions_found": false
+  },
+  "umk3_sprite_raster": {
+    "automatic": true,
+    "comparison": "Same opponents and arena, separate bouts at Native/AA Off. Scene-specific result; sustained 60 FPS not achieved.",
+    "native_render_equivalence_frames": 512,
+    "observed_beta2_combat_fps": 41.50732832517251,
+    "observed_beta3_combat_fps": 43.78252512599234,
+    "observed_gain_percent": 5.48143398436951,
+    "performance_measurements_region": "USA; preserved prior results, no new regional FPS claim",
+    "qualified_identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ]
+  },
+  "umk3_texture_range_hash_reuse": {
+    "automatic": true,
+    "comparison": "Separate bouts, different opponents, same lava arena at Native/AA Off. Scene-specific result; sustained 60 FPS not achieved.",
+    "observed_combat_fps_baseline": 25.171425844776003,
+    "observed_combat_fps_candidate": 41.50732832517251,
+    "performance_measurements_region": "USA; preserved prior results, no new regional FPS claim",
+    "qualified_identities": [
+      {
+        "game_code": "YUTE",
+        "header_crc32": "6c631035",
+        "revision": 0
+      },
+      {
+        "game_code": "YUTP",
+        "header_crc32": "1b8dde13",
+        "revision": 0
+      }
+    ]
+  },
+  "update_feed": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/downloader/db.json",
+  "user_dumps_included": false,
+  "user_settings_included": false,
+  "validation_scope": "Regional gameplay and movie qualification on the private Beta 16 runtime. Stable packaging preserves the qualified FPGA, renderer, supervisor, kernel modules and guest patches.",
+  "version": "v1.0.9",
+  "video_setup": "Existing MiSTer.ini and user preferences retained; standard 720p/1080p HDMI required for grid",
+  "zero_density_fog": {
+    "cpu_reduction_percent": 12.927334154015725,
+    "measurement_scope": "60 consecutive saved driving GPU states; persistent cache, net512-byte VRAM changes;885 renders per mode on physical Cortex-A9. Not a live dirty-write trace or measured gameplay FPS gain.",
+    "output_exact_in_tests": true,
+    "policy": "Skip density interpolation and channel blending when all34 fog density entries are zero, preserving channel masks, lower-layer rules, damage bounds and antialiasing. Data-driven eligibility applies across titles/regions; nonzero fog is unchanged.",
+    "tested_identities": [
+      {
+        "game_code": "YGXE",
+        "header_crc32": "1be14a3e",
+        "revision": 0
+      }
+    ],
+    "validation": "ZERO_DENSITY_FOG_VALIDATION.json"
+  },
+  "historical_perf4_experiment": {
+    "experiments": [
+      "P013-EU",
+      "P014"
+    ],
+    "status": "USER_REQUESTED_EXPERIMENTAL_BETA",
+    "native_60_fps_verified": false,
+    "quality_cut": "Projected3D shadow mask/shadow polygons omitted only for prepared USA retailrev0",
+    "scope": "New shadow option USA/Australia only; regional timing/map port Europe only; no other game shadow policy",
+    "first": {
+      "experiment": "P014",
+      "source": "16db3a6f97272ec18763f2b2eef86bc2706de92a",
+      "helper_sha256": "7f68a946e46e0b1c4e08418f00646f4f88c8d4082c97cb4dfcf0c67f8f34787a",
+      "scope": "Quick150cc Figure-8 moving1..6 game seconds; same perf3 runtime with shadow omission0/1",
+      "results": {
+        "AMCE-1-control": {
+          "game_speed_percent": 89.61575353380664,
+          "publications_per_second": 19.21235349252116,
+          "wall_seconds": 5.56933329597814,
+          "actual_game_ms": [
+            1015,
+            6006
+          ],
+          "shadow_omission": "0",
+          "batch_receipts": [
+            "H3D_MKDS_B_BATCH completed=678 committed=678 coalesced=0 fallbacks=0"
+          ],
+          "earlier_moving_window": {
+            "game_speed_percent": 88.94730786955866,
+            "publications_per_second": 17.643446841430926
+          }
+        },
+        "AMCE-2-candidate": {
+          "game_speed_percent": 91.53555588870829,
+          "publications_per_second": 20.79099058376691,
+          "wall_seconds": 5.435046470956877,
+          "actual_game_ms": [
+            1025,
+            6000
+          ],
+          "shadow_omission": "1",
+          "batch_receipts": [
+            "H3D_MKDS_B_BATCH completed=681 committed=681 coalesced=0 fallbacks=0"
+          ],
+          "earlier_moving_window": {
+            "game_speed_percent": 91.39195070782976,
+            "publications_per_second": 19.477986788204582
+          }
+        }
+      },
+      "game_speed_change_percent": 2.142259903195942,
+      "publication_change_percent": 8.216781415458918,
+      "preservation": {
+        "protected_files": 1700,
+        "unchanged": true,
+        "dev_core": "MENU",
+        "cpu_khz": "800000"
+      },
+      "visual_review": "All four paired checkpoints inspected: expected Mario/Figure-8 moving route and continuous map, visible projected-shadow difference subtle in these stills; no claim of effect equivalence or motion/audio validation. Checkpoints vary, including2.718 vs2.503 seconds.",
+      "verdict": "PROMISING; existing effect cut remains OFF in production; deterministic cost and second scene next",
+      "native_60_fps_verified": false
+    },
+    "waluigi": {
+      "experiment": "P014",
+      "scope": "Reverse-order shadow omission1/0 on same perf3 helper, test-only Waluigi first-course fixture,150cc1..12seconds held acceleration",
+      "results": {
+        "AMCE-2-control": {
+          "game_speed_percent": 91.37287980411581,
+          "publications_per_second": 19.43400013934946,
+          "wall_seconds": 12.092209442984313,
+          "actual_game_ms": [
+            1008,
+            12057
+          ],
+          "batch_receipts": [
+            "H3D_MKDS_B_BATCH completed=1039 committed=1039 coalesced=0 fallbacks=0"
+          ]
+        },
+        "AMCE-1-candidate": {
+          "game_speed_percent": 92.20443783193558,
+          "publications_per_second": 22.439874081873167,
+          "wall_seconds": 11.943026017979719,
+          "actual_game_ms": [
+            1045,
+            12057
+          ],
+          "batch_receipts": [
+            "H3D_MKDS_B_BATCH completed=1037 committed=1037 coalesced=0 fallbacks=0"
+          ]
+        }
+      },
+      "game_speed_change_percent": 0.9100709418401243,
+      "publication_change_percent": 15.467088200938583,
+      "preservation": {
+        "protected_files": 1700,
+        "unchanged": true,
+        "dev_core": "MENU",
+        "cpu_khz": "800000"
+      },
+      "visual_review": "Both class selections confirm150cc; all seven paired main/map checkpoints reviewed. Expected Waluigi start, launch tunnel, landing and first bend. Both straight-input routes reach outer barrier by12s; this is opening coverage, not full-track/worst-case qualification. Projected shadows are omitted by design; main geometry/map remain present. Ranking icons have existing displaced positions; not a new ranking fix.",
+      "native_fps_claim": false,
+      "verdict": "PROMISING: second distinct short native scene improves game progression/publications; user explicitly accepts effect cut and requests test beta. Final per-game-policy binary checks pending."
+    },
+    "replay": {
+      "experiment": "P014",
+      "scope": "Existing USA50cc Figure-8 trace; perf3 complete-B update ON in both; only shadow omission0/1",
+      "helper_sha256": "7f68a946e46e0b1c4e08418f00646f4f88c8d4082c97cb4dfcf0c67f8f34787a",
+      "original_trace_sha256": "f04846c9b185a80d257f1377d77a9cb53971f42e9e7221780df9334eb01ca660",
+      "derived_trace_sha256": "8f5e2afc8a4e2dd9a49f735528e0bc15709352f5a93597e02688c49ab16634b0",
+      "identical_payload_sha256": "0b5cad45a17b727b83551a9836f57e833932e7d6afcec7d57de7290ccd9b7203",
+      "original_trace_unchanged": true,
+      "full_pictures": 2092,
+      "race_pictures": 158,
+      "main_hash_changes": 340,
+      "bottom_hash_changes": 0,
+      "race_main_hash_changes": 158,
+      "race_bottom_hash_changes": 0,
+      "runs": [
+        {
+          "label": "shadows",
+          "full_work_seconds": 125.534625908,
+          "race_work_seconds": 26.392347374,
+          "race_raster_mean_ms": 23.325754715189873,
+          "race_setup_mean_ms": 1.756710917721519,
+          "race_texture_mean_ms": 1.2288856075949366,
+          "race_geometry_flush_seconds": 9.719602229
+        },
+        {
+          "label": "no-shadows",
+          "full_work_seconds": 122.751890142,
+          "race_work_seconds": 25.327099667,
+          "race_raster_mean_ms": 19.20896836708861,
+          "race_setup_mean_ms": 1.6621177341772153,
+          "race_texture_mean_ms": 1.2596989620253165,
+          "race_geometry_flush_seconds": 9.618011787
+        }
+      ],
+      "native_fps_claim": false,
+      "full_work_seconds_change_percent": -2.2167077377036826,
+      "race_work_seconds_change_percent": -4.036199175104116,
+      "race_raster_mean_ms_change_percent": -17.649102455066068,
+      "restored_cpu_khz": 800000,
+      "limits": "Single pair on existing50cc Figure-8 recorded workload, all admitted schedules fixed. Stage wall counters overlap. Derived effects header retains original commands/oracles; changed pixels are expected effects-cut evidence, not a correctness pass or unique FPS. Native150cc gameplay evidence separate."
+    },
+    "final_binary_regressions": "Pending at experimental delivery; user explicitly requested immediate test beta",
+    "historical_only": true
+  },
+  "mkds_command_triples": {
+    "flag": "NDS4MISTER_MKDS_BATCH_TRIPLES",
+    "enabled": true,
+    "eligible_codes": [
+      "AMCE",
+      "AMCP",
+      "AMCJ",
+      "AMCK"
+    ],
+    "revisions": "All identified retail revisions via exact paired-coordinate policy",
+    "measured_region": "USA rev0 only",
+    "pixel_arithmetic_changes": false
+  },
+  "historical_perf6_experiment": {
+    "experiments": [
+      "P020"
+    ],
+    "status": "KEPT_INCREMENTAL_EXPERIMENTAL_BETA",
+    "native_60_fps_verified": false,
+    "quality_cuts": "None; native detail and all shadows retained",
+    "scope": "Exact command triple admission; existing arithmetic, geometry, FIFO fallbacks and framebuffer paths unchanged",
+    "reports": {
+      "P020_PLAY_WALUIGI_REPORT.json": {
+        "experiment": "P020",
+        "scope": "Perf4 vs exact command-triple candidate (P017/P018/P019 OFF), both Native/shadow omission0 on play MiSTer, Waluigi150cc1..12seconds held acceleration",
+        "results": {
+          "AMCE-1-control": {
+            "game_speed_percent": 90.60102992330627,
+            "publications_per_second": 18.37178356135732,
+            "wall_seconds": 12.083747844000754,
+            "actual_game_ms": [
+              1057,
+              12005
+            ],
+            "batch_receipts": [
+              "H3D_MKDS_B_BATCH completed=1037 committed=1037 coalesced=0 fallbacks=0"
+            ]
+          },
+          "AMCE-2-candidate": {
+            "game_speed_percent": 93.11182148797329,
+            "publications_per_second": 19.773430372016733,
+            "wall_seconds": 11.884634865004045,
+            "actual_game_ms": [
+              1045,
+              12111
+            ],
+            "batch_receipts": [
+              "H3D_MKDS_B_BATCH completed=1044 committed=1043 coalesced=0 fallbacks=0"
+            ]
+          }
+        },
+        "game_speed_change_percent": 2.7712616145670665,
+        "publication_change_percent": 7.629345327187487,
+        "preservation": {
+          "protected_files": 53,
+          "unchanged": true,
+          "dev_core": "MENU",
+          "cpu_khz": "800000"
+        },
+        "visual_review": "Reviewed all seven paired main/map checkpoints and both class screens: 150cc confirmed, expected start/tunnel/landing/turn/barrier route, native detail and visible shadows retained, no obvious new corruption. AI/rank/item/camera phases differ; existing rank/item artifacts occur in both. Still images do not establish motion pacing or audio/input equivalence.",
+        "native_fps_claim": false,
+        "source_commit": "90b32de42c76a746f78ec21088a730afc621ad6b",
+        "helper_sha256": "e08de0d9dcad99c63d2967545e1428e03bea38b554acec35d7b384a032437d24"
+      },
+      "P020_FIGURE8_REPORT.json": {
+        "experiment": "P020",
+        "scope": "Perf4 vs exact command-triple candidate, both Native/shadow policy0, Figure-8 150cc1..6seconds held acceleration, final90b32de42c76a746f78ec21088a730afc621ad6b helper",
+        "results": {
+          "AMCE-2-control": {
+            "game_speed_percent": 93.4693834683922,
+            "publications_per_second": 19.780901960280783,
+            "wall_seconds": 5.409257890001754,
+            "actual_game_ms": [
+              1031,
+              6087
+            ],
+            "batch_receipts": [
+              "H3D_MKDS_B_BATCH completed=692 committed=692 coalesced=0 fallbacks=0"
+            ]
+          },
+          "AMCE-1-candidate": {
+            "game_speed_percent": 94.92544973254398,
+            "publications_per_second": 19.862838226219846,
+            "wall_seconds": 5.286253595993912,
+            "actual_game_ms": [
+              1018,
+              6036
+            ],
+            "batch_receipts": [
+              "H3D_MKDS_B_BATCH completed=683 committed=683 coalesced=0 fallbacks=0"
+            ]
+          }
+        },
+        "game_speed_change_percent": 1.5578002230475452,
+        "publication_change_percent": 0.41421905888612276,
+        "preservation": {
+          "protected_files": 53,
+          "unchanged": true,
+          "dev_core": "MENU",
+          "cpu_khz": "800000"
+        },
+        "visual_review": "Reviewed all four paired main/map checkpoints and both class screens:150cc confirmed, expected Figure8 route, native detail and visible shadows, no obvious new corruption. Different AI/rank/item phases; control mark1 at2858ms versus2524ms candidate limits pointwise comparison. Existing rank/item artifacts remain. No motion/audio/input qualification.",
+        "native_fps_claim": false,
+        "source_commit": "90b32de42c76a746f78ec21088a730afc621ad6b"
+      },
+      "P020_REPLAY_REPORT.json": {
+        "experiment": "P020",
+        "scope": "existing USA 50cc Figure-8 trace; perf4 versus P020, Native/shadows retained, B-batch ON, not native FPS",
+        "helper_sha256": {
+          "control": "fca52271289795c7f733da4eb8dabceea937d9f1cc6781acba8a367193776d83",
+          "candidate": "e08de0d9dcad99c63d2967545e1428e03bea38b554acec35d7b384a032437d24"
+        },
+        "original_trace_sha256": "f04846c9b185a80d257f1377d77a9cb53971f42e9e7221780df9334eb01ca660",
+        "original_trace_unchanged": true,
+        "full_pictures": 2092,
+        "race_pictures": 158,
+        "main_hash_changes": 0,
+        "bottom_hash_changes": 0,
+        "race_main_hash_changes": 0,
+        "race_bottom_hash_changes": 0,
+        "runs": [
+          {
+            "label": "control",
+            "full_work_seconds": 125.431262971,
+            "race_work_seconds": 26.75438621,
+            "race_raster_mean_ms": 23.49746259493671,
+            "race_setup_mean_ms": 1.7391792531645571,
+            "race_texture_mean_ms": 0.4364428481012658,
+            "race_geometry_flush_seconds": 10.185421979
+          },
+          {
+            "label": "candidate",
+            "full_work_seconds": 125.068607328,
+            "race_work_seconds": 26.51574822,
+            "race_raster_mean_ms": 23.37530093670886,
+            "race_setup_mean_ms": 1.7812567088607594,
+            "race_texture_mean_ms": 0.47806046202531643,
+            "race_geometry_flush_seconds": 9.900199752
+          }
+        ],
+        "native_fps_claim": false,
+        "full_work_seconds_change_percent": -0.289126996260769,
+        "race_work_seconds_change_percent": -0.8919583806815345,
+        "race_raster_mean_ms_change_percent": -0.5198929788026274,
+        "restored_cpu_khz": 800000,
+        "limits": "Single pair of existing50cc Figure-8 recorded workload, native resolution/full shadows with P011 B updates in both. Original trace unchanged. Paired hashes determine candidate equivalence. Stage wall timers overlap and are not game FPS.",
+        "source_commit": "90b32de42c76a746f78ec21088a730afc621ad6b",
+        "paired_pixel_match": true
+      },
+      "P020_NSMB_REPORT.json": {
+        "experiment": "P020",
+        "scope": "NSMB A2DE World1castle quick regression, full native detail; renderer publications not game FPS",
+        "result": {
+          "retail": {
+            "publication_fps": 40.33228833045338,
+            "lowest_one_second": 38.697069191487756,
+            "seconds": 12.000310918003379,
+            "metric_scope": "Completed screen-pair publications; not whole-game emulation speed or unique animation FPS"
+          },
+          "trial": {
+            "publication_fps": 40.49843064194106,
+            "lowest_one_second": 38.478147819093856,
+            "seconds": 12.000465012999484,
+            "metric_scope": "Completed screen-pair publications; not whole-game emulation speed or unique animation FPS"
+          }
+        },
+        "preservation": {
+          "protected_files": 149,
+          "unchanged": true,
+          "core": "MENU",
+          "cpu_khz": 800000,
+          "training_profiles": {},
+          "personal_save_content_copied_to_Mac": false
+        },
+        "visual_review": "All four paired main/touch pictures reviewed: expected castle, unchanged HUD/lives/item state; timer483vs482 after12wall seconds and animation phases differ. No obvious new corruption.",
+        "native_fps_claim": false
+      },
+      "P020_DAWN_REPORT.json": {
+        "experiment": "P020",
+        "scene_results": {
+          "bat": {
+            "id": "20261202T214845Z-f5421bd7",
+            "scene": "bat",
+            "verdict": "WIN",
+            "gain_percent": 5.686348069236713,
+            "baseline_fps": [
+              55.28338694198411
+            ],
+            "candidate_fps": [
+              58.426992747968285
+            ],
+            "baseline_lowest_second": 39.90216444101974,
+            "candidate_lowest_second": 56.01770222004193,
+            "order": [
+              "B",
+              "A"
+            ],
+            "raw_status": "COMPLETE",
+            "restored": true,
+            "visual_review": "All six checkpoints reviewed: expected cave, no obvious new corruption. Before-sample jump phase differs; unchanged132HP at all checkpoints."
+          },
+          "fight": {
+            "id": "20261202T214845Z-8d85aed5",
+            "scene": "fight",
+            "verdict": "WIN",
+            "gain_percent": 7.399674161962522,
+            "baseline_fps": [
+              47.32602894727854
+            ],
+            "candidate_fps": [
+              50.82800088317321
+            ],
+            "baseline_lowest_second": 46.14746067030556,
+            "candidate_lowest_second": 49.491400361568424,
+            "order": [
+              "A",
+              "B"
+            ],
+            "raw_status": "COMPLETE",
+            "restored": true,
+            "visual_review": "All six checkpoints reviewed: expected Warg room, no obvious new corruption. After-sample enemy/camera/jump/HP phases differ substantially (52 vs87HP); do not attribute the whole publication gain to this policy."
+          }
+        },
+        "native_fps_claim": false,
+        "limits": "Regression screens only; MKDS command admission is inactive for Dawn. Enemy/camera/jump/health phases vary, so publication changes are not attributed to this policy."
+      },
+      "P020_COARSE_SPEED_REPORT.json": {
+        "experiment": "P020",
+        "metric": "Coarse game-clock advancement per complete wall second, interpolated between existing clock samples; not per-frame pacing or unique FPS",
+        "scenes": {
+          "waluigi": {
+            "AMCE-1-control": {
+              "complete_seconds": 12,
+              "game_speed_percent_by_second": [
+                80.3,
+                84.8418702777407,
+                84.67118966081662,
+                94.92432526771272,
+                95.85616234849094,
+                99.51712792508506,
+                98.37004430898287,
+                81.67099326907446,
+                81.65586572394041,
+                88.81777198973941,
+                95.96369977750601,
+                99.68928798664528
+              ],
+              "minimum": 80.3,
+              "maximum": 99.68928798664528
+            },
+            "AMCE-2-candidate": {
+              "complete_seconds": 11,
+              "game_speed_percent_by_second": [
+                85.80995397250983,
+                88.59004602749016,
+                96.5,
+                95.97154429153497,
+                96.86682278375675,
+                101.12761138160786,
+                97.93402154310043,
+                82.31236517835968,
+                83.7148151275409,
+                90.07281969409942,
+                102.06492430695434
+              ],
+              "minimum": 82.31236517835968,
+              "maximum": 102.06492430695434
+            }
+          },
+          "figure8": {
+            "AMCE-2-control": {
+              "complete_seconds": 5,
+              "game_speed_percent_by_second": [
+                85.8,
+                94.6676948762561,
+                97.62903713568421,
+                94.09893468114656,
+                94.20997579401646
+              ],
+              "minimum": 85.8,
+              "maximum": 97.62903713568421
+            },
+            "AMCE-1-candidate": {
+              "complete_seconds": 5,
+              "game_speed_percent_by_second": [
+                91.09237958088337,
+                92.09713912670672,
+                97.39738168130589,
+                99.10730914567003,
+                94.27947905322671
+              ],
+              "minimum": 91.09237958088337,
+              "maximum": 99.10730914567003
+            }
+          }
+        }
+      }
+    },
+    "remaining": "Full native60/unique frames/1% lows/VBlank pacing/audio/input/full-cup/battle validation incomplete; speed variation remains",
+    "historical_only": true
+  },
+  "release_status": "STABLE_RELEASE",
+  "release106": {
+    "baseline": "v1.0.6-perf8",
+    "supersedes_local_package": "v1.0.6-20261202 (perf6 based, unpublished)",
+    "renderer_and_fpga_unchanged": true,
+    "patches_and_supervisor_unchanged": true,
+    "packet_driver_and_defaults_unchanged": true,
+    "native_60_fps_verified": false,
+    "new_gameplay_benchmark": false,
+    "microcode_included": false,
+    "microcode_paused": true,
+    "quality": "Native detail and shadows retained",
+    "packet_driver_kernel": "6.18.38-MiSTer",
+    "next_phase": "Further performance work; microcode requires user resumption"
+  },
+  "remote_kit": "/media/fat/Scripts/.NDS",
+  "historical_perf7_experiment": {
+    "experiment": "P028.1",
+    "status": "KEPT_INCREMENTAL_PRIVATE_BETA",
+    "scope": "Persistent full-screen damage probe, exact identified Dawn cartridges only",
+    "flag": "NDS4MISTER_POSITIONAL_DAMAGE_PROBE",
+    "default_enabled": true,
+    "visual_cuts": "None added; native detail and shadows preserved",
+    "native_60_fps_verified": false,
+    "report": "P028_1_REPORT.json",
+    "historical_only": true
+  },
+  "historical_perf8_experiment": {
+    "experiment": "P039",
+    "status": "KEPT_INCREMENTAL_PRIVATE_BETA",
+    "flag": "NDS4MISTER_PACKET_NC",
+    "launcher_default_enabled": true,
+    "source_default_enabled": false,
+    "scope": "Read-only Normal-NC owned packet input pages",
+    "module_sha256": "4634cf157ac5f2ff43ec9f98a074ac19d8ab901150b8da680c055bfb16ace3fb",
+    "kernel": "6.18.38-MiSTer",
+    "visual_cuts": "None; native detail and shadows preserved",
+    "native_60_fps_verified": false,
+    "report": "P039_REPORT.json",
+    "historical_only": true
+  },
+  "corresponding_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "corresponding_source_url": "https://github.com/SplashDev88/NDS4MiSTer/tree/v1.0.9",
+  "release107": {
+    "fix": "Resynchronize held controller inputs after a dropped Linux input report."
+  },
+  "release108": {
+    "cartridges": {
+      "ALK": [
+        [
+          "ALKJ",
+          0,
+          "retail",
+          "792e74ba"
+        ],
+        [
+          "ALKJ",
+          1,
+          "retail",
+          "db049644"
+        ],
+        [
+          "ALKP",
+          0,
+          "retail",
+          "934808dc"
+        ],
+        [
+          "ALKE",
+          0,
+          "retail",
+          "1b9b79f6"
+        ]
+      ],
+      "BRJ": [
+        [
+          "BRJJ",
+          0,
+          "retail",
+          "e74502c2"
+        ],
+        [
+          "BRJE",
+          0,
+          "retail",
+          "f523834d"
+        ]
+      ],
+      "BMT": [
+        [
+          "BMTJ",
+          0,
+          "retail",
+          "2d78dfc4"
+        ],
+        [
+          "BMTJ",
+          0,
+          "FMV",
+          "ef046fcc"
+        ],
+        [
+          "BMTE",
+          0,
+          "retail",
+          "2042e6e2"
+        ],
+        [
+          "BMTE",
+          0,
+          "FMV",
+          "ae6c8af6"
+        ]
+      ]
+    },
+    "fpga_source": {
+      "base_revision": "098030083e1ae8dab7c5fe110d4328325a1fd276",
+      "patch_chain_sha256": [
+        "34ba99d220cb84d796a989df814665e4dcf1ba3525b2342f35e7893a1cddbb3e",
+        "9948b25506141fb1b8356f631206a2a614b81fedb56a98c838e5be79d8d2ebc3",
+        "a044d0c082fcfc3875e5cc26157087c3580218cc70f2060e0eb9449d739c09ce",
+        "c9d7fa700b77081ce363d330cf130a813f6e00b92f7774e96e5da0c85e7eed85"
+      ],
+      "raster_source_sha256": "8bbf181ed644a3d146bd7b8fb745a546b9096b0a76afb760297808499ab1c03f",
+      "pixel_source_sha256": "a65a6fb252a4db83fbe59ea879b71c7c6318759551ba2e117c3086e60d040cb2"
+    },
+    "lunar_load_cache": "Stream and verify the original cartridge in one pass. Cache the verified ARM9 program locally.",
+    "strange_journey_cache": "Skip erased blocks already initialized by the host when preparing and caching movies."
+  },
+  "packet_nc_module_sha256": {
+    "5.15.1-MiSTer": "6bf1ab1f751d1bb365b5fd15f7cc7c19bb755b7e45a808bfeecde2f2e4250eef",
+    "6.18.38-MiSTer": "4634cf157ac5f2ff43ec9f98a074ac19d8ab901150b8da680c055bfb16ace3fb"
+  },
+  "loading_filename_fix": {
+    "source_revision": "083bdd04d0d4e50b311b8ec50c41aedcf269ecc0",
+    "base_zip_sha256": "5f39eff24e7a096a6b3a7ecb3ae126c2299cc5c9623f16692f82e43f9b0dc623",
+    "filename_offset_y": -1,
+    "validation": "ARM host UI/pixel, glyph, progress, rotation-command and host regression tests; no physical display test."
+  },
+  "release109": {
+    "retail_game_codes": [
+      "ARFE",
+      "ARFJ",
+      "ARFK",
+      "ARFP",
+      "AS7E",
+      "AS7J",
+      "B2KJ",
+      "B3BE",
+      "B3BP",
+      "B79P",
+      "CEYE",
+      "YVPE",
+      "YVPJ",
+      "YVPP"
+    ],
+    "english_translation": "Ni no Kuni v1.0",
+    "movie_profile_source_revision": "037b91ec09e335c58626a2e90ec653a7994e91db",
+    "supported_packet_kernels": [
+      "5.15.1-MiSTer",
+      "6.18.38-MiSTer"
+    ]
+  }
+}
