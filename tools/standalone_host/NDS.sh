@@ -1,5 +1,5 @@
 #!/bin/sh
-# NDS4MiSTer v1.0.8. Independent performance choices are bisectable.
+# NDS4MiSTer v1.0.9. Independent performance choices are bisectable.
 region=${NDS4MISTER_MKDS_REGION_FIX:-1}
 # Preserve projected shadows by default, per the user's quality requirement.
 shadows=${NDS4MISTER_MKDS_DROP_SHADOWS:-0}
