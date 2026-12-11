@@ -5,7 +5,7 @@ Now available in Update All under Other Cores → Hybrid Cores → NDS4MiSTer.
 ## Performance improvements
 
 * Aliens: Infestation — 22 → 48 FPS
-* Batman: The Brave and the Bold — 9 → 26–28 FPS
+* Batman: The Brave and the Bold — 9 → 28 FPS
 * Summon Night: Twin Age — 43 → 53 FPS
 * Valkyrie Profile: Covenant of the Plume — 22 → 25 FPS
 * Ni no Kuni — 20 → 24 FPS
