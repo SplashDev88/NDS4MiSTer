@@ -37,7 +37,7 @@ def main():
         snippet = (Path(__file__).resolve().parents[1] / "downloader/downloader.ini.example").read_text()
         document = DownloaderIniDocument("[MiSTer]\nfilter = !arcade\n\n" + snippet)
         config = Config()
-        config.databases = {"distribution_mister"}
+        config.databases = {"distribution_mister", feed.DB_ID}
         repository = IniRepository(None, None, None, None)
         repository.initialize_downloader_ini_base_path("/unused-test-root")
         repository._edit_downloader_document(document, config, candidate_databases(config))
