@@ -12647,10 +12647,7 @@ try {
                     selected, nds4mister::replay::LunarKnightsCartridges);
                 row_depth_rectangles = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::BowserRectangleCartridges);
-                static constexpr nds4mister::replay::GameQueryIdentity SummonNightCartridges[] = {
-                    {{{'A','S','7','E'}}, 0, 0x9b7a9d2bu},
-                };
-                const bool summon_field = nds4mister::replay::matches_game_cartridge(selected, SummonNightCartridges);
+                const bool summon_field = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::SummonNightCartridges);
                 const bool dawn_renderer = nds4mister::replay::castlevania_sibling_render_profile(selected) ||
                     nds4mister::replay::dawn_renderer_port_profile(selected);
                 lighting_result_reuse = dawn_renderer ||
@@ -12688,10 +12685,7 @@ try {
                     selected, std::getenv("NDS4MISTER_MKDS_B_BATCH"),
                     std::getenv("NDS4MISTER_MKDS_B_BATCH_REGIONS"));
                 opaque_3d_seed = dawn_renderer || nds4mister::replay::dawn_opaque_3d_seed_profile(selected);
-                static constexpr nds4mister::replay::GameQueryIdentity sprite_no_aa_games[] = {
-                    {{{'C','E','Y','E'}}, 0, 0x51e6c2dcu},
-                };
-                sprite_spans_without_aa = nds4mister::replay::matches_game_cartridge(selected, sprite_no_aa_games);
+                sprite_spans_without_aa = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::AliensCartridges);
                 raster_only_sprite_spans = nds4mister::replay::ffta2_raster_only_profile(selected) ||
                     nds4mister::replay::dawn_regional_raster_only_profile(selected) ||
                     nds4mister::replay::umk3_sprite_raster_profile(selected) ||
@@ -12700,10 +12694,7 @@ try {
                 raster_only_integral_texture_spans =
                     nds4mister::replay::dawn_regional_raster_only_profile(selected);
 #endif
-                static constexpr nds4mister::replay::GameQueryIdentity BatmanIntegral[] = {
-                    {{{'B','3','B','E'}}, 0, 0x044a4b9fu},
-                };
-                colored_quads = nds4mister::replay::matches_game_cartridge(selected, BatmanIntegral);
+                colored_quads = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::BatmanCartridges);
                 raster_only_integral_texture_spans = raster_only_integral_texture_spans || colored_quads;
 #ifdef NDS4MISTER_DAWN_REGIONAL_VRAM
                 regional_vram_replay =
@@ -12714,17 +12705,10 @@ try {
 #endif
                 golden_sun_display = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::GoldenSunCartridges);
-                static constexpr nds4mister::replay::GameQueryIdentity OccludedSpanCartridges[] = {
-                    {{{'B','3','B','E'}}, 0, 0x044a4b9fu}, // Batman: The Brave and the Bold, USA.
-                    {{{'Y','V','P','E'}}, 0, 0x8b623991u}, // Valkyrie Profile, USA.
-                };
-                static constexpr nds4mister::replay::GameQueryIdentity ValkyrieCartridges[] = {
-                    {{{'Y','V','P','E'}}, 0, 0x8b623991u},
-                };
-                linear_color_spans = nds4mister::replay::matches_game_cartridge(selected, ValkyrieCartridges);
-                fixed_w_clip_reject = nds4mister::replay::matches_game_cartridge(selected, ValkyrieCartridges);
+                linear_color_spans = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::ValkyrieCartridges);
+                fixed_w_clip_reject = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::ValkyrieCartridges);
                 occluded_spans = golden_sun_display || strange_journey_profile ||
-                    nds4mister::replay::matches_game_cartridge(selected, OccludedSpanCartridges);
+                    colored_quads || linear_color_spans;
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
                 // The HUD rewrites its background banks while the player moves.
@@ -12785,6 +12769,10 @@ try {
                     << " filter_unchanged_texture_blocks=" << (cop_street_renderer || lighting_result_reuse)
                     << " row_depth_rectangles=" << row_depth_rectangles
                     << " strange_journey=" << strange_journey_profile
+                    << " summon_hud=" << summon_hud
+                    << " colored_quads=" << colored_quads
+                    << " linear_color_spans=" << linear_color_spans
+                    << " occluded_spans=" << occluded_spans
                     << " nino_renderer=" << nino_renderer
                     << " radiant_capture=" << radiant_capture
                     << " lunar_knights=" << lunar_knights

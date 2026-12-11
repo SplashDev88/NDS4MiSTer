@@ -23,6 +23,8 @@ for game,table,decoder in [('ff12',0x27e0b40,0x1ff82f0),('sonic',0x27e0ae0,0x1ff
 # Rune Factory uses the FF12 color table and its own decoder fallback.
 SPECS['packed_vx_rune_decode'] = (0x1fffa80, ['-DORIGINAL_DECODER=0x01ff8640'])
 
+SPECS['packed_vx_rune_1ff8630_decode'] = (0x1fffa80, ['-DORIGINAL_DECODER=0x01ff8630'])
+
 # Portrait uses the same qualified VX converter with a different table address.
 # Japanese Rev 1 moved the original decoder; retain its own fallback target.
 SPECS.update({
@@ -39,13 +41,15 @@ SPECS.update({
 })
 
 SPECS.update({
+ 'packed_rune_kr_video_color': (0x1fff600, ['-DFILTER_ENTRY=0x020f1008']),
  'packed_sj_jp_color': (0x1fff600, ['-DFILTER_ENTRY=0x0213aa14']),
  'sj_jp_queue_rebase': (0x1fffa00, ['-DQUEUE_RESUME=0x0208e068']),
  'ff12_eu_wait_before_header': (0x1fffcc0, ['-DWAIT_RESUME=0x02086640']),
  'ff12_jp_wait_before_header': (0x1fffcc0, ['-DWAIT_RESUME=0x02086738', '-DJAPANESE_PLAYER=1']),
  'packed_vx_ff12_jp_decode': (0x1fffa80, ['-DORIGINAL_DECODER=0x01ff8310']),
 })
-ALIASES = {'packed_sj_jp_color':'packed_video_color',
+ALIASES = {'packed_rune_kr_video_color':'packed_video_color',
+           'packed_sj_jp_color':'packed_video_color',
            'sj_jp_queue_rebase':'sj_queue_rebase',
            'ff12_eu_wait_before_header':'ff12_wait_before_header',
            'ff12_jp_wait_before_header':'ff12_wait_before_header'}

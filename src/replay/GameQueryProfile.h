@@ -96,7 +96,29 @@ inline constexpr GameQueryIdentity PinballTableCartridges[] = {
     {{{'A','P','2','J'}}, 0, 0xd08f11c4u},
 };
 
+inline constexpr GameQueryIdentity SummonNightCartridges[] = {
+    {{{'A','S','7','E'}}, 0, 0x9b7a9d2bu},
+    {{{'A','S','7','J'}}, 0, 0x562f6ea0u},
+};
+
+inline constexpr GameQueryIdentity AliensCartridges[] = {
+    {{{'C','E','Y','E'}}, 0, 0x51e6c2dcu},
+    {{{'B','7','9','P'}}, 0, 0x84a00a96u},
+};
+
+inline constexpr GameQueryIdentity BatmanCartridges[] = {
+    {{{'B','3','B','E'}}, 0, 0x044a4b9fu},
+    {{{'B','3','B','P'}}, 0, 0x7d9ec625u},
+};
+
+inline constexpr GameQueryIdentity ValkyrieCartridges[] = {
+    {{{'Y','V','P','E'}}, 0, 0x8b623991u},
+    {{{'Y','V','P','P'}}, 0, 0x340749c0u},
+    {{{'Y','V','P','J'}}, 0, 0x811c4cfcu},
+};
+
 inline constexpr GameQueryIdentity NiNoKuniRendererCartridges[] = {
+    {{{'B','2','K','J'}}, 0, 0x35d423a3u},
     {{{'B','2','K','J'}}, 0, 0xa909af4au},
 };
 
