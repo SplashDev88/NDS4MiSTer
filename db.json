@@ -1,0 +1,799 @@
+{
+  "base_files_url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/594f5fc60f9434c95694ccb83f914d06ce05b885/files/",
+  "db_id": "nds4mister",
+  "default_options": {
+    "filter": "all"
+  },
+  "files": {
+    "Scripts/.NDS/Kickstart.sh": {
+      "hash": "53109f1468ec96a2c5801c4d74b2be0c",
+      "size": 29114,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/NDS_Standalone.rbf": {
+      "hash": "ec2cf08b079a0806b57ba9c43738b713",
+      "size": 4633492,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/RELEASE_NOTES.txt": {
+      "hash": "cc7167ac627624cff1fc802cd4a7baf9",
+      "size": 638,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/SHA256SUMS": {
+      "hash": "87c83807259c54d16473ee39a328e4b4",
+      "size": 9808,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/auto_movies.py": {
+      "hash": "4977e22ce83d83040f2059c8c9effca2",
+      "size": 3232,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/clock_control.py": {
+      "hash": "b1ad7fb76e97f46cad10c09b1972197a",
+      "size": 4510,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/defaults/NDS_speed.cfg": {
+      "hash": "2fc488671e63ed523b72d9f8f2d914a4",
+      "size": 20,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/ff12_eu_wait_before_header.bin": {
+      "hash": "183d8f4576904b89f1bbe543f217cb2e",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/ff12_jp_wait_before_header.bin": {
+      "hash": "ac0a31095babf4f97756e91d56a0d187",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/ff12_wait_before_header.bin": {
+      "hash": "2bd1ed4933118104357559aaace787b9",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/ffiii_eu_wait_before_header.bin": {
+      "hash": "5b2691a024a852963ea9d709e52581bb",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/ffiii_jp_wait_before_header.bin": {
+      "hash": "d69d3ff7e2625791169f931f81ac6790",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/ffiii_us_wait_before_header.bin": {
+      "hash": "46ef92b3ddb67d0ff546b4be8c2408af",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/nino_skin.bin": {
+      "hash": "1072c8b4845620122d6d7715c13b3cf6",
+      "size": 6592,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_chrono_video_color.bin": {
+      "hash": "8d9079fc49614966454dcbe530a384fa",
+      "size": 664,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_nino_video_color.bin": {
+      "hash": "c433048772363ed56f7a613e7d6fb4b8",
+      "size": 700,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_nino_video_decode_j.bin": {
+      "hash": "e1d11b2ce2e4d746fa840667523641fd",
+      "size": 260,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_rune_kr_video_color.bin": {
+      "hash": "bc41e0b3b70ec1037d3e8cd96a726b6c",
+      "size": 664,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_sj_jp_color.bin": {
+      "hash": "9b23a2a364b9c1a52684e2d26f4d855d",
+      "size": 664,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_video_color.bin": {
+      "hash": "d6c2b046532f492ca45491a432e741ab",
+      "size": 664,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_video_decode_j.bin": {
+      "hash": "23d9f41492c19465ba89814f4a5717c3",
+      "size": 192,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_ecclesia_color.bin": {
+      "hash": "eb343114d77b98488cad37f981a5b42e",
+      "size": 344,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_ecclesia_decode.bin": {
+      "hash": "574ee9d17eef640f48ec761d09169a50",
+      "size": 228,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_ff12_color.bin": {
+      "hash": "8aab3397f8db3efaf7ac296405b6fae6",
+      "size": 344,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_ff12_decode.bin": {
+      "hash": "3070ca7e5c2452ac40262f0a40447bc4",
+      "size": 228,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_ff12_jp_decode.bin": {
+      "hash": "d9d453fa1e033cc9c9899055201c1e72",
+      "size": 228,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_ffiii_color.bin": {
+      "hash": "2ed1641bb0bd7949234396afb1b822ab",
+      "size": 324,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_portrait_color.bin": {
+      "hash": "389bd8add3927896182c516a180c562d",
+      "size": 344,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_portrait_decode.bin": {
+      "hash": "f4e68139c20b4759fd913b0f969eb634",
+      "size": 228,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_portrait_jp1_decode.bin": {
+      "hash": "d0aa2ecea266b8fbedb405216bef90fa",
+      "size": 228,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_rune_1ff8630_decode.bin": {
+      "hash": "26dc67ef76f6fea959281727496af1d6",
+      "size": 228,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_rune_decode.bin": {
+      "hash": "348789119de49dd531c2340e543fce98",
+      "size": 228,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_sonic_color.bin": {
+      "hash": "fffe5a3053e1ee1224ce346b7d0e0b9e",
+      "size": 344,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/packed_vx_sonic_decode.bin": {
+      "hash": "b9991b43b02edd62371a553fda361aab",
+      "size": 228,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/portrait_eu_wait_before_header.bin": {
+      "hash": "8ae9d8c1407f63b2fac9f36cd3552dfd",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/portrait_jp1_wait_before_header.bin": {
+      "hash": "c7c1c685bfceeb7383c853436b0e5934",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/portrait_jp_wait_before_header.bin": {
+      "hash": "abce726390b09ffc558cd6db19560f76",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/portrait_us_wait_before_header.bin": {
+      "hash": "f96754db25fef914e0bdf710184c0184",
+      "size": 36,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/sj_jp_queue_rebase.bin": {
+      "hash": "ae9a973434c663111c5ac0131a02674f",
+      "size": 44,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest/sj_queue_rebase.bin": {
+      "hash": "02393f277d132ad9df5f8fcbb2cc194b",
+      "size": 44,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest_byte_patch.py": {
+      "hash": "7408b93ef93856b482be3c9af7b7bb9c",
+      "size": 46442,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest_catalog.json": {
+      "hash": "dc02854b8828e05b1c6a1092c8f971a9",
+      "size": 372171,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest_catalog_perf1.json": {
+      "hash": "a75fa075c1cd19a6ba462114ac02767e",
+      "size": 364403,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest_catalog_perf3.json": {
+      "hash": "3e19464ce109407e9f3279abda93a944",
+      "size": 368369,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/hook_guard.py": {
+      "hash": "2ea6148776671192248eaac9e5b2d227",
+      "size": 1851,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/load_progress.py": {
+      "hash": "83518a58e884d1fed5a6cc2e9dc3bd0c",
+      "size": 1180,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/ndspy/LICENSE": {
+      "hash": "e49f4652534af377a713df3d9dec60cb",
+      "size": 35148,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/ndspy/PROVENANCE.txt": {
+      "hash": "d9934a1b9159116603a16f68fc2cf1a4",
+      "size": 247,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/ndspy/__init__.py": {
+      "hash": "0e0b4e2d2b2fd82550dc71bf99f05cfa",
+      "size": 2501,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/ndspy/_common.py": {
+      "hash": "32f69c75068c8c39068e8a78f6adcf68",
+      "size": 10655,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/ndspy/_lzCommon.py": {
+      "hash": "9fafd32ca0898a33430452f3953b52a9",
+      "size": 4351,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/ndspy/code.py": {
+      "hash": "e7a760872ebe7564dcbf089e3e3510b8",
+      "size": 14897,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/ndspy/codeCompression.py": {
+      "hash": "6da076c09bec8b8c4c6b16e6ec590fa2",
+      "size": 12624,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/nsmb_hooks.json": {
+      "hash": "51f9137b877bfc03a37b2f79564e6de1",
+      "size": 8412,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/nsmb_runtime.py": {
+      "hash": "6a13fa492bb7a2ef7102d755038dd6e7",
+      "size": 6887,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/nsmb_stream.py": {
+      "hash": "128b4a8986a6b83bf2ff6bb808b143bc",
+      "size": 1641,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/prepare.py": {
+      "hash": "c5aba5eb4780cd866cb9ff723e65269c",
+      "size": 19719,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/prepared_cache.py": {
+      "hash": "5e3abe381ead4a1db3879eba87dd2727",
+      "size": 11516,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/profiles.json": {
+      "hash": "e5ab6888df07b8e77180e7e48a5453e1",
+      "size": 1515024,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/stream.py": {
+      "hash": "845eb7177532ef4a0fa54c1509a9e6a4",
+      "size": 12530,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/stream_load.py": {
+      "hash": "b2dd219a2912a0c64474fef0da2ab22d",
+      "size": 8430,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/install_layout.py": {
+      "hash": "613458cb7efe3f7d08ad67b87c00591e",
+      "size": 5347,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/FreeBIOS.txt": {
+      "hash": "11f32d2ce81153ae65fc7d03117fa7fe",
+      "size": 1794,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/GPL-3.0.txt": {
+      "hash": "d32239bcb673463ab874e80d47fae504",
+      "size": 35147,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/Nitro_DarkSide.md": {
+      "hash": "1ebbd3e34237af26da5dc08a4e440464",
+      "size": 35149,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/STANDALONE_THIRD_PARTY.md": {
+      "hash": "cdf927d2b1bf936f6532dd7b6cf0c3e5",
+      "size": 2690,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/Template_MiSTer.txt": {
+      "hash": "b234ee4d69f5fce4486a80fdaf4a4263",
+      "size": 18092,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/WC-GPL-2.0.txt": {
+      "hash": "e6a75371ba4d16749254a51215d13f97",
+      "size": 18729,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/blip-buf.txt": {
+      "hash": "7266a93b753b03bc5f00522e65722b79",
+      "size": 26940,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/dolphin.txt": {
+      "hash": "751419260aa954499f7abaabaa882bbe",
+      "size": 17987,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/fatfs.txt": {
+      "hash": "69266499e4f2aac99f067b88a98521a8",
+      "size": 1913,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/fmv/COPYING.GPLv3": {
+      "hash": "d32239bcb673463ab874e80d47fae504",
+      "size": 35147,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/fmv/COPYING.LGPLv2.1": {
+      "hash": "bd7a443320af8c812e4c18d1b79df004",
+      "size": 26526,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/fmv/COPYING.LGPLv3": {
+      "hash": "e6a600fd5e1d9cbde2d983680233ad02",
+      "size": 7651,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/fmv/LICENSE.md": {
+      "hash": "d62f7dc46e5dd02bf89ab1aac8c51bba",
+      "size": 4376,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/libslirp.txt": {
+      "hash": "bca0186b14e6b05e338e729f106db727",
+      "size": 2960,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/melonDS.txt": {
+      "hash": "d32239bcb673463ab874e80d47fae504",
+      "size": 35147,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/runtime/GCC-13-cross-copyright-and-runtime-exception.txt": {
+      "hash": "d2d46f2c61acfc1c274f97bc9bd173bf",
+      "size": 69100,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/runtime/GPL-3.0-GCC-runtime.txt": {
+      "hash": "1ebbd3e34237af26da5dc08a4e440464",
+      "size": 35149,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/runtime/LGPL-2.1-glibc.txt": {
+      "hash": "4fbd65380cdd255951079008b364516c",
+      "size": 26530,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/runtime/glibc-armhf-copyright.txt": {
+      "hash": "86b2eaa030ceefc59ea39579ec51120d",
+      "size": 26462,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/teakra.txt": {
+      "hash": "b5755664734e97127f1e1327b6cb30b2",
+      "size": 1067,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/tiny-AES.txt": {
+      "hash": "7246f848faa4e9c9fc0ea91122d6e680",
+      "size": 1211,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/manifest.json": {
+      "hash": "9a2d690e85c428570809d7ced10789d7",
+      "size": 84205,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/nds_standalone_host": {
+      "hash": "cf7ee32d531172bb19fb9784e4f138c1",
+      "size": 2231784,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/nds_standalone_host.sha256": {
+      "hash": "8f88864a0561f3df4a8ecb4294883fcb",
+      "size": 86,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/packet_memory.py": {
+      "hash": "489181db7631bed1dc43d6d67f5819cf",
+      "size": 4294,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/supervisor.py": {
+      "hash": "603e0d7913d9647bb257fca50d9617d4",
+      "size": 34972,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/5.15.1-MiSTer/PACKET_NC_BUILD_PROVENANCE.json": {
+      "hash": "fc45eec90bb75551fbeba0c68ad8e03d",
+      "size": 2348,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/5.15.1-MiSTer/nds_mem_input_nc.ko": {
+      "hash": "c46dbf552a680e13aa7d3aab0934be85",
+      "size": 126276,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/5.15.1-MiSTer/nds_mem_input_nc.ko.sha256": {
+      "hash": "245cd680e1c8cc62941fa8463b170288",
+      "size": 86,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/6.18.38-MiSTer/BUILD_PROVENANCE.json": {
+      "hash": "dcacd20aaf687a7dd4ecde2e3de2661e",
+      "size": 1527,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/6.18.38-MiSTer/nds_mem_input_nc.ko": {
+      "hash": "0c63fc7522093c70126e2a03b8cd5cac",
+      "size": 171240,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/6.18.38-MiSTer/nds_mem_input_nc.ko.sha256": {
+      "hash": "4b9fa820bc63fe817966647eabe38acc",
+      "size": 86,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/6.18.38-MiSTer/nds_mem_wc.ko": {
+      "hash": "28f13dd9f5e93445fcdc203664268090",
+      "size": 167972,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/6.18.38-MiSTer/nds_mem_wc.ko.sha256": {
+      "hash": "e54604d45141d092e9d1608aac6025aa",
+      "size": 80,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/nds_mem_input_nc.COPYING": {
+      "hash": "a362c03f8df4e23f8a155e1cb2c45b2a",
+      "size": 18600,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/nds_hybrid_3d_service": {
+      "hash": "731afd834085351fe9704297258f5801",
+      "size": 3092616,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/nds_hybrid_3d_service.sha256": {
+      "hash": "7670dcbc2ccb9f7c8a63902b680eaea7",
+      "size": 88,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/nds_mem_wc.ko": {
+      "hash": "40898cb461fea6d3e571e4ec90b678dd",
+      "size": 126120,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/nds_mem_wc.ko.sha256": {
+      "hash": "d4a2503766d927613da6fe475e50a535",
+      "size": 80,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/video_target.py": {
+      "hash": "3b1a08bf8d442b07c360c5c662dc16e5",
+      "size": 11934,
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/NDS.sh": {
+      "hash": "3bda3459323024e69218d0113f2b1022",
+      "size": 1756,
+      "tags": [
+        "nds4mister"
+      ]
+    }
+  },
+  "folders": {
+    "Scripts": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/defaults": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/guest": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/fmv/ndspy": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/fmv": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/licenses/runtime": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/5.15.1-MiSTer": {
+      "tags": [
+        "nds4mister"
+      ]
+    },
+    "Scripts/.NDS/support/modules/6.18.38-MiSTer": {
+      "tags": [
+        "nds4mister"
+      ]
+    }
+  },
+  "timestamp": 1797011543,
+  "v": 1
+}
