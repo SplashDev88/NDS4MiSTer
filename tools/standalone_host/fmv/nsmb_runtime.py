@@ -33,6 +33,66 @@ MODES = {
 }
 
 
+# Generated from nsmb_four.S for the US ARM9. The other editions move
+# two call targets as well as the player overlay's literal addresses.
+PLAYER_READS = bytes.fromhex(
+    'b4c19fe50c005ee10b0051036800001af74f2de90240a0e1583090e5403083e2b610d3e1011083e0b000d1e1'
+    '8c519fe5ff6005e290162ce004c09ce5bcc093e1ac0556e15900001a2554b0e1f7ffff1a60d04de20b30a0e3'
+    '0fe0a0e1460000ea5c719fe55c819fe5008087e5045087e5145087e50d00a0e1ff8501eb000050e3fbffff1a'
+    '3c609de52889a0e1260958e12b00001a3c008de2e58501eb000050e3fbffff1a0fe0a0e13b0000ea304044e2'
+    '14519fe50d80a0e1ff0005e200a184e024908ae203b0a0e306e0a0e10300b8e88028a0e1c228a0e10031a0e1'
+    'c338a0e181c8a0e1ccc8a0e10c10aae8a127a0e1201fa0e1022181e10e3da0e1432482e0042089e42ee3a0e1'
+    '01b05be2eeffff1a365c01eb0010a0e124004ae20020a0e18eebffeb2554b0e1e2ffff1a0630a0e30fe0a0e1'
+    '100000ea90009fe58c008de5090000ea0fe0a0e1130000ea0d00a0e10410a0e112edffeb245c01eb0010a0e1'
+    '0400a0e10420a0e17cebffeb60d08de2f74fbde80100a0e31eff2fe10e90a0e11400a0e300308de50d10a0e1'
+    '0120a0e3e2dfffeb1de0ffeb19ff2fe10100a0e3080087e50200a0e3000087e51eff2fe1f74fbde818c09fe5'
+    '6bffffeac0c912020b0e0f06400400040000344e0c00306c70ca1202a00d0002'
+)
+# Retail profile SHA-256 -> overlay RAM, offset, original function digest,
+# regional BL words, and digest of the final relocated reader.
+PLAYER_LAYOUTS = {
+    '9f67fef1b4c73e966767f6153431ada3751dc1b0da2c70f386c14a5e3017f354': (  # A2DE
+        0x0212b160, 0x182c,
+        'bef286ceb953372389d262d0b1b45eaf76bcc063ff35c0b0fe423cb4aed4e8c4',
+        {},
+        '5fadbb5253b9b5fea9ea1f165840d64d957b410f670d1593b15932243f56703c'),
+    'dd2e519a9e46134e213e6e63dd2b478d9a258627769b777baddb2316dc21b81d': (  # A2DP
+        0x02139f20, 0x172c,
+        '3068ef9b12946416a4494df89c2582862d3d962d4ec6aa20db9cc401e0f3f0a9',
+        {120: 0xeb0145f9, 152: 0xeb0145df, 272: 0xeb011c30, 344: 0xeb011c1e},
+        'bf9a3e909468fe134e26352fc3aec645b78f57ab50d958baf3f036938cc7b6fa'),
+    '331e7e9d3f409e5b47f4c56b977dbd5b51cc2fa014855042cbaaf823580f47d1': (  # A2DJ
+        0x02126780, 0x172c,
+        '2f437bc0dc188db2c1c32e64367b9109cfea198b93ed2a4990c3f3f5be5dba6c',
+        {120: 0xeb01838e, 152: 0xeb018374, 272: 0xeb0159c5, 344: 0xeb0159b3},
+        'c49315407258b0199db1c2378c7673e1c837aec4ac07088b2d0cf0ccd06d6cec'),
+    '86ef4b05ba8057a6e21015948221db9a3c26bf4df4c67c038acf794589b7cfc2': (  # A2DK
+        0x02127ea0, 0x172c,
+        '8da6bbdc842989f63d758566da341e0a472519f8ea819b0cba4b64c64cc35063',
+        {120: 0xeb018b71, 152: 0xeb018b57, 272: 0xeb0161a8, 344: 0xeb016196},
+        '3b1c5a4fd41a0cea7d5d5e10432acefba67ab680aefd0ed5d1540f79897f9071'),
+}
+
+
+def player_reader(source, header, profile, relocated):
+    from prepare import read_overlay
+    layout = PLAYER_LAYOUTS.get(profile['source_sha256'])
+    if layout is None:
+        return None
+    ram, pos, expected, calls, result = layout
+    try:
+        player = read_overlay(source, header, 11, ram)['decoded']
+    except ValueError:
+        return None
+    if digest(player[pos:pos+236]) != expected:
+        return None
+    reader = bytearray(relocated(PLAYER_READS))
+    for at, word in calls.items():
+        struct.pack_into('<I', reader, at, word)
+    require(digest(reader) == result, 'NSMB player reader relocation differs')
+    return reader
+
+
 def matches_image(source, profile, progress):
     if source.size != profile['source_size']:
         return False
@@ -114,6 +174,15 @@ def assemble(source, mode, progress=lambda n: None):
         data[0xd00:0xd00+len(bones)] = bones
         branch = 0xea000000 | (((0xd00-bone_at-8)//4) & 0xffffff)
         struct.pack_into('<I', data, bone_at, branch)
+        # The verified player routine can read four matrices in one request.
+        # Keep ordinary clip reads if the overlay or the reply does not match.
+        reader = player_reader(source, header, profile, relocated)
+        if reader is not None:
+            require(address == 0x02000000 and data[0xd68:0xd6c] == bytes.fromhex('30c08fe2')
+                    and len(reader) <= 0x200 and not any(data[0xe00:0x1000]),
+                    'NSMB player hook differs')
+            data[0xe00:0xe00+len(reader)] = reader
+            struct.pack_into('<I', data, 0xd68, 0xea000024)
     section.data = data
     # Advance horizontal sensors across confirmed empty spans, while
     # retaining each boundary and detailed terrain check. Only recognized

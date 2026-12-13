@@ -38,6 +38,7 @@ public:
         position_stack_ = {}; vector_stack_ = {};
         mode_ = projection_sp_ = position_sp_ = texture_sp_ = 0;
         partial_count_ = partial_tag_ = status_ = 0;
+        player_request_ = false;
         params_ = {}; deferred_.clear(); deferred_head_ = 0; deferred_cost_ = 0;
         enabled_ = true; swapped_ = false; valid_ = true;
         polygon_attr_ = current_polygon_attr_ = 0;
@@ -144,6 +145,47 @@ public:
         return result;
     }
     const Matrix& vector() const { return vector_; }
+    // Exact 15-bit signed rotations and a shared page for each translation axis.
+    // Form the response separately. On failure leave every normal word intact.
+    template <class Stack>
+    static inline bool pack_player_matrices(const Stack& stack, std::uint32_t* clip, std::uint32_t* vec)
+    {
+        const unsigned slots[] = {11,14,15,6};
+        std::uint32_t words[25];
+        std::uint32_t tag = 0x4e340000u;
+        for (unsigned j=0; j<3; j++) {
+            int lo = stack[11][12+j];
+            for (auto i : slots) if (stack[i][12+j]<lo) lo=stack[i][12+j];
+            if (lo < -8388608 || lo >= 8388608) return false;
+            const std::uint32_t page = static_cast<std::uint32_t>(lo) & 0xfffc0000u;
+            tag |= ((page>>18)&63u) << (6*j);
+            for (unsigned i=0;i<4;i++) {
+                const auto& m=stack[slots[i]];
+                const auto a=static_cast<std::uint32_t>(m[4*j]);
+                const auto b=static_cast<std::uint32_t>(m[4*j+1]);
+                const auto c=static_cast<std::uint32_t>(m[4*j+2]);
+                const auto t=static_cast<std::uint32_t>(m[12+j])-page;
+                if (((a+16384u)|(b+16384u)|(c+16384u))>=32768u || t>=524288u ||
+                    m[j*4+3]!=0 || m[15]!=4096) return false;
+                words[i*6+2*j] = (a&32767u) | ((b&32767u)<<15) | (t<<30);
+                words[i*6+2*j+1] = (c&32767u) | ((t>>2)<<15);
+            }
+        }
+        for (unsigned i=0;i<15;++i) clip[i]=words[i];
+        clip[15]=tag;
+        for (unsigned i=0;i<9;++i) vec[i]=words[i+15];
+        return true;
+    }
+    bool playerFourPending() const { return player_request_; }
+    bool playerFour(std::uint32_t* clip, std::uint32_t* vec) const {
+        if (!player_request_ || !enabled_ || !valid_ || mode_ != 0u ||
+            (status() & 0x08000001u)) return false;
+        for (unsigned i=0; i<16; ++i) {
+            if (projection_[i] != (i%5==0 ? 4096 : 0) ||
+                static_cast<std::uint32_t>(position_stack_[11][i]) != clip[i]) return false;
+        }
+        return pack_player_matrices(position_stack_, clip, vec);
+    }
     std::uint32_t status() const
     {
         return status_ | 0x06000000u | ((position_sp_ & 31u) << 8) |
@@ -270,7 +312,9 @@ private:
 
         auto& current = mode_ == 0 ? projection_ : mode_ == 3 ? texture_ : position_;
         switch (tag) {
-        case 0x10: mode_ = value & 3u; break;
+        case 0x10:
+            player_request_ = mode_ == 2u && value == 0x4e340000u;
+            mode_ = value & 3u; break;
         case 0x11:
             if (mode_ == 0) {
                 if (projection_sp_) status_ |= 0x8000u;
@@ -361,6 +405,7 @@ private:
     std::uint32_t status_ = 0;
     std::uint32_t polygon_attr_ = 0, current_polygon_attr_ = 0;
     unsigned invalid_reason_ = 0, invalid_tag_ = 0, invalid_partial_ = 0, deferred_peak_ = 0;
+    bool player_request_ = false;
     bool enabled_ = true, swapped_ = false, valid_ = true;
 };
 }

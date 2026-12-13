@@ -6989,6 +6989,13 @@ u32 SoftRenderer3D::BuildRasterScanlineWork(int npolys, u32* lineWork) const
     // Shared bounded O(vertices+P+H) estimate for adaptive two-way splitting
     // and the optional four-job layout. Use already-prepared geometry and
     // add no work to the pixel loops.
+    // NSMB's large rectangles have a short span path. General scanlines
+    // also have to walk both edges and set up depth, shading and texturing.
+    // Account for that work when choosing the split between the two CPUs.
+    const bool setupCost = npolys >= 400 && UseSpriteRasterSpans && FullFrameCompletion &&
+        GPU3D.NarrowOverlaySpansEnabled() && GPU3D.FixedWProjectionEnabled() &&
+        !LowerLayerBufferSize && !Quarter && !Tiny && !AlternateRows &&
+        !(EffectiveDispCnt & 16u) && !SoftwareScheduleCulled;
     s32 scanlineDelta[VisibleScanlines + 1] = {};
     for (int i = 0; i < npolys; i++)
     {
@@ -7012,8 +7019,11 @@ u32 SoftRenderer3D::BuildRasterScanlineWork(int npolys, u32* lineWork) const
         left = std::clamp(left, 0, 255);
         right = std::clamp(right, 0, 255);
         const s32 projectedWidth = std::max(1, right - left + 1);
-        scanlineDelta[first] += projectedWidth;
-        scanlineDelta[end] -= projectedWidth;
+        const auto& state = PolygonList[i].PixelState;
+        const s32 work = projectedWidth +
+            (setupCost && !state.FlatRectangle && !state.VerticalPair ? 40 : 0);
+        scanlineDelta[first] += work;
+        scanlineDelta[end] -= work;
     }
 
     u32 totalWork = 0;

@@ -20,6 +20,63 @@ static GameQueryHeader load_header(const char* path)
     return header;
 }
 
+static void check_player_matrices()
+{
+    constexpr GameQueryIdentity readers[] = {
+        {{{'A','2','D','E'}}, 0, 0x7b807a1du},
+        {{{'A','2','D','E'}}, 0, 0xe8d38734u},
+        {{{'A','2','D','J'}}, 0, 0x6ec6f4a7u},
+        {{{'A','2','D','J'}}, 0, 0xc3cc7f9bu},
+        {{{'A','2','D','K'}}, 0, 0x45e763c6u},
+        {{{'A','2','D','K'}}, 0, 0x98864e4fu},
+        {{{'A','2','D','P'}}, 0, 0x186bc860u},
+        {{{'A','2','D','P'}}, 0, 0xcf8a2594u},
+    };
+    for (const auto& id : readers) {
+        GameQuerySelection sel {GameQueryProfile::Fast, id, true};
+        check(nsmb_player_matrices_profile(sel) && nsmb_palette_profile(sel),
+              "NSMB player reader and renderer selected together");
+        sel.identified = false;
+        check(!nsmb_player_matrices_profile(sel), "NSMB missing identity");
+        sel.identified = true;
+        for (unsigned rev = 1; rev < 256; ++rev) {
+            sel.identity.revision = static_cast<std::uint8_t>(rev);
+            check(!nsmb_player_matrices_profile(sel), "NSMB unqualified revision");
+        }
+        for (unsigned bit = 0; bit < 32; ++bit) {
+            sel.identity = id;
+            sel.identity.header_crc32 ^= 1u << bit;
+            check(!nsmb_player_matrices_profile(sel), "NSMB changed header");
+        }
+        sel.identity = id;
+        sel.identity.code[3] = '?';
+        check(!nsmb_player_matrices_profile(sel), "NSMB different game code");
+    }
+    constexpr GameQueryIdentity previous[] = {
+        {{{'A','2','D','E'}}, 0, 0x20d326b2u},
+        {{{'A','2','D','E'}}, 0, 0x3d45d84fu},
+        {{{'A','2','D','E'}}, 0, 0xae162566u},
+        {{{'A','2','D','E'}}, 0, 0xb380db9bu},
+        {{{'A','2','D','J'}}, 0, 0x107e332au},
+        {{{'A','2','D','J'}}, 0, 0x19af411fu},
+        {{{'A','2','D','J'}}, 0, 0xb4a5ca23u},
+        {{{'A','2','D','J'}}, 0, 0xbd74b816u},
+        {{{'A','2','D','K'}}, 0, 0x1c1f0498u},
+        {{{'A','2','D','K'}}, 0, 0x39f8c1bfu},
+        {{{'A','2','D','K'}}, 0, 0xc17e2911u},
+        {{{'A','2','D','K'}}, 0, 0xe499ec36u},
+        {{{'A','2','D','P'}}, 0, 0x41c93aa7u},
+        {{{'A','2','D','P'}}, 0, 0x46c1cd9bu},
+        {{{'A','2','D','P'}}, 0, 0x9120206fu},
+        {{{'A','2','D','P'}}, 0, 0x9628d753u},
+    };
+    for (const auto& id : previous) {
+        const GameQuerySelection sel {GameQueryProfile::Fast, id, true};
+        check(nsmb_palette_profile(sel) && !nsmb_player_matrices_profile(sel),
+              "Earlier NSMB builds retain ordinary replies");
+    }
+}
+
 static void check_regional_profiles()
 {
     enum Game { DQ4, DQ5, DQ6, DQ9, SPACE, DOGS };
@@ -107,6 +164,7 @@ static void check_regional_profiles()
 int main(int argc, char** argv)
 {
     check_regional_profiles();
+    check_player_matrices();
     constexpr GameQueryIdentity logic_cartridges[] = {
         {{{'A','M','C','E'}}, 0, 0x62424ee7u},
         {{{'A','M','C','P'}}, 0, 0x6a9adf5fu},

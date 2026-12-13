@@ -770,10 +770,11 @@ public:
     bool ordinaryFollowUp(std::uint32_t frame) const noexcept {
         return heavyTail_ && frame_ == frame && count_ > 0 && count_ < 4;
     }
-    void reply(std::uint32_t frame, Clock::time_point now) noexcept
+    void reply(std::uint32_t frame, Clock::time_point now, bool four = false) noexcept
     {
         if (frame_ != frame) { frame_ = frame; count_ = 0; }
-        if (count_ < 4) ++count_;
+        if (four) count_ = 4;
+        else if (count_ < 4) ++count_;
         retries_ = count_ < 4 ? 48u : 0u;
         deadline_ = now + std::chrono::microseconds(160);
     }
@@ -942,6 +943,7 @@ public:
     void configure_column_runs(bool enabled) { column_runs_ = enabled; }
     void configure_short_reply_limit(unsigned records) { short_reply_limit_ = records; }
     void configure_inactive_blend(bool enabled) { inactive_blend_ = enabled; }
+    void configure_player_four(bool enabled) { player_four_ = enabled; }
     void configure_bg_palette(bool enabled) { bg_palette_ = enabled; }
     void configure_cabin_views(bool enabled) { cabin_views_ = enabled; }
     void configure_direct_field_cache(bool enabled) { direct_field_cache_ = enabled; }
@@ -1949,11 +1951,20 @@ private:
         std::uint64_t replyStamp = 0;
         if (matrix_prefix_mode_ == 2 && packet.prefix_snapshot[0] &&
             !(packet.prefix_snapshot[gx_readback::StatusWord] & 0x08000001u)) {
-            if (!publish_prefix_snapshot(packet.prefix_snapshot))
+            // Keep the canonical response for local replay verification.
+            // Only the prepared reader understands the additional transforms.
+            gx_readback::Snapshot packet_copy;
+            bool four = false;
+            if (player_four_ && matrix_prefix_.playerFourPending()) {
+                packet_copy = packet.prefix_snapshot;
+                four = matrix_prefix_.playerFour(&packet_copy[gx_readback::ClipWord],
+                                                &packet_copy[gx_readback::VectorWord]);
+            }
+            if (!publish_prefix_snapshot(four ? packet_copy : packet.prefix_snapshot))
                 return PollResult::Fault;
             packet.prefix_published = true;
             if (bg_palette_)
-                nsmb_replies_.reply(packet_header_.frame, std::chrono::steady_clock::now());
+                nsmb_replies_.reply(packet_header_.frame, std::chrono::steady_clock::now(), four);
             if (bg_palette_ && timeline_)
                 replyStamp = nds4mister::replay::QueryPriorityBackend::now_us();
             else
@@ -6481,6 +6492,7 @@ private:
     bool column_runs_ = false;
     bool cabin_views_ = false;
     bool inactive_blend_ = false;
+    bool player_four_ = false;
     bool bg_palette_ = false;
     MatrixReplyBurst nsmb_replies_;
     std::uint32_t last_upper_polygons_ = 0;
@@ -12821,6 +12833,7 @@ try {
             bool field_hash = false;
             bool column_runs = false;
             bool retain_staged = false;
+            bool player_four = false;
             bool bg_palette = false;
             bool two_query_groups = false;
             bool field_words = false;
@@ -12930,6 +12943,8 @@ try {
                 two_query_groups = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::TwoQueryGroupsCartridges);
                 bg_palette = nds4mister::replay::nsmb_palette_profile(selected);
+                player_four = bg_palette &&
+                    nds4mister::replay::nsmb_player_matrices_profile(selected);
                 retain_staged = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::RetainPreparedCartridges);
                 inactive_blend = nds4mister::replay::matches_game_cartridge(
@@ -13077,6 +13092,7 @@ try {
             candidate->configure_golden_sun_display(golden_sun_display);
             candidate->configure_sprite_spans_without_aa(sprite_spans_without_aa);
             candidate->configure_dawn_damage_probe(dawn_damage_probe);
+            candidate->configure_player_four(player_four);
             candidate->configure_bg_palette(bg_palette);
             fpga3d::ffiiiIndexedTextures = ffiii_display;
             fpga3d::fieldPackedChannels = field_packed;

@@ -408,12 +408,30 @@ inline bool gta_retail_render_profile(const GameQuerySelection& selected)
     return false;
 }
 
+// Only these prepared NSMB cartridges have the reader for batched matrices.
+// Retail headers and earlier launcher builds keep the standard reply.
+inline bool nsmb_player_matrices_profile(const GameQuerySelection& selected)
+{
+    constexpr GameQueryIdentity cartridges[] = {
+        {{{'A','2','D','E'}}, 0, 0x7b807a1du},
+        {{{'A','2','D','E'}}, 0, 0xe8d38734u},
+        {{{'A','2','D','J'}}, 0, 0x6ec6f4a7u},
+        {{{'A','2','D','J'}}, 0, 0xc3cc7f9bu},
+        {{{'A','2','D','K'}}, 0, 0x45e763c6u},
+        {{{'A','2','D','K'}}, 0, 0x98864e4fu},
+        {{{'A','2','D','P'}}, 0, 0x186bc860u},
+        {{{'A','2','D','P'}}, 0, 0xcf8a2594u},
+    };
+    return matches_game_cartridge(selected, cartridges);
+}
+
 inline bool dawn_renderer_port_profile(const GameQuerySelection& selected)
 {
     constexpr GameQueryIdentity cartridges[] = {
 #include "replay/DawnRendererPortCartridges.inc"
     };
-    return gta_retail_render_profile(selected) || matches_game_cartridge(selected, cartridges);
+    return gta_retail_render_profile(selected) || nsmb_player_matrices_profile(selected) ||
+           matches_game_cartridge(selected, cartridges);
 }
 
 // Reuse the validated cartridge and launcher header list, including
