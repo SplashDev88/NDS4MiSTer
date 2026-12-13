@@ -410,6 +410,45 @@ inline bool gta_retail_render_profile(const GameQuerySelection& selected)
 
 // Only these prepared NSMB cartridges have the reader for batched matrices.
 // Retail headers and earlier launcher builds keep the standard reply.
+inline bool nsmb_material_vector_profile(const GameQuerySelection& selected)
+{
+    constexpr GameQueryIdentity cartridges[] = {
+        {{{'A','2','D','E'}}, 0, 0xd8be32ddu},
+        {{{'A','2','D','E'}}, 0, 0xbc10a47au},
+        {{{'A','2','D','E'}}, 0, 0x4bedcff4u},
+        {{{'A','2','D','E'}}, 0, 0x2f435953u},
+        {{{'A','2','D','E'}}, 0, 0x9e7b908fu},
+        {{{'A','2','D','E'}}, 0, 0xfad50628u},
+        {{{'A','2','D','E'}}, 0, 0x0d286da6u},
+        {{{'A','2','D','E'}}, 0, 0x6986fb01u},
+        {{{'A','2','D','P'}}, 0, 0x2d965ffau},
+        {{{'A','2','D','P'}}, 0, 0xc77bf0c3u},
+        {{{'A','2','D','P'}}, 0, 0xfa77b20eu},
+        {{{'A','2','D','P'}}, 0, 0x109a1d37u},
+        {{{'A','2','D','P'}}, 0, 0x7434ad3du},
+        {{{'A','2','D','P'}}, 0, 0x9ed90204u},
+        {{{'A','2','D','P'}}, 0, 0xa3d540c9u},
+        {{{'A','2','D','P'}}, 0, 0x4938eff0u},
+        {{{'A','2','D','J'}}, 0, 0xd7db82fbu},
+        {{{'A','2','D','J'}}, 0, 0xae3eb69du},
+        {{{'A','2','D','J'}}, 0, 0x7ad109c7u},
+        {{{'A','2','D','J'}}, 0, 0x03343da1u},
+        {{{'A','2','D','J'}}, 0, 0xa9634576u},
+        {{{'A','2','D','J'}}, 0, 0xd0867110u},
+        {{{'A','2','D','J'}}, 0, 0x0469ce4au},
+        {{{'A','2','D','J'}}, 0, 0x7d8cfa2cu},
+        {{{'A','2','D','K'}}, 0, 0x07f9da6du},
+        {{{'A','2','D','K'}}, 0, 0xeef38d4au},
+        {{{'A','2','D','K'}}, 0, 0xda98f7e4u},
+        {{{'A','2','D','K'}}, 0, 0x3392a0c3u},
+        {{{'A','2','D','K'}}, 0, 0xa687559du},
+        {{{'A','2','D','K'}}, 0, 0x4f8d02bau},
+        {{{'A','2','D','K'}}, 0, 0x7be67814u},
+        {{{'A','2','D','K'}}, 0, 0x92ec2f33u},
+    };
+    return matches_game_cartridge(selected, cartridges);
+}
+
 inline bool nsmb_player_matrices_profile(const GameQuerySelection& selected)
 {
     constexpr GameQueryIdentity cartridges[] = {
@@ -421,6 +460,22 @@ inline bool nsmb_player_matrices_profile(const GameQuerySelection& selected)
         {{{'A','2','D','K'}}, 0, 0x98864e4fu},
         {{{'A','2','D','P'}}, 0, 0x186bc860u},
         {{{'A','2','D','P'}}, 0, 0xcf8a2594u},
+        {{{'A','2','D','E'}}, 0, 0x0d286da6u},
+        {{{'A','2','D','E'}}, 0, 0x6986fb01u},
+        {{{'A','2','D','E'}}, 0, 0x9e7b908fu},
+        {{{'A','2','D','E'}}, 0, 0xfad50628u},
+        {{{'A','2','D','P'}}, 0, 0xa3d540c9u},
+        {{{'A','2','D','P'}}, 0, 0x4938eff0u},
+        {{{'A','2','D','P'}}, 0, 0x7434ad3du},
+        {{{'A','2','D','P'}}, 0, 0x9ed90204u},
+        {{{'A','2','D','J'}}, 0, 0x0469ce4au},
+        {{{'A','2','D','J'}}, 0, 0x7d8cfa2cu},
+        {{{'A','2','D','J'}}, 0, 0xa9634576u},
+        {{{'A','2','D','J'}}, 0, 0xd0867110u},
+        {{{'A','2','D','K'}}, 0, 0x7be67814u},
+        {{{'A','2','D','K'}}, 0, 0x92ec2f33u},
+        {{{'A','2','D','K'}}, 0, 0xa687559du},
+        {{{'A','2','D','K'}}, 0, 0x4f8d02bau},
     };
     return matches_game_cartridge(selected, cartridges);
 }

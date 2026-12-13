@@ -28,6 +28,7 @@
 #include "GPU3D_Soft.h"
 #include "Platform.h"
 #include "GPU3D.h"
+#include "NDS4MiSTerMaterialVector.h"
 #include "NDS4MiSTerResubmittedPolygons.h"
 #include "NDS4MiSTer_GXClipFastPath.h"
 #include "NDS4MiSTer_2DTrace.h"
@@ -3098,7 +3099,13 @@ void GPU3D::ExecuteCommand() noexcept
                     else if (MatrixMode == 3)
                     {
                         TextureMatrixKnownIdentity = false;
-                        MatrixMult3x3(TexMatrix, (s32*)ExecParams);
+                        s32 rows[9];
+                        if (ResolveMaterialVector(MaterialVectorEnabled, (s32*)ExecParams, VecMatrix, rows))
+                        {
+                            MatrixMult3x3(TexMatrix, rows);
+                        }
+                        else
+                            MatrixMult3x3(TexMatrix, (s32*)ExecParams);
                         AddCycles(33 - 9);
                     }
                     else

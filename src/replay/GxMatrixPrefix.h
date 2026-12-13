@@ -5,6 +5,7 @@
 #pragma once
 
 #include "types.h"
+#include "NDS4MiSTerMaterialVector.h"
 #include "GxBoxTest.h"
 #include <algorithm>
 #include <array>
@@ -38,6 +39,8 @@ public:
         position_stack_ = {}; vector_stack_ = {};
         mode_ = projection_sp_ = position_sp_ = texture_sp_ = 0;
         partial_count_ = partial_tag_ = status_ = 0;
+        material_count_ = 0;
+        heavy_materials_ = false;
         player_request_ = false;
         params_ = {}; deferred_.clear(); deferred_head_ = 0; deferred_cost_ = 0;
         enabled_ = true; swapped_ = false; valid_ = true;
@@ -45,6 +48,10 @@ public:
         invalid_reason_ = invalid_tag_ = invalid_partial_ = 0;
         deferred_peak_ = 0;
     }
+    // Intake only. Use the last completed draw as the scheduling hint,
+    // independent of the title screen, level or region.
+    bool heavyMaterials() const { return valid_ && enabled_ && heavy_materials_; }
+    void materialVector(bool enabled) { material_vector_ = enabled; }
     void reuse_box_tests(bool enabled) { reuse_boxes_ = enabled; }
     bool valid() const { return valid_; }
     unsigned invalid_reason() const { return invalid_reason_; }
@@ -369,12 +376,25 @@ private:
         case 0x17: matrix_op(melonDS::MatrixLoad4x3); break;
         case 0x18: matrix_op(melonDS::MatrixMult4x4); break;
         case 0x19: matrix_op(melonDS::MatrixMult4x3); break;
-        case 0x1a: matrix_op(melonDS::MatrixMult3x3); break;
+        case 0x1a: {
+            melonDS::s32 rows[9];
+            if (mode_ == 3 && melonDS::ResolveMaterialVector(
+                    material_vector_, params_.data(), vector_.data(), rows)) {
+                if (material_count_ < 3) ++material_count_;
+                melonDS::MatrixMult3x3(texture_.data(), rows);
+            } else
+                matrix_op(melonDS::MatrixMult3x3);
+            break;
+        }
         case 0x1b: melonDS::MatrixScale(current.data(), params_.data()); break;
         case 0x1c: matrix_op(melonDS::MatrixTranslate); break;
         case 0x29: polygon_attr_ = value; break;
         case 0x40: current_polygon_attr_ = polygon_attr_; break;
-        case 0x50: swapped_ = true; break;
+        case 0x50:
+            heavy_materials_ = material_count_ >= 3;
+            material_count_ = 0;
+            swapped_ = true;
+            break;
         case 0x70: {
             const auto matrix = clip();
             const bool farClip = (current_polygon_attr_ & 0x1000u) != 0;
@@ -405,6 +425,9 @@ private:
     std::uint32_t status_ = 0;
     std::uint32_t polygon_attr_ = 0, current_polygon_attr_ = 0;
     unsigned invalid_reason_ = 0, invalid_tag_ = 0, invalid_partial_ = 0, deferred_peak_ = 0;
+    bool material_vector_ = false;
+    std::uint8_t material_count_ = 0;
+    bool heavy_materials_ = false;
     bool player_request_ = false;
     bool enabled_ = true, swapped_ = false, valid_ = true;
 };

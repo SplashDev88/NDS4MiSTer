@@ -264,6 +264,7 @@ public:
     bool InactiveBlendEnabled() const noexcept { return InactiveBlend; }
     void SetExpandedBGPaletteEnabled(bool enabled) noexcept { ExpandedBGPalette = enabled; }
     bool ExpandedBGPaletteEnabled() const noexcept { return ExpandedBGPalette; }
+    void SetMaterialVectorEnabled(bool enabled) noexcept { MaterialVectorEnabled = enabled; }
     void SetNarrowOverlaySpansEnabled(bool enabled) noexcept { NarrowOverlaySpans = enabled; }
     bool NarrowOverlaySpansEnabled() const noexcept { return NarrowOverlaySpans; }
     void SetCabinObjectMaskEnabled(bool enabled) noexcept { CabinObjectMask = enabled; }
@@ -542,6 +543,7 @@ public:
     bool CabinObjectMask = false;
     bool InactiveBlend = false;
     bool ExpandedBGPalette = false;
+    bool MaterialVectorEnabled = false;
     bool NarrowOverlaySpans = false;
     bool FieldHash = false;
     bool VectorWDepth = false;

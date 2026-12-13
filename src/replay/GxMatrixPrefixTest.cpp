@@ -341,6 +341,30 @@ int main(int argc, char** argv) try {
         std::printf("GX_MATRIX_PREFIX_COST_PASS cases=%u max_cycles=%u bound=16\n",
                     checked,maximum);
     }
+    {
+        nds4mister::replay::GxMatrixPrefix m;
+        auto emit = [&](unsigned n, bool exact = true) {
+            m.vblank();
+            m.command(0x10,3);
+            for (unsigned i=0; i<n; ++i)
+                for (unsigned j=0; j<9; ++j)
+                    m.command(0x1a,0x4e335600u + j + unsigned(!exact && j==8));
+            m.command(0x50,0);
+            m.vblank();
+            if (!m.valid()) throw std::runtime_error("material count invalidated prefix");
+        };
+        emit(3);
+        if (m.heavyMaterials()) throw std::runtime_error("disabled count");
+        m.materialVector(true);
+        emit(3,false);
+        if (m.heavyMaterials()) throw std::runtime_error("ordinary texture matrix counted");
+        for (unsigned n : {2u,3u,0u,2u,1u,260u,2u,3u}) {
+            emit(n);
+            if (m.heavyMaterials() != (n>=3)) throw std::runtime_error("material scheduling boundary");
+        }
+        m.reset();
+        if (m.heavyMaterials()) throw std::runtime_error("stale scheduling hint");
+    }
     Probe p; std::mt19937 random(0x234a06);
     // Compare independent position-only BOX_TEST with the unchanged GPU's
     // original clipping implementation, including every incomplete command.

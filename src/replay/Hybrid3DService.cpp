@@ -767,6 +767,13 @@ public:
             countingTail_ = false;
         }
     }
+    // With four transforms batched and material vectors local, the one
+    // remaining reply may follow two full input packets. Extend only the
+    // existing bounded validation scope in that case, up to half a packet.
+    bool combinedQuery(std::uint32_t frame, std::size_t records, unsigned minimum) const noexcept {
+        return heavyTail_ && earlyPackets_ == 2 && frame_ != frame &&
+               records > 128u && records <= 512u && records > minimum;
+    }
     bool ordinaryFollowUp(std::uint32_t frame) const noexcept {
         return heavyTail_ && frame_ == frame && count_ > 0 && count_ < 4;
     }
@@ -943,6 +950,7 @@ public:
     void configure_column_runs(bool enabled) { column_runs_ = enabled; }
     void configure_short_reply_limit(unsigned records) { short_reply_limit_ = records; }
     void configure_inactive_blend(bool enabled) { inactive_blend_ = enabled; }
+    void configure_material_vector(bool enabled) { material_vector_ = enabled; }
     void configure_player_four(bool enabled) { player_four_ = enabled; }
     void configure_bg_palette(bool enabled) { bg_palette_ = enabled; }
     void configure_cabin_views(bool enabled) { cabin_views_ = enabled; }
@@ -1528,6 +1536,7 @@ private:
         nds_->GPU.GPU3D.SetInactiveBlendEnabled(inactive_blend_);
         nds_->GPU.GPU3D.SetExpandedBGPaletteEnabled(bg_palette_);
         // The same exact NSMB cartridge list qualifies the narrow 3D spans.
+        nds_->GPU.GPU3D.SetMaterialVectorEnabled(material_vector_);
         nds_->GPU.GPU3D.SetNarrowOverlaySpansEnabled(bg_palette_);
         nds_->GPU.GPU3D.SetFixedWProjectionEnabled(bg_palette_);
         nds_->GPU.GPU3D.SetWindowRowReuseEnabled(window_row_reuse_);
@@ -1577,6 +1586,7 @@ private:
         nds_->GPU.BatchSpritePriorities = lighting_result_reuse_ || strange_journey_profile_ || lunar_knights_;
         nds_->GPU.GPU3D.SetFilterUnchangedTextureBlocks(cop_street_renderer_ || lighting_result_reuse_);
         matrix_prefix_.reset();
+        matrix_prefix_.materialVector(material_vector_);
         matrix_prefix_.reuse_box_tests(lunar_knights_);
         if (mkds_b_batch_) *mkds_b_batch_ = {};
 
@@ -1817,7 +1827,9 @@ private:
             // Keep ordinary intake priority for those. Longer prefixes
             // retain the same bounded priority and deadline checkpoints.
             scoped_query_priority_ && !packet.records.empty() &&
-            useQueryPriority(bg_palette_, packet.records.size(), short_reply_limit_) &&
+            (useQueryPriority(bg_palette_, packet.records.size(), short_reply_limit_) ||
+             (material_vector_ && player_four_ && matrix_prefix_.heavyMaterials() &&
+              nsmb_replies_.combinedQuery(packet_header_.frame, packet.records.size(), short_reply_limit_))) &&
             (!bg_palette_ || !nsmb_replies_.ordinaryFollowUp(packet_header_.frame)) &&
             frame_packet::record_kind(packet.records.back()) ==
                 frame_packet::RecordKind::GxReadbackFence);
@@ -6492,6 +6504,7 @@ private:
     bool column_runs_ = false;
     bool cabin_views_ = false;
     bool inactive_blend_ = false;
+    bool material_vector_ = false;
     bool player_four_ = false;
     bool bg_palette_ = false;
     MatrixReplyBurst nsmb_replies_;
@@ -12833,6 +12846,7 @@ try {
             bool field_hash = false;
             bool column_runs = false;
             bool retain_staged = false;
+            bool material_vector = false;
             bool player_four = false;
             bool bg_palette = false;
             bool two_query_groups = false;
@@ -12943,6 +12957,7 @@ try {
                 two_query_groups = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::TwoQueryGroupsCartridges);
                 bg_palette = nds4mister::replay::nsmb_palette_profile(selected);
+                material_vector = bg_palette && nds4mister::replay::nsmb_material_vector_profile(selected);
                 player_four = bg_palette &&
                     nds4mister::replay::nsmb_player_matrices_profile(selected);
                 retain_staged = nds4mister::replay::matches_game_cartridge(
@@ -13092,6 +13107,7 @@ try {
             candidate->configure_golden_sun_display(golden_sun_display);
             candidate->configure_sprite_spans_without_aa(sprite_spans_without_aa);
             candidate->configure_dawn_damage_probe(dawn_damage_probe);
+            candidate->configure_material_vector(material_vector);
             candidate->configure_player_four(player_four);
             candidate->configure_bg_palette(bg_palette);
             fpga3d::ffiiiIndexedTextures = ffiii_display;
