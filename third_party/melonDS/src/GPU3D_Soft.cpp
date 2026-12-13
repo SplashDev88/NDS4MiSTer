@@ -210,6 +210,7 @@ void SoftRenderer3D::SetupRenderThread()
 
 void SoftRenderer3D::EnableRenderThread()
 {
+    DeferredWhiteRaster = false;
     // Restart/load/settings callers have joined the preceding job. They did
     // not pass through RenderFrame, so never inherit its reuse mask.
     InvalidateBackgroundRows();
@@ -1382,6 +1383,7 @@ void SoftRenderer3D::SetupPolygon(
     pixelState.FlatRectangle = false;
     pixelState.PreparedRectangle = false;
     pixelState.GrayRectangle = false;
+    pixelState.OverlayRowBase = 0;
     const bool white = (firstColor[0] >> 3) == 63 && (firstColor[1] >> 3) == 63 &&
                        (firstColor[2] >> 3) == 63;
 #if defined(__ARM_NEON)
@@ -1543,6 +1545,76 @@ void SoftRenderer3D::SetupPolygon(
             else pixelState.FlatRectangle = constantDepth || pixelState.PreparedRectangle;
         }
     }
+    // NSMB uses many adjacent strips to animate the lava surface. The
+    // first row can be slanted. Once both sides are vertical, T advances
+    // by exactly 12 units per row on each side of these two-pixel strips.
+    pixelState.VerticalPair = false;
+    if (GPU3D.FixedWProjectionEnabled() && GPU3D.NarrowOverlaySpansEnabled() &&
+        !Quarter && !Tiny && !AlternateRows && !pixelState.FlatRectangle &&
+        !LowerLayerBufferSize && !(EffectiveDispCnt & 16u) && nverts == 4 &&
+        pixelState.CachedModulate && pixelState.TextureFormat == 1 &&
+        pixelState.PolyAlpha == 31 && white && pixelState.ConstantVertexColor &&
+        !polygon->IsShadow && !polygon->IsShadowMask && !polygon->WBuffer &&
+        polygon->FacingView && rp->DepthTest == DepthTest_LessThan_FrontFacing)
+    {
+        const auto& v = polygon->Vertices;
+        const auto& z = polygon->FinalZ;
+        const auto& w = polygon->FinalW;
+        const s32 x = v[0]->FinalPosition[0];
+        const s32 a = v[0]->FinalPosition[1], b = v[3]->FinalPosition[1];
+        pixelState.VerticalPair =
+            u32(x) <= 254 && v[1]->FinalPosition[0] == x &&
+            v[2]->FinalPosition[0] == x + 2 && v[3]->FinalPosition[0] == x + 2 &&
+            a < ybot && b < ybot && std::min(a, b) == ytop &&
+            v[1]->FinalPosition[1] == ybot && v[2]->FinalPosition[1] == ybot &&
+            v[0]->TexCoords[0] == v[1]->TexCoords[0] &&
+            v[2]->TexCoords[0] == v[3]->TexCoords[0] &&
+            v[2]->TexCoords[0] - v[0]->TexCoords[0] == 32 &&
+            v[0]->TexCoords[1] == 0 && v[3]->TexCoords[1] == 0 &&
+            v[1]->TexCoords[1] == 12 * (ybot-a) && v[2]->TexCoords[1] == 12 * (ybot-b) &&
+            w[0] == 32768 && w[1] == w[0] && w[2] == w[0] && w[3] == w[0] &&
+            z[0] == z[1] && z[0] == z[2] && z[0] == z[3];
+    }
+
+    // For a scrolling overlay with vertical sides, both endpoints use
+    // exactly the same T interpolation on every line. The decoded layer
+    // already holds the max alpha of each row, including on cache reload.
+    // TileFirstAlphaRow is otherwise only read by the flat tile renderer.
+    if (GPU3D.NarrowOverlaySpansEnabled() && !pixelState.FlatRectangle &&
+        !LowerLayerBufferSize && !(EffectiveDispCnt & 16u) && nverts == 4 &&
+        pixelState.TextureFormat == 2 && pixelState.TextureWrapFlags == 3 &&
+        pixelState.CachedModulate && !polygon->IsShadow && !polygon->IsShadowMask &&
+        rp->SlopeL.Increment == 0 && rp->SlopeR.Increment == 0 && rp->XL <= rp->XR &&
+        ytop < ybot && rp->NextEdgeY == ybot && !(polygon->FinalW[0] & 127) &&
+        polygon->FinalW[0] == polygon->FinalW[1] &&
+        polygon->FinalW[0] == polygon->FinalW[2] &&
+        polygon->FinalW[0] == polygon->FinalW[3])
+    {
+        const auto& v = polygon->Vertices;
+        const auto* a = v[rp->CurVL];
+        const auto* b = v[rp->CurVR];
+        const auto* c = v[rp->NextVL];
+        const auto* d = v[rp->NextVR];
+        if (a->FinalPosition[1] == ytop && b->FinalPosition[1] == ytop &&
+            c->FinalPosition[1] == ybot && d->FinalPosition[1] == ybot &&
+            a->TexCoords[1] == b->TexCoords[1] && c->TexCoords[1] == d->TexCoords[1])
+        {
+            rp->TileFirstAlphaRow = pixelState.TexturePixels +
+                size_t(pixelState.TextureWidth) * pixelState.TextureHeight;
+            // The raster excludes ybot. A positive one-unit remainder in
+            // this vertical texture step rounds down on every sampled row.
+            const s32 delta = c->TexCoords[1] - a->TexCoords[1];
+            if (GPU3D.FixedWProjectionEnabled() && !Quarter && !Tiny && !AlternateRows &&
+                !polygon->WBuffer && polygon->FinalW[0] == 32768 &&
+                ytop >= 0 && ybot <= VisibleScanlines &&
+                u32(delta - 16 * (ybot - ytop)) <= 1u &&
+                RasterX(a) == RasterX(c) && RasterX(b) == RasterX(d) &&
+                RasterX(a) == rp->XL && RasterX(b) == rp->XR)
+                pixelState.OverlayRowBase = 1 +
+                    (u32((a->TexCoords[1] >> 4) - ytop) & pixelState.TextureHeightMask);
+        }
+    }
+
     // Dawn of Sorrow's full-screen gray gradient is untextured and
     // translucent. Prove its actual corners, depth and equal RGB channels;
     // a bounding box alone would also accept crossed or slanted quads.
@@ -1850,12 +1922,108 @@ SoftRenderer3D::Interpolator<dir>::GetApproximateFactors4(
     NDS4MiSTerApproximateFactors4(firstX - x0, xdiff, w0n, w1d, factors);
 }
 
+// W depths use factors in [0,256]. With x in [0,width], the
+// denominator fits 24 bits even if (w0-w1) wraps in the multiply-add.
+// ARMv7 VRECPE on the A9 is within 0.731 quotient units across this range.
+// Recover the exact integer quotient from one signed remainder.
+[[gnu::always_inline]] inline void ExactWGroup4(
+    u32 x, u32 width, u32 w0, u32 w1, u32* factors) noexcept
+{
+    assert(x+3<=width && width<=256 && w0<=65535 && w1<=65535);
+    const uint32x4_t lanes = {0,1,2,3};
+    const auto xx = vaddq_u32(vdupq_n_u32(x),lanes);
+    const auto num = vmulq_n_u32(xx,w0<<8);
+    const auto den = vmaxq_u32(vdupq_n_u32(1),
+        vmlaq_n_u32(vdupq_n_u32(width*w1),xx,w0-w1));
+    const auto inv = vrecpeq_f32(vcvtq_f32_u32(den));
+    const auto q = vcvtq_u32_f32(vmulq_f32(vcvtq_f32_u32(num),inv));
+    // q may differ by one. The exact residual lies in [-den,2*den),
+    // so both comparisons are signed even if q*den wraps modulo 2^32.
+    const auto diff = vreinterpretq_s32_u32(vmlsq_u32(num,q,den));
+    const auto high = vreinterpretq_u32_s32(vshrq_n_s32(diff,31));
+    const auto low = vcgeq_s32(diff,vreinterpretq_s32_u32(den));
+    vst1q_u32(factors,vsubq_u32(vaddq_u32(q,high),low));
+}
+
 template<int dir>
 [[gnu::always_inline]] inline void
 SoftRenderer3D::Interpolator<dir>::GetCorrectedFactors4(s32 firstX, u32* factors) const noexcept
 {
     static_assert(dir == 0);
-    NDS4MiSTerReciprocalFactors4<true>(firstX - x0, xdiff, w0n, w1d, factors);
+    if (wbuffer)
+        ExactWGroup4(firstX - x0, xdiff, w0n, w1d, factors);
+    else
+        NDS4MiSTerReciprocalFactors4<true>(firstX - x0, xdiff, w0n, w1d, factors);
+}
+
+template<bool Mirror>
+[[gnu::hot,gnu::noinline]] s32 SoftRenderer3D::DrawColumnRun(
+    RendererPolygon* rp, s32 y, s32 firstX, s32 endX, Interpolator<0>& x,
+    Interpolator<0>::SpanDepthInterpolator& spanDepth, u32 tint,
+    s32 s, s32 t, s32 dt)
+{
+    const auto& ps = rp->PixelState;
+    const u32 polyattr = rp->PolyAttr;
+    const u32 ref = GPU3D.RenderAlphaRef;
+    const u32 pitch = ps.TextureWidth;
+    const u32 row = FirstPixelOffset + y*ScanlineWidth;
+    const auto fold = [](s32 value) -> u32 {
+        const u32 v = u32(value);
+        return (v ^ (Mirror && (v & 128u) ? 127u : 0u)) & 127u;
+    };
+    const u32 column = Mirror ? fold(s) : (u32(s)&(pitch-1));
+    const u32* base = ps.TexturePixels+column;
+    uint32x4_t step;
+    uint32x4_t depth = spanDepth.BeginDepthRun(x.UnitWFactor(firstX),step);
+    const bool writeDepth = rp->PolyData->Attr & (1<<11);
+    for (; firstX+3<endX; firstX+=4,t+=4*dt,depth=vaddq_u32(depth,step))
+    {
+        const u32 a = row+firstX;
+        const u32 texels[4] = {base[pitch*fold(t>>12)],
+            base[pitch*fold((t+dt)>>12)],base[pitch*fold((t+2*dt)>>12)],
+            base[pitch*fold((t+3*dt)>>12)]};
+        if (Mirror && !((texels[0]|texels[1]|texels[2]|texels[3])>>24)) continue;
+        const uint32x4_t src = vld1q_u32(texels);
+        const uint32x4_t z = vshrq_n_u32(depth,8);
+        const uint32x4_t pass = vcltq_s32(vreinterpretq_s32_u32(z),
+            vreinterpretq_s32_u32(vld1q_u32(DepthBuffer+a)));
+        const uint32x4_t color=NDS4MiSTerModulateCachedOpaqueVector4(src,vdupq_n_u32(tint));
+        if (vget_lane_u64(vreinterpret_u64_u32(vand_u32(
+                vget_low_u32(pass),vget_high_u32(pass))),0)==~u64(0) &&
+            NDS4MiSTerAllCachedTexelsOpaque4(color))
+        {
+            vst1q_u32(DepthBuffer+a,z);
+            vst1q_u32(ColorBuffer+a,color);
+            vst1q_u32(AttrBuffer+a,vdupq_n_u32(polyattr));
+            continue;
+        }
+        alignas(16) u32 colors[4],zs[4];
+        vst1q_u32(colors,color);
+        vst1q_u32(zs,z);
+        for (u32 i=0;i<4;++i)
+        {
+            u32 at=a+i;
+            const u32 alpha=colors[i]>>24;
+            if (alpha<=ref || !NDS4MiSTerSelectCachedDepthPixel(
+                    DepthBuffer,AttrBuffer,LowerLayerBufferSize,zs[i],at)) continue;
+            if (alpha==31)
+            {
+                DepthBuffer[at]=zs[i];
+                ColorBuffer[at]=colors[i];
+                AttrBuffer[at]=polyattr;
+            }
+            else
+            {
+                const s32 outZ=writeDepth?s32(zs[i]):-1;
+                const bool lower=(AttrBuffer[at]&0xF) && at<LowerLayerBufferSize;
+                PlotTranslucentPixel(at,colors[i],outZ,polyattr,0);
+                if (lower) PlotTranslucentPixel(at+BufferSize,colors[i],outZ,polyattr,0);
+            }
+        }
+    }
+    x.SetPerspectiveBatchX(firstX-1,x.UnitWFactor(firstX-1));
+    x.FinishPerspectiveBatch();
+    return firstX;
 }
 
 template<bool BatchWDepth, bool OpaquePolygon, bool Approximate, bool Corrected>
@@ -1897,14 +2065,108 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
             pixelState.TextureHeightMask,pixelState.TextureWidthShift);
 
 
+    alignas(16) u32 factors[4];
     for (; firstX + 3 < endX; firstX += 4)
     {
-        alignas(16) u32 factors[4];
         u32 pixelAddresses[4];
         s32 depths[4];
         u32 passingPixels = 0;
         bool allFront = true;
-        if constexpr (Corrected)
+        if constexpr (BatchWDepth && Corrected && OpaquePolygon)
+        {
+            interpX.GetCorrectedFactors4(firstX,factors);
+            spanDepth.InterpolatePerspectiveDepthBatch4(factors,depths);
+            const u32 first=rowAddress+firstX;
+            const auto front=vcltq_s32(vld1q_s32(depths),
+                vreinterpretq_s32_u32(vld1q_u32(DepthBuffer+first)));
+            // A hidden group cannot reach either the alpha or blend path
+            // with the lower layer disabled. Ties need the native edge test.
+            if (GPU3D.ColumnRunsEnabled() && !LowerLayerBufferSize && pixelState.TextureWrapFlags!=15)
+            {
+                const auto behind=vcgtq_s32(vld1q_s32(depths),
+                    vreinterpretq_s32_u32(vld1q_u32(DepthBuffer+first)));
+                if (vget_lane_u64(vreinterpret_u64_u32(vand_u32(
+                        vget_low_u32(behind),vget_high_u32(behind))),0)==~u64(0))
+                    continue;
+            }
+            // No scalar state is consumed until the four-wide loop finishes.
+            const auto f=vreinterpretq_s32_u32(vld1q_u32(factors));
+            const auto component=[&](unsigned i){
+                return vmlaq_n_s32(vdupq_n_s32(coefficients.Origin256[i]),
+                    f,coefficients.SignedDelta[i]);
+            };
+            // Coordinates are signed 12.4. For plain repeat, the low
+            // masked bits survive the combined arithmetic shift exactly.
+            uint32x4_t tex;
+            if (pixelState.TextureWrapFlags==3)
+            {
+                const auto s=vand_u16(vreinterpret_u16_s16(vshrn_n_s32(component(3),12)),
+                    vdup_n_u16(pixelState.TextureWidthMask));
+                const auto t=vand_u16(vreinterpret_u16_s16(vshrn_n_s32(component(4),12)),
+                    vdup_n_u16(pixelState.TextureHeightMask));
+                alignas(16) u32 offsets[4];
+                vst1q_u32(offsets,vmlal_n_u16(vmovl_u16(s),t,pixelState.TextureWidth));
+                tex=NDS4MiSTerGatherCachedTexels4(pixelState.TexturePixels,offsets);
+            }
+            else
+            {
+                s16 s[4],t[4];
+                vst1_s16(s,vshrn_n_s32(component(3),8));
+                vst1_s16(t,vshrn_n_s32(component(4),8));
+                tex=LookupCachedTexels4(pixelState,s,t);
+            }
+            // Modulation with polygon alpha 31 leaves texture alpha intact.
+            // These lanes can never contribute to either layer.
+            const auto pair=vorr_u32(vget_low_u32(tex),vget_high_u32(tex));
+            if (!(vget_lane_u32(vorr_u32(pair,vrev64_u32(pair)),0)&0xff000000u))
+                continue;
+            const auto channel=[&](unsigned i){
+                return vshrq_n_u32(vreinterpretq_u32_s32(vshrq_n_s32(component(i),8)),3);
+            };
+            const auto vertex=constantColor ? vdupq_n_u32(packedSpanColor) :
+                vorrq_u32(channel(0),vorrq_u32(vshlq_n_u32(channel(1),8),
+                                             vshlq_n_u32(channel(2),16)));
+            const auto colors=neutralColor ? NDS4MiSTerNeutralWhiteModulate4(tex) :
+                NDS4MiSTerModulateCachedOpaqueVector4(tex,vertex);
+            alignas(16) u32 rgba[4];
+            const auto opaque = vceqq_u32(vshrq_n_u32(colors,24),vdupq_n_u32(31));
+            const auto accepted = vandq_u32(front,opaque);
+            if (alphaRef < 31 && vget_lane_u64(vreinterpret_u64_u32(vand_u32(
+                vget_low_u32(accepted),vget_high_u32(accepted))),0)==~u64(0))
+            {
+                vst1q_u32(DepthBuffer+first,vreinterpretq_u32_s32(vld1q_s32(depths)));
+                vst1q_u32(ColorBuffer+first,colors);
+                vst1q_u32(AttrBuffer+first,vdupq_n_u32(polyattr));
+                continue;
+            }
+            // Preserve draw order and the original equal-depth and edge rules.
+            vst1q_u32(rgba,colors);
+            for (unsigned i=0;i<4;++i)
+            {
+                const u32 alpha=rgba[i]>>24;
+                u32 addr=first+i;
+                if (alpha<=alphaRef || !NDS4MiSTerSelectCachedDepthPixel(
+                        DepthBuffer,AttrBuffer,LowerLayerBufferSize,depths[i],addr))
+                    continue;
+                if (alpha==31)
+                {
+                    DepthBuffer[addr]=depths[i];
+                    ColorBuffer[addr]=rgba[i];
+                    AttrBuffer[addr]=polyattr;
+                }
+                else
+                {
+                    const u32 dstattr=AttrBuffer[addr];
+                    const s32 z=writeTranslucentDepth ? depths[i] : -1;
+                    PlotTranslucentPixel(addr,rgba[i],z,polyattr,0);
+                    if ((dstattr&0xf) && addr<LowerLayerBufferSize)
+                        PlotTranslucentPixel(addr+BufferSize,rgba[i],z,polyattr,0);
+                }
+            }
+            continue;
+        }
+
+        if constexpr (Corrected && !BatchWDepth)
         {
             static_assert(!BatchWDepth && OpaquePolygon && !Approximate);
             interpX.GetCorrectedFactors4(firstX, factors);
@@ -1928,6 +2190,12 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
 #ifdef NDS4MISTER_APPROX_FACTOR_TEST
                 ApproxFactorTestPixels.fetch_add(4, std::memory_order_relaxed);
 #endif
+            }
+            else if constexpr (Corrected)
+            {
+                // The integer correction recovers the native quotient for all four lanes.
+                interpX.GetCorrectedFactors4(firstX, factors);
+                interpX.SetPerspectiveBatchX(firstX + 3, factors[3]);
             }
             else
                 for (unsigned lane = 0; lane < 4; ++lane)
@@ -2064,7 +2332,12 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
     }
 
     if constexpr (Corrected)
-        if (firstX != initialX) interpX.FinishPerspectiveBatch();
+        if (firstX != initialX)
+        {
+            if constexpr (BatchWDepth && OpaquePolygon)
+                interpX.SetPerspectiveBatchX(firstX-1,factors[3]);
+            interpX.FinishPerspectiveBatch();
+        }
     if constexpr (Approximate)
         if (firstX != initialX)
             interpX.RestoreExactPerspectiveX(firstX - 1);
@@ -2107,11 +2380,32 @@ SoftRenderer3D::RenderCachedModulateInteriorSpan(
     {
         if (rp->PixelState.PolyAlpha == 31 && spanAttributes.IsPerspective())
         {
-            if (ApproximateFactors && !(EffectiveDispCnt & 16) && !AlternateRows &&
+            const auto& ps=rp->PixelState;
+            s32 s,t,dt;
+            u32 tint;
+            if (GPU3D.ColumnRunsEnabled() && endX-firstX>=192 && GPU3D.RenderAlphaRef<31 &&
+                ps.TextureHeight==128 && ((ps.TextureWrapFlags==15 && ps.TextureWidth==128) ||
+                (ps.TextureWrapFlags==3 && (ps.TextureWidth==64 || ps.TextureWidth==256))) &&
+                spanDepth.CanBatchPerspectiveDepth4() && interpX.UnitWSpan(firstX,endX) &&
+                spanAttributes.GetConstantColor(tint) &&
+                spanAttributes.ColumnStep(interpX.UnitWFactor(firstX),s,t,dt))
+            {
+                firstX=ps.TextureWrapFlags==15 ?
+                    DrawColumnRun<true>(rp,y,firstX,endX,interpX,spanDepth,tint,s,t,dt) :
+                    DrawColumnRun<false>(rp,y,firstX,endX,interpX,spanDepth,tint,s,t,dt);
+            }
+            else if (ApproximateFactors && !(EffectiveDispCnt & 16) && !AlternateRows &&
                 !Quarter && !Tiny && !rp->PolyData->IsShadow && !rp->PolyData->IsShadowMask &&
                 spanDepth.CanBatchPerspectiveDepth4() &&
                 interpX.CanBatchPerspectiveFactors(firstX, endX))
                 firstX = RenderCachedModulatePerspectiveInteriorBatch4<true, true, true>(
+                    rp, y, firstX, endX, interpX, spanDepth, spanAttributes);
+            else if ((GPU3D.VectorWDepthEnabled() ||
+                      (GPU3D.ColumnRunsEnabled() && !LowerLayerBufferSize &&
+                       !(EffectiveDispCnt & 16) && !AlternateRows && !Quarter && !Tiny)) &&
+                     firstX + 3 < endX && spanDepth.CanBatchPerspectiveDepth4() &&
+                     interpX.CanBatchPerspectiveFactors(firstX, endX))
+                firstX = RenderCachedModulatePerspectiveInteriorBatch4<true, true, false, true>(
                     rp, y, firstX, endX, interpX, spanDepth, spanAttributes);
             else if (spanDepth.CanBatchPerspectiveDepth4())
                 firstX = RenderCachedModulatePerspectiveInteriorBatch4<true>(
@@ -2599,8 +2893,73 @@ void SoftRenderer3D::RenderPolygonScanline(
         RenderFpgaPolygonScanline(rp,y,prevIsShadowMask,stencilBuffer,
             clipStartX,clipEndX,finalPassMinX,finalPassMaxX);
     else
+    {
+        if (rp->PixelState.VerticalPair)
+        {
+            if (y >= rp->NextEdgeY) AdvancePolygonEdges(rp, y);
+            if (rp->CurVL == 0 && rp->NextVL == 1 && rp->CurVR == 3 && rp->NextVR == 2 &&
+                rp->XL >= clipStartX && rp->XR == rp->XL + 2 && rp->XR <= clipEndX)
+            {
+                prevIsShadowMask = false;
+                const auto* p = rp->PolyData;
+                const auto& v = p->Vertices;
+                const u32 x = rp->XL;
+                const u32 address = FirstPixelOffset + y * ScanlineWidth + x;
+                const s32 depth = p->FinalZ[0];
+                const u32 flags = rp->PolyAttr |
+                    (y == p->YTop ? 4u : y == p->YBottom-1 ? 8u : 0u);
+                const auto plot = [&](u32 i, s16 s, s16 t, u32 side) {
+                    if (!DepthTest_LessThan_FrontFacing(DepthBuffer[i], depth, AttrBuffer[i])) return;
+                    const u32 color = RenderPixelCachedModulate(rp->PixelState, 0x3f3f3fu, s, t);
+                    const u32 alpha = color >> 24;
+                    if (alpha <= GPU3D.RenderAlphaRef) return;
+                    if (alpha == 31)
+                    {
+                        ColorBuffer[i] = color;
+                        DepthBuffer[i] = depth;
+                        AttrBuffer[i] = flags | side;
+                    }
+                    else PlotTranslucentPixel(i,color,(p->Attr & (1u << 11)) ? depth : -1,rp->PolyAttr,false);
+                };
+                const s32 leftT = 12 * (y - v[0]->FinalPosition[1]);
+                const s32 rightT = 12 * (y - v[3]->FinalPosition[1]);
+                const s32 s = v[0]->TexCoords[0];
+                plot(address,s,leftT,1);
+                plot(address+1,s+16,(leftT+rightT)/2,2);
+                finalPassMinX[y] = std::min<u16>(finalPassMinX[y],x);
+                finalPassMaxX[y] = std::max<u16>(finalPassMaxX[y],x+2);
+                rp->XL = rp->SlopeL.Step();
+                rp->XR = rp->SlopeR.Step();
+                return;
+            }
+        }
+        if (rp->TileFirstAlphaRow && !rp->PixelState.FlatRectangle &&
+            GPU3D.NarrowOverlaySpansEnabled() && y < rp->NextEdgeY)
+        {
+            const auto& v = rp->PolyData->Vertices;
+            const s16 t = rp->SlopeL.Interp.Interpolate(
+                v[rp->CurVL]->TexCoords[1], v[rp->NextVL]->TexCoords[1]);
+            const u32 line = (t >> 4) & rp->PixelState.TextureHeightMask;
+            if (rp->TileFirstAlphaRow[line] == 0)
+            {
+                // A zero-width vertical seam can cover one pixel. Preserve
+                // the bounds of the ordinary AA-off renderer, even at x=256.
+                const s32 start = std::max(0, rp->XL);
+                const s32 end = std::min(256, rp->XR + (rp->XL == rp->XR));
+                if (start < end)
+                {
+                    finalPassMinX[y] = std::min<u16>(finalPassMinX[y], start);
+                    finalPassMaxX[y] = std::max<u16>(finalPassMaxX[y], end);
+                }
+                prevIsShadowMask = false;
+                rp->XL = rp->SlopeL.Step();
+                rp->XR = rp->SlopeR.Step();
+                return;
+            }
+        }
         RenderPolygonScanlineImpl<false>(rp,y,prevIsShadowMask,stencilBuffer,
             clipStartX,clipEndX,finalPassMinX,finalPassMaxX);
+    }
 }
 
 template<bool EmitFpga>
@@ -2785,6 +3144,52 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
         }
     }
 
+    // A clipped row ending at the left pixel has no horizontal
+    // interpolation. Preserve repeated right-edge draws on narrow spans.
+    if constexpr (!EmitFpga)
+    {
+        if (GPU3D.ColumnRunsEnabled() && !LowerLayerBufferSize && !(EffectiveDispCnt&16) &&
+            l_filledge && l_edgelen>0 && xstart>=clipStartX && xstart<clipEndX &&
+            (l_edgelen==1 || xstart==xend || xstart+1==clipEndX) &&
+            (xend-r_edgelen<=xstart || xstart+1==clipEndX) &&
+            (!r_filledge || ((xend==xstart || xstart+1==clipEndX) &&
+                (xend-r_edgelen>=xstart || y==polygon->YTop || y==polygon->YBottom-1))) &&
+            !wireframe && polygon->WBuffer && wr>0 && wl>0 &&
+            rp->PixelState.CachedModulate && polyalpha==31 &&
+            !polygon->IsShadow && !polygon->IsShadowMask &&
+            fnDepthTest==DepthTest_LessThan_FrontFacing)
+        {
+            const u32 addr=FirstPixelOffset+y*ScanlineWidth+xstart;
+            if (DepthTest_LessThan_FrontFacing(DepthBuffer[addr],zl,AttrBuffer[addr]))
+            {
+                const s16 s=interp_start->Interpolate(vlcur->TexCoords[0],vlnext->TexCoords[0]);
+                const s16 t=interp_start->Interpolate(vlcur->TexCoords[1],vlnext->TexCoords[1]);
+                const u32 texel=LookupCachedTexel(rp->PixelState,s,t);
+                const u32 alpha=texel>>24;
+                if (alpha>GPU3D.RenderAlphaRef)
+                {
+                    const auto channel=[&](unsigned i) {
+                        return u32(interp_start->Interpolate(vlcur->FinalColor[i],vlnext->FinalColor[i]))>>3;
+                    };
+                    const u32 vertex=channel(0)|(channel(1)<<8)|(channel(2)<<16);
+                    const u32 color=NDS4MiSTerModulateCachedOpaquePixel(texel,vertex);
+                    if (alpha==31)
+                    {
+                        DepthBuffer[addr]=zl;
+                        AttrBuffer[addr]=polyattr|1u|(y==polygon->YTop?4u:y==polygon->YBottom-1?8u:0u);
+                        ColorBuffer[addr]=color;
+                    }
+                    else PlotTranslucentPixel(addr,color,(polygon->Attr&(1<<11))?zl:-1,polyattr,0);
+                }
+            }
+            finalPassMinX[y]=std::min<u16>(finalPassMinX[y],xstart);
+            finalPassMaxX[y]=std::max<u16>(finalPassMaxX[y],std::min(256,xend+1));
+            rp->XL=rp->SlopeL.Step();
+            rp->XR=rp->SlopeR.Step();
+            return;
+        }
+    }
+
     // interpolate attributes along Y
 
     s32 rl, gl, bl, rr, gr, br;
@@ -2810,6 +3215,140 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
     s32 sr = interp_end->Interpolate(vrcur->TexCoords[0], vrnext->TexCoords[0]);
     s32 tr = interp_end->Interpolate(vrcur->TexCoords[1], vrnext->TexCoords[1]);
 
+    // A full two-pixel linear span draws its left endpoint and midpoint.
+    // Skip the five recurrence setups, preserving signed floor rounding.
+    // Revisit a single overlapped edge exactly when the cached interior
+    // below resets x to the right edge at a nonterminal scanline.
+    if constexpr (!EmitFpga)
+    {
+        if (GPU3D.NarrowOverlaySpansEnabled() && u32(xend - xstart) <= 1 &&
+            xstart >= clipStartX && xend < clipEndX && l_edgelen == 1 && r_edgelen == 1 &&
+            l_filledge && r_filledge && !LowerLayerBufferSize && !(EffectiveDispCnt & 16u) &&
+            wl == wr && !(wl & 127) && zl == zr && !polygon->WBuffer &&
+            rp->PixelState.CachedModulate && rp->PixelState.ConstantVertexColor &&
+            !polygon->IsShadow && !polygon->IsShadowMask &&
+            fnDepthTest == DepthTest_LessThan_FrontFacing)
+        {
+            const u32 vertex = (u32(rl) >> 3) | ((u32(gl) >> 3) << 8) | ((u32(bl) >> 3) << 16);
+            const u32 ybits = y == polygon->YTop ? 4u : y == polygon->YBottom - 1 ? 8u : 0u;
+            const u32 row = FirstPixelOffset + y * ScanlineWidth;
+            const auto plot = [&](u32 addr, s16 s, s16 t, u32 side) {
+                if (!DepthTest_LessThan_FrontFacing(DepthBuffer[addr], zl, AttrBuffer[addr])) return;
+                const u32 color = RenderPixelCachedModulate(rp->PixelState, vertex, s, t);
+                const u32 alpha = color >> 24;
+                if (alpha <= GPU3D.RenderAlphaRef) return;
+                if (alpha == 31)
+                {
+                    ColorBuffer[addr] = color;
+                    DepthBuffer[addr] = zl;
+                    AttrBuffer[addr] = polyattr | ybits | side;
+                }
+                else
+                    PlotTranslucentPixel(addr, color, (polygon->Attr & (1u << 11)) ? zl : -1, polyattr, false);
+            };
+            plot(row + xstart, sl, tl, 1u);
+            if (xstart != xend)
+                plot(row + xend, (sl + sr) >> 1, (tl + tr) >> 1, 2u);
+            else if (!ybits)
+                plot(row + xstart, sl, tl, 2u);
+            finalPassMinX[y] = std::min<u16>(finalPassMinX[y], xstart);
+            finalPassMaxX[y] = std::max<u16>(finalPassMaxX[y], xend + 1);
+            rp->XL = rp->SlopeL.Step();
+            rp->XR = rp->SlopeR.Step();
+            return;
+        }
+    }
+
+    // Single-plane camera. Keep the capture active even though this 3D
+    // layer is black. Only replace the ordinary pixel loop on an exact
+    // full-width opaque row with an unobstructed depth buffer.
+    if constexpr (!EmitFpga)
+    {
+        if (fpga3d::prepareFieldWords && CurrentPolygonCount==1 &&
+            GPU3D.RenderNumPolygons==1 && FullFrameCompletion &&
+            !AlternateRows && !Quarter && !Tiny && !LowerLayerBufferSize &&
+            EffectiveDispCnt==9 && !wireframe && !polygon->IsShadow &&
+            !polygon->IsShadowMask && polygon->WBuffer && polyattr==0 &&
+            polyalpha==31 && GPU3D.RenderAlphaRef<31 &&
+            !rp->PixelState.TextureEnabled && rp->PixelState.BlendMode==0 &&
+            fnDepthTest==DepthTest_LessThan_FrontFacing &&
+            polygon->YTop==0 && polygon->YBottom==192 &&
+            clipStartX==0 && clipEndX==256 && xstart==0 && xend==255 &&
+            l_filledge && r_filledge && l_edgelen==1 && r_edgelen==1 &&
+            wl==0x4000 && wr==wl && zl==0x400000 && zr==zl &&
+            !(rl|gl|bl|rr|gr|br))
+        {
+            const u32 at=FirstPixelOffset+y*ScanlineWidth;
+            const u32 *z=DepthBuffer+at;
+            if (*std::min_element(z,z+256)>u32(zl))
+            {
+                const u32 edge=y==0?4u:y==191?8u:0u;
+                std::fill_n(ColorBuffer+at,256,0x1f000000u);
+                std::fill_n(DepthBuffer+at,256,u32(zl));
+                std::fill_n(AttrBuffer+at,256,edge);
+                AttrBuffer[at]|=1u;
+                AttrBuffer[at+255]|=2u;
+                finalPassMinX[y]=0;
+                finalPassMaxX[y]=256;
+                rp->XL=rp->SlopeL.Step();
+                rp->XR=rp->SlopeR.Step();
+                FieldFilledRows[y]=1;
+                return;
+            }
+        }
+    }
+
+    // A few pixels of fur can cost more to set up than to shade. On a
+    // short nonoverlapping W span evaluate each used coordinate directly.
+    if constexpr (!EmitFpga)
+    {
+        if (GPU3D.ColumnRunsEnabled() && u32(xend-xstart-1)<3 &&
+            !LowerLayerBufferSize && !(EffectiveDispCnt&16) && !ApproximateFactors &&
+            l_edgelen>=0 && r_edgelen>=0 && xstart+l_edgelen<=xend+1-r_edgelen &&
+            !wireframe && polygon->WBuffer && u32(wl-1)<65535 && u32(wr-1)<65535 &&
+            (wl!=wr || (wl&127)) && polyalpha==31 && (u32(zl)|u32(zr))<=0xffffffu &&
+            NDS4MiSTerUseCachedModulateInterior(0,rp->PixelState.CachedModulate,polyalpha,
+                polygon->IsShadow,polygon->IsShadowMask,fnDepthTest==DepthTest_LessThan_FrontFacing))
+        {
+            const s32 left=xstart+l_edgelen, right=xend+1-r_edgelen;
+            const s32 first=std::max(clipStartX,l_filledge?xstart:left);
+            const s32 end=std::min(clipEndX,r_filledge?xend+1:right);
+            const u32 row=FirstPixelOffset+y*ScanlineWidth;
+            const u32 tag=polyattr|(y==polygon->YTop?4u:y==polygon->YBottom-1?8u:0u);
+            for(s32 p=first;p<end;++p)
+            {
+                const u32 offset=p-xstart;
+                const u32 num=offset*wl;
+                const u32 factor=offset?NDS4MiSTerDivideU32Exact(num<<8,num+(xend+1-p)*wr):0;
+                const u32 addr=row+p;
+                const s32 depth=((u32(zl)<<8)+(u32(zr)-u32(zl))*factor)>>8;
+                if (!DepthTest_LessThan_FrontFacing(DepthBuffer[addr],depth,AttrBuffer[addr])) continue;
+                const auto value=[&](s32 a,s32 b) {return a+(((b-a)*s32(factor))>>8);};
+                const u32 texel=LookupCachedTexel(rp->PixelState,s16(value(sl,sr)),s16(value(tl,tr)));
+                const u32 alpha=texel>>24;
+                if (alpha<=GPU3D.RenderAlphaRef) continue;
+                const u32 rgb=(u32(value(rl,rr))>>3)|((u32(value(gl,gr))>>3)<<8)|((u32(value(bl,br))>>3)<<16);
+                const u32 color=NDS4MiSTerModulateCachedOpaquePixel(texel,rgb);
+                if (alpha==31)
+                {
+                    ColorBuffer[addr]=color;
+                    AttrBuffer[addr]=tag|(p<left?1u:p>=right?2u:0u);
+                    DepthBuffer[addr]=depth;
+                }
+                else PlotTranslucentPixel(addr,color,(polygon->Attr&(1<<11))?depth:-1,polyattr,0);
+            }
+            const int low=std::max(0,xstart), high=std::min(256,xend+1);
+            if (low<high)
+            {
+                finalPassMinX[y]=std::min<u16>(finalPassMinX[y],low);
+                finalPassMaxX[y]=std::max<u16>(finalPassMaxX[y],high);
+            }
+            rp->XL=rp->SlopeL.Step();
+            rp->XR=rp->SlopeR.Step();
+            return;
+        }
+    }
+
     if constexpr (EmitFpga)
     {
         const auto clampX = [](s32 x) { return std::clamp(x, 0, 256); };
@@ -2833,8 +3372,28 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
             NDS4MiSTerUseCachedModulateInterior(spanYEdge,rp->PixelState.CachedModulate,
                 polyalpha,polygon->IsShadow,polygon->IsShadowMask,
                 fnDepthTest==DepthTest_LessThan_FrontFacing);
-        if ((begin < finish || rewindRight) && FpgaFrame.valid)
+        // Coverage, both edge walks and the end-of-row range are preserved.
+        // The test only applies to uncached, modulated 8x8 textures whose
+        // entire live decode was checked at the start of this submission.
+        const auto& ps=rp->PixelState;
+        const bool empty=FpgaFrame.emptyFieldTexture && ps.TextureEnabled &&
+            ps.TexturePixels==FpgaFrame.emptyFieldTexture && ps.TextureWidth==8 &&
+            ps.TextureHeight==8 && ps.CachedModulate && ps.BlendMode==0 &&
+            !polygon->IsShadow && !polygon->IsShadowMask;
+        if (!empty && (begin < finish || rewindRight) && FpgaFrame.valid)
         {
+            // Preserve the original producer for revisits and all unsupported rows.
+            fpga3d::PackedCommand direct;
+            if (FieldCommandsActive && !rewindRight &&
+                FieldCommands[rp-PolygonList].encode(direct,begin,finish,xstart,xend+1-xstart,
+                    wl,wr,zl,zr,spanYEdge,l_edgecov,r_edgecov,leftEnd,std::max(leftEnd,interiorEnd),
+                    rl,gl,bl,sl,tl,rr,gr,br,sr,tr))
+            {
+                FpgaFrame.appendPacked(direct);
+                rp->XL=rp->SlopeL.Step();
+                rp->XR=rp->SlopeR.Step();
+                return;
+            }
             fpga3d::Span sp;
             sp.first=begin;sp.end=finish;sp.origin=xstart;sp.width=xend+1-xstart;
             sp.w0=wl;sp.w1=wr;sp.z0=zl;sp.z1=zr;
@@ -2933,7 +3492,8 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
     Interpolator<0> interpX(xstart, xend+1, wl, wr, polygon->WBuffer);
     Interpolator<0>::SpanDepthInterpolator spanDepth(interpX, zl, zr);
     Interpolator<0>::SpanInterpolator spanAttributes(
-        interpX, rl, rr, gl, gr, bl, br, sl, sr, tl, tr);
+        interpX, rl, rr, gl, gr, bl, br, sl, sr, tl, tr,
+        !EmitFpga && GPU3D.NarrowOverlaySpansEnabled());
     // Equal RGB endpoints make color invariant across this entire row,
     // including antialiased edges and the generic/shadow pixel paths. The
     // cached interior already skips these three interpolators; keep the
@@ -3019,6 +3579,117 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
 
     if (x < clipStartX) x = clipStartX;
     s32 xlimit;
+
+#if defined(__arm__) && defined(__ARM_NEON)
+    // In the single-layer W renderer the left, middle and right fragments
+    // share the same shading. Tag the opaque edge lanes as they are stored.
+    // Overlapping edges may need a second pass and stay on the scalar path.
+    if constexpr (!EmitFpga)
+    {
+        const s32 end=std::min(xend+1,clipEndX);
+        const s32 left=xstart+l_edgelen;
+        const s32 right=xend+1-r_edgelen;
+        if (GPU3D.VectorWDepthEnabled() && !ApproximateFactors &&
+            !(EffectiveDispCnt&16) && !LowerLayerBufferSize && !wireframe &&
+            l_filledge && r_filledge && left<=right && x+4<=end &&
+            wl>0 && wr>0 && polyalpha==31 && rp->PixelState.TextureWrapFlags==3 &&
+            NDS4MiSTerUseCachedModulateInterior(0,rp->PixelState.CachedModulate,polyalpha,
+                polygon->IsShadow,polygon->IsShadowMask,fnDepthTest==DepthTest_LessThan_FrontFacing) &&
+            spanDepth.CanBatchPerspectiveDepth4() && interpX.CanBatchPerspectiveFactors(x,end))
+        {
+            const auto drawRow=[&](s32 begin,s32 limit) __attribute__((noinline,target("arm"),optimize("no-unswitch-loops"))) {
+                const auto& pixelState=rp->PixelState;
+                const u32 alphaRef=GPU3D.RenderAlphaRef;
+                const bool writeTranslucentDepth=polygon->Attr & (1<<11);
+                const u32 rowAddress=FirstPixelOffset+y*ScanlineWidth;
+                u32 packedSpanColor=0;
+                const bool constantColor=spanAttributes.GetConstantColor(packedSpanColor);
+                const bool neutralColor=constantColor && packedSpanColor==0x003f3f3fu;
+                const auto coefficients=spanAttributes.PreparePerspectiveBatch();
+                const u32 rowAttr=polyattr|yedge;
+                alignas(16) u32 factors[4];
+                for (s32 cursor=begin; cursor<limit; cursor+=4)
+                {
+                    // Anchor a partial last group on the final pixel, but skip
+                    // every earlier lane so blending can never happen twice.
+                    const s32 firstX=std::min(cursor,limit-4);
+                    s32 depths[4];
+                    interpX.GetCorrectedFactors4(firstX,factors);
+                    const auto f=vreinterpretq_s32_u32(vld1q_u32(factors));
+                    const auto component=[&](unsigned i){
+                        return vmlaq_n_s32(vdupq_n_s32(coefficients.Origin256[i]),
+                            f,coefficients.SignedDelta[i]);
+                    };
+                    const auto s=vand_u16(vreinterpret_u16_s16(vshrn_n_s32(component(3),12)),
+                        vdup_n_u16(pixelState.TextureWidthMask));
+                    const auto t=vand_u16(vreinterpret_u16_s16(vshrn_n_s32(component(4),12)),
+                        vdup_n_u16(pixelState.TextureHeightMask));
+                    alignas(16) u32 offsets[4];
+                    vst1q_u32(offsets,vmlal_n_u16(vmovl_u16(s),t,pixelState.TextureWidth));
+                    const u32* pixels=pixelState.TexturePixels;
+                    const u32 a=pixels[offsets[0]], b=pixels[offsets[1]];
+                    const u32 c=pixels[offsets[2]], d=pixels[offsets[3]];
+                    if (!((a|b|c|d)>>24)) continue;
+                    const uint32x4_t tex={a,b,c,d};
+                    // With endpoints bounded to 24 bits and factors in [0,256],
+                    // the scaled depth fits uint32 even on a descending row.
+                    const auto weighted=vmlaq_n_u32(vdupq_n_u32(u32(zl)<<8),
+                        vreinterpretq_u32_s32(f),u32(zr)-u32(zl));
+                    vst1q_s32(depths,vreinterpretq_s32_u32(vshrq_n_u32(weighted,8)));
+                    const u32 first=rowAddress+firstX;
+                    const auto front=vcltq_s32(vld1q_s32(depths),
+                        vreinterpretq_s32_u32(vld1q_u32(DepthBuffer+first)));
+                    const auto channel=[&](unsigned i){
+                        return vshrq_n_u32(vreinterpretq_u32_s32(vshrq_n_s32(component(i),8)),3);
+                    };
+                    const auto vertex=constantColor ? vdupq_n_u32(packedSpanColor) :
+                        vorrq_u32(channel(0),vorrq_u32(vshlq_n_u32(channel(1),8),
+                                                     vshlq_n_u32(channel(2),16)));
+                    const auto colors=neutralColor ? NDS4MiSTerNeutralWhiteModulate4(tex) :
+                        NDS4MiSTerModulateCachedOpaqueVector4(tex,vertex);
+                    const auto opaque=vceqq_u32(vshrq_n_u32(colors,24),vdupq_n_u32(31));
+                    const auto accepted=vandq_u32(front,opaque);
+                    if (cursor==firstX && alphaRef < 31 && vget_lane_u64(vreinterpret_u64_u32(
+                        vand_u32(vget_low_u32(accepted),vget_high_u32(accepted))),0)==~u64(0))
+                    {
+                        auto attr=vdupq_n_u32(rowAttr);
+                        if (firstX<left || firstX+3>=right)
+                        {
+                            const int32x4_t lanes={0,1,2,3};
+                            const auto positions=vaddq_s32(vdupq_n_s32(firstX),lanes);
+                            attr=vorrq_u32(attr,vandq_u32(vcltq_s32(positions,vdupq_n_s32(left)),vdupq_n_u32(1)));
+                            attr=vorrq_u32(attr,vandq_u32(vcgeq_s32(positions,vdupq_n_s32(right)),vdupq_n_u32(2)));
+                        }
+                        vst1q_u32(DepthBuffer+first,vreinterpretq_u32_s32(vld1q_s32(depths)));
+                        vst1q_u32(ColorBuffer+first,colors);
+                        vst1q_u32(AttrBuffer+first,attr);
+                        continue;
+                    }
+                    alignas(16) u32 rgba[4];
+                    vst1q_u32(rgba,colors);
+                    for (s32 i=cursor-firstX;i<4;++i)
+                    {
+                        const u32 alpha=rgba[i]>>24;
+                        u32 addr=first+i;
+                        if (alpha<=alphaRef || !NDS4MiSTerSelectCachedDepthPixel(
+                                DepthBuffer,AttrBuffer,0,depths[i],addr)) continue;
+                        if (alpha==31)
+                        {
+                            DepthBuffer[addr]=depths[i];
+                            ColorBuffer[addr]=rgba[i];
+                            AttrBuffer[addr]=rowAttr|(firstX+i<left?1u:firstX+i>=right?2u:0u);
+                        }
+                        else PlotTranslucentPixel(addr,rgba[i],writeTranslucentDepth?depths[i]:-1,polyattr,0);
+                    }
+                }
+            };
+            drawRow(x,end);
+            rp->XL=rp->SlopeL.Step();
+            rp->XR=rp->SlopeR.Step();
+            return;
+        }
+    }
+#endif
 
     // Opaque untextured gradient rectangles are constant along each row.
     // Reuse the original Y interpolation and edge limits, but broadcast the
@@ -5087,9 +5758,21 @@ void SoftRenderer3D::RenderScanline(
             1u << (polygonIndex % 32);
     }
 
+    const bool splitOnly = polygonList == ParallelPolygonList.get() &&
+        GPU3D.ColumnRunsEnabled() && !UseSpriteTiles &&
+        ParallelRasterBandQueueFrame_.load(std::memory_order_relaxed);
+    int start = 0, end = 0;
+    if (splitOnly)
+    {
+        int band = 0;
+        while (band+1 < RasterBandCount && y >= RasterBandBoundaries[band+1]) ++band;
+        start = RasterBandBoundaries[band];
+        end = RasterBandBoundaries[band+1];
+    }
     const s32 lowerStart = ParallelRasterSplitLine_.load(std::memory_order_relaxed);
     const bool useOriginalBelow = polygonList == ParallelPolygonList.get() &&
-        lowerStart > 0 && UseSpriteRasterSpans &&
+        lowerStart > 0 &&
+        (UseSpriteRasterSpans || (GPU3D.VectorWDepthEnabled() && !UseSpriteTiles && !LowerLayerBufferSize)) &&
         !ParallelRasterBandQueueFrame_.load(std::memory_order_relaxed) &&
         !ParallelRasterXPartitionFrame_.load(std::memory_order_relaxed);
     for (int word = 0; word < ActivePolygonMaskWords; word++)
@@ -5098,7 +5781,9 @@ void SoftRenderer3D::RenderScanline(
         while (active)
         {
             const int polygonIndex = word * 32 + __builtin_ctz(active);
-            RendererPolygon* rp = useOriginalBelow && PolygonFirstScanline[polygonIndex] >= lowerStart ?
+            const bool contained = splitOnly && PolygonFirstScanline[polygonIndex] >= start &&
+                PolygonEndScanline[polygonIndex] <= end;
+            RendererPolygon* rp = (contained || (useOriginalBelow && PolygonFirstScanline[polygonIndex] >= lowerStart)) ?
                 &PolygonList[polygonIndex] : &polygonList[polygonIndex];
             Polygon* polygon = rp->PolyData;
 
@@ -5591,8 +6276,20 @@ void SoftRenderer3D::ClearBuffers(bool allowDeferredColor)
         // BackgroundSoftwareFrame commits this pass to software before FPGA
         // admission. Keep the saved dirty interval even if setup resets the
         // damage bounds. Each worker clears only the segment it will draw.
-        ClearAtRaster = BackgroundSoftwareFrame && BackgroundSpanFrame &&
-            GPU3D.IntegralTextureSpansEnabled() && GPU3D.DrawPositionReuseEnabled();
+        // NSMB's full-resolution software path draws each pixel in exactly
+        // one worker. Clear last frame's dirty span as the worker enters
+        // that row so the three planes stay in cache for depth and blending.
+        // An FPGA job needs its clear before command generation. Only use
+        // this path when the current admission policy excludes such a job.
+        const bool clearOwnedRows = GPU3D.NarrowOverlaySpansEnabled() &&
+            GPU3D.FixedWProjectionEnabled() && FullFrameCompletion &&
+            !AlternateRows && !Quarter && !Tiny && !BackgroundRowsPrepared &&
+            !(EffectiveDispCnt & ((1u << 4) | (1u << 5))) &&
+            !metadataAlreadyClear && (!fpga3d::available() ||
+                (fpga3d::adaptiveAdmission && FpgaAdmission.cooldown));
+        ClearAtRaster = clearOwnedRows ||
+            (BackgroundSoftwareFrame && BackgroundSpanFrame &&
+             GPU3D.IntegralTextureSpansEnabled() && GPU3D.DrawPositionReuseEnabled());
         if (ClearAtRaster)
         {
             RasterClearColor = color;
@@ -5817,6 +6514,129 @@ u64 SoftRenderer3D::RenderScanlineBand(
     u16* finalPassMinX, u16* finalPassMaxX)
 {
     const auto started = renderer3DProfileStarted(Parent.StageProfileEnabled);
+#if !NDS4MISTER_NATIVE_SHADOW_SINGLE_LAYER
+    // In a single-layer, non-stencil band, rows are independent. Walk the
+    // union of a few rows' active masks once in submission order. Every
+    // polygon still advances from top to bottom, and every pixel sees the
+    // original draw order. Edge marking and fog remain in the final pass.
+    const bool queued=ParallelRasterBandQueueFrame_.load(std::memory_order_relaxed);
+    // Plain Y splits have one owner per row. A polygon with one owner
+    // uses its original cursor. Only crossings need independent copies.
+    // NSMB can share the eight-row walk when there are no sprite runs
+    // or overlay dependencies. Keep split ownership and each row's exact
+    // submission order. The setup pass finalized the run lengths before
+    // starting either band, and only edge cursors advance during drawing.
+    const bool yBands=DualCoreRaster && !queued &&
+        !ParallelRasterXPartitionFrame_.load(std::memory_order_relaxed) &&
+        clipStartX==0 && clipEndX==256 && (firstLine!=0 || endLine!=VisibleScanlines);
+#if defined(__ARM_NEON)
+    const bool nsmbRows=yBands && UseSpriteRasterSpans && FullFrameCompletion &&
+        GPU3D.NarrowOverlaySpansEnabled() && GPU3D.FixedWProjectionEnabled() &&
+        !LowerLayerBufferSize && UseScanlinePolygonLists && !Quarter && !Tiny &&
+        !FrontOverlay && !SoftwareScheduleCulled && !(EffectiveDispCnt & 16u) &&
+        std::none_of(PolygonList, PolygonList+CurrentPolygonCount,
+            [](const RendererPolygon& p){ return p.PixelState.TileRunLength!=0; });
+#else
+    constexpr bool nsmbRows=false;
+#endif
+    const bool splitRows=yBands && (GPU3D.VectorWDepthEnabled() || nsmbRows);
+    if ((splitRows || (GPU3D.ColumnRunsEnabled() && queued)) &&
+        !LowerLayerBufferSize && UseScanlinePolygonLists &&
+        (nsmbRows || (!UseSpriteTiles && !UseSpriteRasterSpans)) &&
+        !AlternateRows && !FpgaEmitting &&
+        !BackgroundRowsPrepared && !BackgroundSpansActive && (nsmbRows || !ClearAtRaster))
+    {
+        int start=firstLine, end=endLine;
+        if (queued)
+        {
+            int band=0;
+            while (band+1 < RasterBandCount && firstLine>=RasterBandBoundaries[band+1]) ++band;
+            start=RasterBandBoundaries[band];
+            end=RasterBandBoundaries[band+1];
+            assert(firstLine>=start && endLine<=end);
+        }
+        const bool second=polygonList==ParallelPolygonList.get();
+        const int rows=splitRows ? 8 : 12;
+        for (int first=firstLine;first<endLine;first+=rows)
+        {
+            const int last=std::min(first+rows,endLine);
+            // A Y split gives each group to exactly one worker. Clear the
+            // previous image's dirty spans once, including rows that become
+            // empty. Preserve the saved bounds until the whole job finishes.
+            if (ClearAtRaster)
+                for (int y=first; y<last; ++y)
+                    ClearRasterRow(y,clipStartX,clipEndX);
+            const auto remove=[&](int a,int b) {
+                for (int i=ScanlineEndOffsets[a];i<ScanlineEndOffsets[b];++i)
+                {
+                    const int index=ScanlineEndPolygonIndices[i];
+                    activePolygonMask[index>>5]&=~(1u<<(index&31));
+                }
+            };
+            remove(first,first+1);
+            for (int i=ScanlineStartOffsets[first];i<ScanlineStartOffsets[last];++i)
+            {
+                const int index=ScanlineStartPolygonIndices[i];
+                activePolygonMask[index>>5]|=1u<<(index&31);
+            }
+            for (int word=0;word<ActivePolygonMaskWords;++word)
+            {
+                u32 bits=activePolygonMask[word];
+                if (bits && CancelRasterIfRequested())
+                    return Parent.StageProfileEnabled ? renderer3DProfileElapsedNs(started) : 0;
+                while (bits)
+                {
+                    const int index=32*word+__builtin_ctz(bits);
+                    bits&=bits-1;
+                    const int top=PolygonFirstScanline[index],bottom=PolygonEndScanline[index];
+                    RendererPolygon* rp=second && top>=start && bottom<=end ?
+                        &PolygonList[index] : &polygonList[index];
+                    const int stop=std::min(bottom,last);
+                    const int begin=std::max(top,first);
+#if defined(__ARM_NEON)
+                    // Only skip complete, non-wrapping bands. The setup proof
+                    // establishes two vertical edges and a unit texture step.
+                    const u32 base=rp->PixelState.OverlayRowBase;
+                    if (nsmbRows && base && stop-begin==8 && stop<=rp->NextEdgeY)
+                    {
+                        const u32 mask=rp->PixelState.TextureHeightMask;
+                        const u32 line=(base-1u+begin)&mask;
+                        if (line+7<=mask)
+                        {
+                            const u32* alpha=rp->TileFirstAlphaRow+line;
+                            const auto any=vorrq_u32(vld1q_u32(alpha),vld1q_u32(alpha+4));
+                            const auto both=vorr_u32(vget_low_u32(any),vget_high_u32(any));
+                            if (!(vget_lane_u32(both,0)|vget_lane_u32(both,1)))
+                            {
+                                // Match the scalar path even for a one-pixel seam.
+                                const s32 left=std::max(0,rp->XL);
+                                const s32 right=std::min(256,rp->XR+(rp->XL==rp->XR));
+                                if (left<right)
+                                {
+                                    auto* lo=finalPassMinX+begin;
+                                    auto* hi=finalPassMaxX+begin;
+                                    vst1q_u16(lo,vminq_u16(vld1q_u16(lo),vdupq_n_u16(left)));
+                                    vst1q_u16(hi,vmaxq_u16(vld1q_u16(hi),vdupq_n_u16(right)));
+                                }
+                                prevIsShadowMask=false;
+                                rp->SlopeL.AdvanceVerticalTo(stop);
+                                rp->SlopeR.AdvanceVerticalTo(stop);
+                                continue;
+                            }
+                        }
+                    }
+#endif
+                    for (int y=begin;y<stop;++y)
+                        RenderPolygonScanline(rp,y,prevIsShadowMask,stencilBuffer,
+                            clipStartX,clipEndX,finalPassMinX,finalPassMaxX);
+                }
+            }
+            // Leave precisely the mask of the final row for the next tile.
+            remove(first+1,last);
+        }
+        return Parent.StageProfileEnabled ? renderer3DProfileElapsedNs(started) : 0;
+    }
+#endif
     for (s32 y = firstLine; y < endLine; y++)
     {
         if (CancelRasterIfRequested()) break;
@@ -5901,8 +6721,14 @@ void SoftRenderer3D::RebaseRasterContext(
     if (UseScanlinePolygonLists)
         std::fill_n(activePolygonMask, ActivePolygonMaskWords, 0);
 
+    const bool splitOnly = UseScanlinePolygonLists && GPU3D.ColumnRunsEnabled() &&
+        !UseSpriteTiles && ParallelRasterBandQueueFrame_.load(std::memory_order_relaxed);
     for (int index = 0; index < CurrentPolygonCount; ++index)
     {
+        // RenderScanline inserts all new starts on this row. At a
+        // stolen job boundary rebuild only cursors crossing the cut.
+        if (splitOnly && (PolygonFirstScanline[index] >= firstLine ||
+                          PolygonEndScanline[index] <= firstLine)) continue;
         if (SoftwareScheduleCulled && PolygonFirstScanline[index] == PolygonEndScanline[index]) continue;
         RendererPolygon* rp = &polygonList[index];
         Polygon* polygon = rp->PolyData;
@@ -6054,10 +6880,36 @@ bool SoftRenderer3D::RasterBandQueueSafe(int npolys) const
 void SoftRenderer3D::PrepareParallelRasterBand(
     int npolys, s32 firstLine, bool preserveShadowState)
 {
+    // A polygon wholly contained in one queued band has only one
+    // owner, even when that job is stolen. Only crossings need two
+    // independent cursor sets. The start/end arrays are half-open.
+    const bool splitOnly = UseScanlinePolygonLists && GPU3D.ColumnRunsEnabled() &&
+        !UseSpriteTiles && ParallelRasterBandQueueFrame_.load(std::memory_order_relaxed);
     const bool copyVisibleRanges = UseScanlinePolygonLists && firstLine > 0 &&
-        !preserveShadowState && UseSpriteRasterSpans &&
+        !preserveShadowState &&
+        (UseSpriteRasterSpans || (GPU3D.VectorWDepthEnabled() && !UseSpriteTiles && !LowerLayerBufferSize)) &&
         !ParallelRasterBandQueueFrame_.load(std::memory_order_relaxed);
-    if (copyVisibleRanges)
+    if (splitOnly)
+    {
+        assert(firstLine == RasterBandBoundaries[1] && !preserveShadowState);
+        static_assert(RasterBandCount == 4);
+        const auto crosses = [&](int i) {
+            const int first = PolygonFirstScanline[i], end = PolygonEndScanline[i];
+            for (int j = 1; j < RasterBandCount; ++j)
+                if (first < RasterBandBoundaries[j] && end > RasterBandBoundaries[j])
+                    return true;
+            return false;
+        };
+        for (int i = 0; i < npolys; )
+        {
+            while (i < npolys && !crosses(i)) ++i;
+            const int begin = i;
+            while (i < npolys && crosses(i)) ++i;
+            if (i > begin)
+                std::copy_n(PolygonList + begin, i - begin, ParallelPolygonList.get() + begin);
+        }
+    }
+    else if (copyVisibleRanges)
     {
         // Both workers touch only polygons crossing the split. A polygon
         // starting in the lower band can keep its original prepared cursors.
@@ -6099,7 +6951,7 @@ void SoftRenderer3D::PrepareParallelRasterBand(
     for (int i = 0; i < npolys; i++)
     {
         if (SoftwareScheduleCulled && PolygonFirstScanline[i] == PolygonEndScanline[i]) continue;
-        if (copyVisibleRanges)
+        if (copyVisibleRanges || splitOnly)
         {
             if (PolygonEndScanline[i] <= firstLine || PolygonFirstScanline[i] > firstLine)
                 continue;
@@ -6292,7 +7144,41 @@ s32 SoftRenderer3D::ChooseParallelRasterSplitX(int npolys) const
 
 void SoftRenderer3D::PrepareFpgaSpanCache()
 {
+    FieldCommandsActive=fpga3d::prepareFieldWords && FpgaFrame.recyclePublished;
+    if (FieldCommandsActive)
+    {
+        for (int i=0;i<CurrentPolygonCount;++i)
+        {
+            FieldCommands[i]={};
+            const auto* rp=PolygonList+i;
+            const auto* polygon=rp->PolyData;
+            if (!polygon || !polygon->WBuffer) continue;
+            const u32 polyattr=rp->PolyAttr, polyalpha=rp->PixelState.PolyAlpha;
+            fpga3d::Span sp;
+            sp.flags=0u |
+                (polygon->WBuffer?fpga3d::WBuffer:0) |
+                (rp->DepthTest==DepthTest_LessThan_FrontFacing?fpga3d::Front:0) |
+                ((rp->PolyAttr&16)?fpga3d::Back:0) |
+                ((rp->DepthTest==DepthTest_Equal_Z || rp->DepthTest==DepthTest_Equal_W)?fpga3d::Equal:0);
+            sp.alphaRef=GPU3D.RenderAlphaRef;
+            sp.mode=polygon->IsShadow?3:rp->PixelState.BlendMode==2?4:(rp->PixelState.BlendMode&1)?1:0;
+            sp.polyAttr=polyattr;sp.polyAlpha=polyalpha;sp.depthWrite=(polygon->Attr&(1u<<11))!=0;
+            if(rp->PixelState.TextureEnabled)
+            {
+                sp.flags|=fpga3d::Textured;
+                auto binding=FpgaFrame.textureOffsets.find(rp->PixelState.TexturePixels);
+                if (binding==FpgaFrame.textureOffsets.end()) continue;
+                sp.texture=binding->second;
+                sp.shiftS=rp->PixelState.TextureWidthShift;
+                sp.shiftT=__builtin_ctz(static_cast<unsigned>(rp->PixelState.TextureHeight));
+                sp.wrap=rp->PixelState.TextureWrapFlags;
+            }
+            FieldCommands[i]=fpga3d::FieldWords::prepare(sp);
+        }
+    }
     FpgaSpanCacheHits=FpgaSpanCacheCommands=0;
+    if (GPU3D.DirectFieldCacheEnabled())
+        FpgaSpanCacheEnabled = CurrentPolygonCount <= 128;
     if (!FpgaSpanCacheEnabled) return;
     // Bound retained capacities as well as this frame's logical contents.
     // A changing workload cannot accumulate a large history per polygon slot.
@@ -6380,6 +7266,12 @@ void SoftRenderer3D::RenderFpgaPolygonScanline(
     RendererPolygon* rp,s32 y,bool& prevIsShadowMask,u8* stencilBuffer,
     s32 clipStartX,s32 clipEndX,u16* finalPassMinX,u16* finalPassMaxX)
 {
+    if (!FpgaSpanCacheEnabled)
+    {
+        RenderPolygonScanlineImpl<true>(rp,y,prevIsShadowMask,stencilBuffer,
+            clipStartX,clipEndX,finalPassMinX,finalPassMaxX);
+        return;
+    }
     FpgaPolygonSpans* c=FpgaSpanCacheEnabled?
         &FpgaSpanCache[rp-PolygonList]:nullptr;
     if (c && c->Hit)
@@ -6452,6 +7344,12 @@ bool SoftRenderer3D::TryFpgaFrame()
     if (!FullFrameCompletion || AlternateRows || Quarter || Tiny)
         return trace.finish(Outcome::NotFullFrame);
     if (!CurrentPolygonCount) return trace.finish(Outcome::Empty);
+    // A single-polygon camera can publish movement from the previous
+    // display capture. Let software finish the whole picture, including
+    // the normal clear, edge rules, capture, and publication.
+    if (fpga3d::prepareFieldWords && CurrentPolygonCount==1 &&
+        GPU3D.RenderNumPolygons==1 && !(EffectiveDispCnt&16u))
+        return trace.finish(Outcome::LightScene);
     const bool compactFrame=fpga3d::compactAvailable() &&
         CurrentPolygonCount>=128 && CurrentPolygonCount<=768;
     if (GPU3D.RowDepthRectanglesEnabled() && CurrentPolygonCount >= 128)
@@ -6584,7 +7482,12 @@ bool SoftRenderer3D::TryFpgaFrame()
         return trace.finish(Outcome::TextureTraffic);
     }
     if(preparedEligible && !preparedHit)
-        FpgaFrame.preparedTextures.remember(textureUses,FpgaFrame.textures,FpgaFrame.textureOffsets,sourceRevision);
+    {
+        const bool retain = fpga3d::retainPreparedBuffers && fpga3d::antliaIndexedTextures;
+        FpgaFrame.preparedTextures.remember(textureUses,FpgaFrame.textures,FpgaFrame.textureOffsets,sourceRevision,retain);
+        if (retain && FpgaFrame.preparedTextures.ready)
+            preparedBuffers.retainOnExit(FpgaFrame);
+    }
     FpgaFrame.uploadPreparedSet = fpga3d::antliaIndexedTextures && preparedEligible && FpgaFrame.preparedTextures.ready;
     trace.next(fpga3d::Stage::Emit);
     if(EffectiveDispCnt & (1u<<7))
@@ -6612,7 +7515,61 @@ bool SoftRenderer3D::TryFpgaFrame()
     }
     else
     {
-        FpgaFrame.startStream();
+        // The small field camera uses four decoded textures. The main
+        // camera can use F3DB only after checking its decoded tile and budget.
+        // Leave room for edge revisits. The normal capacity check and
+        // full software retry still protect all unexpected geometries.
+        bool fieldHash=false;
+        if (GPU3D.FieldHashEnabled() && !(EffectiveDispCnt & 16) &&
+            CurrentPolygonCount<=128 && FpgaFrame.textureOffsets.size()==4 &&
+            FpgaFrame.textures.size()==(76*1024/sizeof(u32)))
+        {
+            unsigned rows=0;
+            for(int i=0;i<CurrentPolygonCount && rows<=4000;++i)
+            {
+                const auto& p=*PolygonList[i].PolyData;
+                rows+=std::max(1,int(p.YBottom)-int(p.YTop));
+            }
+            fieldHash=rows<=4000;
+        }
+        else if (GPU3D.FieldHashEnabled() && GPU3D.DirectFieldCacheEnabled() &&
+                 !(EffectiveDispCnt&16) && CurrentPolygonCount>128 &&
+                 CurrentPolygonCount<=280 && fpga3d::segmentedAvailable() &&
+                 ((FpgaFrame.textureOffsets.size()==12 && FpgaFrame.textures.size()==104576/4) ||
+                  (FpgaFrame.textureOffsets.size()==13 && FpgaFrame.textures.size()==106624/4)))
+        {
+            // Test the complete live 8x8 tile once. Never infer opacity from
+            // an address, an earlier frame or a matching set of texture sizes.
+            const u32* clearTile=nullptr;
+            unsigned rows=0,removed=0;
+            for(int i=0;i<CurrentPolygonCount;++i)
+            {
+                const auto& rp=PolygonList[i];
+                const auto& p=*rp.PolyData;
+                const auto& ps=rp.PixelState;
+                const unsigned count=std::max(1,int(p.YBottom)-int(p.YTop));
+                rows+=count;
+                if (!ps.TextureEnabled || !ps.CachedModulate || ps.BlendMode!=0 ||
+                    ps.TextureWidth!=8 || ps.TextureHeight!=8 || !ps.TexturePixels ||
+                    p.IsShadow || p.IsShadowMask) continue;
+                if (!clearTile)
+                {
+                    u32 alpha=0;
+                    for(unsigned j=0;j<64;++j) alpha|=ps.TexturePixels[j];
+                    if (alpha>>24) break;
+                    clearTile=ps.TexturePixels;
+                }
+                if (ps.TexturePixels==clearTile) removed+=count;
+            }
+            // Nominal height is an admission estimate only. The producer
+            // enforces the actual bound on every append, including revisits.
+            if (clearTile && removed>=96 && rows-removed+384+FpgaFrame.commands.size()<=fpga3d::MaxCommands)
+            {
+                FpgaFrame.emptyFieldTexture=clearTile;
+                fieldHash=true;
+            }
+        }
+        FpgaFrame.startStream(fieldHash);
         PrepareFpgaSpanCache();
         for(int y=0;y<192 && FpgaFrame.valid && !FpgaFrame.transportError;y++)
         {
@@ -6628,6 +7585,7 @@ bool SoftRenderer3D::TryFpgaFrame()
             FpgaFrame.publish();
         }
     }
+    FieldCommandsActive=false;
     FpgaEmitting=false;
     trace.next(fpga3d::Stage::Submit);
     if(compactFrame?FpgaFrame.submitCompact(FpgaCompact.words,ColorBuffer+FirstPixelOffset,ScanlineWidth):
@@ -6689,7 +7647,10 @@ void SoftRenderer3D::RenderPolygonsDualCore(
     // Other games retain the established four-band policy and hysteresis.
     const bool castlevaniaProfile = UseSpriteRasterSpans;
     RasterBalance.SetCastlevaniaProfile(castlevaniaProfile);
-    const bool queuedRaster = RasterBandQueue && !castlevaniaProfile;
+    // The Infinite Space W-depth profile favors two contiguous bands.
+    // Keep per-frame completion feedback and the regular shadow fallbacks.
+    const bool queuedRaster = RasterBandQueue && !castlevaniaProfile &&
+        !GPU3D.VectorWDepthEnabled();
     const bool bandQueueHeavy = queuedRaster &&
         (RasterBandQueueTestDelayWorker ||
          polygonsPrepared > RasterBandPolygonThreshold);
@@ -7268,8 +8229,22 @@ void SoftRenderer3D::FinishBackgroundRows() noexcept
     BackgroundCachedRows += BackgroundSpanFrame ? BackgroundSpans->hitRows : BackgroundRows->hitRows;
 }
 
+// In the kennel only engine A consumes 3D. Full master brightness
+// saturates all its RGB channels even if B is already showing the roster.
+// Without capture or line lookahead the consumer checks this again at
+// composition, against the actual registers of the row being displayed.
+bool SoftRenderer3D::DisplayHides3D() const noexcept
+{
+    return GPU3D.ColumnRunsEnabled() && FullFrameCompletion &&
+        Parent.PackedOutput && !Parent.LineCache && GPU.ScreensEnabled &&
+        !GPU.ScreenSwap && GPU.MasterBrightnessA == 0x4010u &&
+        GPU.GPU2D_A.DispCnt == 0x211118u && GPU.GPU2D_B.DispCnt == 0x211410u &&
+        !GPU.CaptureEnable && GPU.CaptureCnt == 0x370010u;
+}
+
 void SoftRenderer3D::RenderFrame()
 {
+    DeferredWhiteRaster = false;
     // A policy transition changes each cached layer's metadata stride.
     // Discard the previous layout before any new lookup or worker starts.
     const bool trackOpacity = GPU3D.TextureOpacityEnabled() || GPU3D.VisibleTileSchedulingEnabled() ||
@@ -7384,6 +8359,16 @@ void SoftRenderer3D::RenderFrame()
 
     if (RenderThreadRunning.load(std::memory_order_relaxed))
     {
+        // Geometry and texture latches above run normally. No worker
+        // or completion token exists for a fully hidden job. A subsequent
+        // submission must not reuse an image that was never rendered.
+        if (!FrameIdentical && DisplayHides3D())
+        {
+            DeferredWhiteRaster = true;
+            RenderForceNextFrame.store(true, std::memory_order_relaxed);
+            RenderFrameFinished = true;
+            return;
+        }
         // "Render thread, you're up! Get moving."
         Platform::Semaphore_Post(Sema_RenderStart);
     }
@@ -7563,6 +8548,20 @@ void SoftRenderer3D::ParallelRasterThreadFunc()
 
 u32* SoftRenderer3D::GetLine(int line)
 {
+    if (DeferredWhiteRaster && !GPU3D.AbortFrame)
+    {
+        if (DisplayHides3D())
+        {
+            // Do not let any previous frame's color enter a composition cache.
+            memset(ScrolledLine, 0, sizeof(ScrolledLine));
+            return ScrolledLine;
+        }
+        // A reveal or capture needs this very frame. Dispatch it once and
+        // consume the ordinary completion token in the usual path below.
+        DeferredWhiteRaster = false;
+        RenderFrameFinished = false;
+        Platform::Semaphore_Post(Sema_RenderStart);
+    }
     if (GPU3D.AbortFrame)
     {
         // TODO this isn't accurate

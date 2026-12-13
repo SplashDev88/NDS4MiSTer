@@ -78,14 +78,98 @@ void SoftRenderer2D::Reset()
 {
     StandardPaletteValid = StandardPaletteChecked = false;
     if (TableCache) TableCache->Invalidate();
+    if (ExtendedPalette) ExtendedPalette->ValidPalettes = 0;
+    if (TiledRows) TiledRows->Reset();
     if (SpriteCache) SpriteCache->Invalidate();
     if (SpriteSetup) SpriteSetup->Valid = false;
     memset(BGOBJLine, 0, sizeof(BGOBJLine));
+    LastWindow.Valid = false;
     memset(WindowMask, 0, sizeof(WindowMask));
     memset(OBJLine, 0, sizeof(OBJLine));
     memset(OBJWindow, 0, sizeof(OBJWindow));
 
     NumSprites = 0;
+}
+
+// BLDCNT 3B45 and weights 10/5. Each channel of 2*A+B fits in one byte.
+// Red and blue then have 16 bits each for the product, bias and shift.
+void SoftRenderer2D::CompositeQuestLayerLine(u32* dst) const
+{
+#if defined(__ARM_NEON)
+    // BLDCNT 3B45. A full-weight bitmap OBJ over a backdrop reduces
+    // to its RGB6 channels with the normal blended metadata. Opaque
+    // BG0 and ordinary non-first targets keep their original words.
+    const u32 flags = BGOBJLine[0] >> 24;
+    const bool copy = !(flags & 0xc5u) || (flags & 0xdfu) == 0x5fu;
+    const bool bitmap = flags == 0xd0u && (BGOBJLine[256] & 0x20000000u);
+    if (copy || bitmap)
+    {
+        // Prove the entire row first. Mixed rows retain scalar handling.
+        const uint32x4_t top = vdupq_n_u32(flags << 24);
+        uint32x4_t diffs = vdupq_n_u32(0);
+        uint32x4_t below = vdupq_n_u32(~0u);
+        if (bitmap)
+        {
+            for (unsigned x=0; x<256; x+=4)
+            {
+                diffs = vorrq_u32(diffs, veorq_u32(top, vld1q_u32(BGOBJLine+x)));
+                below = vandq_u32(below, vld1q_u32(BGOBJLine+256+x));
+            }
+            diffs = vorrq_u32(diffs, vbicq_u32(vdupq_n_u32(0x20000000u), below));
+        }
+        else
+        {
+            for (unsigned x=0; x<256; x+=4)
+                diffs = vorrq_u32(diffs, veorq_u32(top, vld1q_u32(BGOBJLine+x)));
+        }
+        const auto halves = vorr_u32(vget_low_u32(diffs), vget_high_u32(diffs));
+        if (((vget_lane_u32(halves,0) | vget_lane_u32(halves,1)) >> 24) == 0)
+        {
+            if (bitmap)
+            {
+                const auto rgb = vdupq_n_u32(0x003f3f3fu);
+                const auto meta = vdupq_n_u32(0xff000000u);
+                for (unsigned x=0; x<256; x+=4)
+                    vst1q_u32(dst+x, vorrq_u32(meta, vandq_u32(rgb,vld1q_u32(BGOBJLine+x))));
+            }
+            else
+                std::memcpy(dst, BGOBJLine, 256*sizeof(u32));
+            return;
+        }
+    }
+#endif
+    for (int x=0; x<256; ++x)
+    {
+        const u32 a=BGOBJLine[x], flag=a>>24;
+        if ((flag&0xc5)==0 || (flag&0xdf)==0x5f) {
+            dst[x]=a;
+            continue;
+        }
+        const u32 b=BGOBJLine[x+256];
+        if (!(b&0xfb000000u)) {
+            dst[x]=a;
+            continue;
+        }
+        if ((flag&0xc0)==0xc0) {
+            dst[x]=ColorBlend4(a,b,flag&31,16u-(flag&31));
+            continue;
+        }
+        if (flag&0x40) {
+            const u32 k=1+(flag&31);
+            const u32 rb=(a&0x3f003fu)*k+(b&0x3f003fu)*(32-k);
+            const u32 g=(a&0x3f00u)*k+(b&0x3f00u)*(32-k);
+            dst[x]=0xff000000u|(((rb+0x100010u)>>5)&0x3f003fu)|(((g+0x1000u)>>5)&0x3f00u);
+            continue;
+        }
+        if (!(flag&0x80) && !(WindowMask[x]&0x20)) {
+            dst[x]=a;
+            continue;
+        }
+        const u32 mix=2*(a&0x3f3f3fu)+(b&0x3f3f3fu);
+        const u32 rb=((mix&0xff00ffu)*5+0x80008u)>>4;
+        const u32 g=((mix&0xff00u)*5+0x800u)>>4;
+        dst[x]=0xff000000u|(rb&0x3f003fu)|(g&0x3f00u);
+    }
 }
 
 u32 SoftRenderer2D::ColorComposite(int i, u32 val1, u32 val2) const
@@ -215,12 +299,17 @@ void SoftRenderer2D::PrepareScanline()
     if (GPU2D.Num == 0)
     {
         auto bgDirty = GPU.VRAMDirty_ABG.DeriveState(GPU.VRAMMap_ABG, GPU);
+        if (TiledRows)
+            for (auto it = bgDirty.Begin(); it != bgDirty.End(); it++)
+                TiledRows->BeforePage(GPU, *it * VRAMDirtyGranularity);
         const bool bgChanged = GPU.MakeVRAMFlat_ABGCoherent(bgDirty);
         auto bgExtPalDirty = GPU.VRAMDirty_ABGExtPal.DeriveState(GPU.VRAMMap_ABGExtPal, GPU);
         GPU.MakeVRAMFlat_ABGExtPalCoherent(bgExtPalDirty);
+        if (TiledRows && bgExtPalDirty.Data[0]) TiledRows->Reset();
         // One dirty block is precisely one 256-color extended palette.
         static_assert(VRAMDirtyGranularity == 256 * sizeof(u16));
         if (TableCache) TableCache->BackgroundWrites(bgChanged, bgExtPalDirty.Data[0]);
+        if (ExtendedPalette) ExtendedPalette->ValidPalettes &= ~bgExtPalDirty.Data[0];
         auto objExtPalDirty = GPU.VRAMDirty_AOBJExtPal.DeriveState(&GPU.VRAMMap_AOBJExtPal, GPU);
         GPU.MakeVRAMFlat_AOBJExtPalCoherent(objExtPalDirty);
     }
@@ -233,18 +322,78 @@ void SoftRenderer2D::PrepareScanline()
         // One dirty block is precisely one 256-color extended palette.
         static_assert(VRAMDirtyGranularity == 256 * sizeof(u16));
         if (TableCache) TableCache->BackgroundWrites(bgChanged, bgExtPalDirty.Data[0]);
+        if (ExtendedPalette) ExtendedPalette->ValidPalettes &= ~bgExtPalDirty.Data[0];
         auto objExtPalDirty = GPU.VRAMDirty_BOBJExtPal.DeriveState(&GPU.VRAMMap_BOBJExtPal, GPU);
         GPU.MakeVRAMFlat_BOBJExtPalCoherent(objExtPalDirty);
     }
 }
 
+void SoftRenderer2D::PrepareWindowMask()
+{
+    const u32 enabled = GPU2D.DispCnt & 0xE000;
+    // The cabin enables all windows with both horizontal spans empty
+    // at X=0. At equal coordinates the end test wins, so both horizontal
+    // latches clear before pixel zero. The vertical latches survive.
+    if (enabled == 0xe000 && GPU.GPU3D.CabinObjectMaskEnabled() &&
+        !(GPU2D.Win0Coords[0] | GPU2D.Win0Coords[1] |
+          GPU2D.Win1Coords[0] | GPU2D.Win1Coords[1]))
+    {
+        LastWindow.Valid = false;
+        GPU2D.Win0Active &= ~2u;
+        GPU2D.Win1Active &= ~2u;
+#if defined(__ARM_NEON)
+        const auto outside = vdupq_n_u8(GPU2D.WinCnt[2]);
+        const auto inside = vdupq_n_u8(GPU2D.WinCnt[3]);
+        for (unsigned i = 0; i < 256; i += 16)
+        {
+            const auto empty = vceqq_u8(vld1q_u8(OBJWindow+i), vdupq_n_u8(0));
+            vst1q_u8(WindowMask+i, vbslq_u8(empty, outside, inside));
+        }
+#else
+        for (unsigned i = 0; i < 256; ++i)
+            WindowMask[i] = GPU2D.WinCnt[OBJWindow[i] ? 3 : 2];
+#endif
+        return;
+    }
+    if (!enabled || !GPU.GPU3D.WindowRowReuseEnabled())
+    {
+        LastWindow.Valid = false;
+        if (enabled)
+            GPU2D.CalculateWindowMask(WindowMask, OBJWindow);
+        else
+            memset(WindowMask, 0xFF, sizeof(WindowMask));
+        return;
+    }
+
+    // Only these registers, incoming flags and (optionally) OBJ coverage
+    // affect the mask. Each engine retains its own previous line in place.
+    const u8 key[] = {
+        static_cast<u8>(enabled >> 13), GPU2D.Win0Active, GPU2D.Win1Active, 0,
+        GPU2D.Win0Coords[0], GPU2D.Win0Coords[1], GPU2D.Win1Coords[0], GPU2D.Win1Coords[1],
+        GPU2D.WinCnt[0], GPU2D.WinCnt[1], GPU2D.WinCnt[2], GPU2D.WinCnt[3]
+    };
+    static_assert(sizeof(key) == sizeof(LastWindow.Key));
+    const bool objects = enabled & (1u << 15);
+    if (LastWindow.Valid && !std::memcmp(LastWindow.Key, key, sizeof(key)) &&
+        (!objects || !std::memcmp(LastWindow.Objects, OBJWindow, sizeof(OBJWindow))))
+    {
+        GPU2D.Win0Active = LastWindow.End0;
+        GPU2D.Win1Active = LastWindow.End1;
+        return;
+    }
+
+    GPU2D.CalculateWindowMask(WindowMask, OBJWindow);
+    std::memcpy(LastWindow.Key, key, sizeof(key));
+    if (objects) std::memcpy(LastWindow.Objects, OBJWindow, sizeof(OBJWindow));
+    LastWindow.End0 = GPU2D.Win0Active;
+    LastWindow.End1 = GPU2D.Win1Active;
+    LastWindow.Valid = true;
+}
+
 void SoftRenderer2D::AdvanceLineCacheState()
 {
     PrepareScanline();
-    if (GPU2D.DispCnt & 0xE000)
-        GPU2D.CalculateWindowMask(WindowMask, OBJWindow);
-    else
-        memset(WindowMask, 0xFF, sizeof(WindowMask));
+    PrepareWindowMask();
     ApplySpriteMosaicX();
     CurBGXMosaicTable = MosaicTable[GPU2D.BGMosaicSize[0]].data();
 }
@@ -551,6 +700,137 @@ void SoftRenderer2D::DrawAboveOpaque3D(u32 line)
     }
 }
 
+void SoftRenderer2D::TiledBackgroundRows::BeforePage(melonDS::GPU& gpu, u32 address)
+{
+    // Called immediately before the flat copy. A single bank maps directly.
+    // For an unmapped or combined page invalidate all of its readers.
+    const u8* src = gpu.GetUniqueBankPtr(gpu.VRAMMap_ABG[address >> 14], address);
+    for (unsigned i = 0; i < VRAMDirtyGranularity; i += 64)
+    {
+        auto& lines = Readers[(address + i) >> 6];
+        const bool base = BaseReaders[(address + i) >> 6] == BaseEpoch;
+        if (!base && !(lines[0] | lines[1] | lines[2] | lines[3] | lines[4] | lines[5])) continue;
+        if (src && std::memcmp(src + i, gpu.VRAMFlat_ABG + address + i, 64) == 0) continue;
+        if (base) ++BaseEpoch;
+        for (unsigned k = 0; k < 6; ++k)
+        {
+            Valid[k] &= ~lines[k];
+            Seen[k] &= ~lines[k];
+            lines[k] = 0;
+        }
+    }
+}
+
+// The camera and the foreground can scroll at different rates. Keep each
+// fully opaque BG1 strip in tile-map coordinates. Only newly exposed tiles
+// require palette conversion. Do not touch either plane until all pass.
+bool SoftRenderer2D::DrawScrollingBase(u32 line)
+{
+    const auto& e = GPU2D;
+    const u32 cnt = e.BGCnt[1];
+    if ((cnt & 0xc000u) != 0xc000u) return false;
+    auto& cache = *TiledRows;
+    auto& row = cache.Base[line];
+    const u32 x = e.BGXPos[1] & 511;
+    const u32 y = (e.BGYPos[1] + line) & 511;
+    if (row.Epoch != cache.BaseEpoch || row.Display != e.DispCnt ||
+        row.Control != cnt || row.Y != y)
+    {
+        row.Ready = 0;
+        row.Epoch = cache.BaseEpoch;
+        row.Display = e.DispCnt;
+        row.Control = cnt;
+        row.Y = y;
+    }
+    const unsigned first = x >> 3;
+    const u64 span = (x & 7) ? 0x1ffffffffULL : 0xffffffffULL;
+    u64 need = ((span << first) | (span >> ((64 - first) & 63))) & ~row.Ready;
+    if (need)
+    {
+        const u32 tiles = ((e.DispCnt & 0x07000000) >> 8) + ((cnt & 0x003c) << 12);
+        const u32 map = ((e.DispCnt & 0x38000000) >> 11) + ((cnt & 0x1f00) << 3)
+            + ((y & 0x1f8) << 3) + ((y & 0x100) << 3);
+        const u8* mem = GPU.VRAMFlat_ABG;
+        while (need)
+        {
+            const unsigned col = __builtin_ctzll(need);
+            need &= need - 1;
+            const u32 address = (map + ((col & 32) << 6) + ((col & 31) << 1)) & 0x7ffff;
+            u16 tile;
+            std::memcpy(&tile, mem + address, sizeof(tile));
+            const unsigned ty = (y & 7) ^ ((tile & 0x800) ? 7 : 0);
+            const u32 offset = (tiles + ((tile & 1023) << 6) + (ty << 3)) & 0x7ffff;
+            u64 indices;
+            std::memcpy(&indices, mem + offset, sizeof(indices));
+            if ((indices - 0x0101010101010101ULL) & ~indices & 0x8080808080808080ULL)
+                return false;
+            if (tile & 0x400) indices = __builtin_bswap64(indices);
+            const auto* palette = GetTextPalette((cnt & 0x2000) ? 3 : 1, tile >> 12);
+            #pragma GCC unroll 8
+            for (unsigned j = 0; j < 8; ++j)
+                row.Pixels[col * 8 + j] = palette[u8(indices >> (j * 8))] | 0x02000000u;
+            cache.BaseReaders[address >> 6] = cache.BaseEpoch;
+            cache.BaseReaders[offset >> 6] = cache.BaseEpoch;
+            row.Ready |= u64(1) << col;
+        }
+    }
+    const u32 backdrop = BGOBJLine[0];
+    const unsigned count = std::min(256u, 512u - x);
+    std::memcpy(BGOBJLine, row.Pixels + x, count * sizeof(u32));
+    if (count < 256) std::memcpy(BGOBJLine + count, row.Pixels, (256-count)*sizeof(u32));
+    std::fill_n(BGOBJLine + 256, 256, backdrop);
+    return true;
+}
+
+bool SoftRenderer2D::DrawTiledBackgroundRows(u32 line)
+{
+    const auto& e = GPU2D;
+    const auto* bg = e.BGCnt;
+    const bool objects = (e.LayerEnable & 16) && NumSprites;
+    if (line >= 192 || (e.DispCnt & 0x4000E00Fu) != 0x4000000Du ||
+        (e.LayerEnable & 15) != 15 || (bg[0] & 3) ||
+        (bg[1] & 0xc3) != 0x83 || (bg[2] & 0xc3) != 1 || (bg[3] & 0xc3) != 2 ||
+        e.BGRotA[0] != 256 || e.BGRotA[1] != 256 || e.BGRotC[0] || e.BGRotC[1] ||
+        !AffineTileCache || !StandardPaletteCache || !ExtendedPalette ||
+        (objects && (!SpritePriorityIndex || SpritePriorityCount[2] || SpritePriorityCount[3])))
+        return false;
+
+    auto& rows = *TiledRows;
+    auto& slot = rows.Rows[line];
+    const TiledBackgroundRows::Key state {
+        e.DispCnt, BGOBJLine[0], e.BGXRefInternal[0], e.BGYRefInternal[0],
+        e.BGXRefInternal[1], e.BGYRefInternal[1],
+        bg[1], bg[2], bg[3], e.BGXPos[1], e.BGYPos[1], 0
+    };
+    const u32 bit = 1u << (line & 31);
+    auto& valid = rows.Valid[line >> 5];
+    auto& seen = rows.Seen[line >> 5];
+    // Skip storage and dependency tracking for continuously scrolling rows.
+    if (!(seen & bit) || std::memcmp(&slot.State, &state, sizeof(state)))
+    {
+        valid &= ~bit;
+        seen |= bit;
+        slot.State = state;
+        if (!DrawScrollingBase(line)) return false;
+        DrawBG_ExtendedImpl<false, true>(line, 3);
+        DrawBG_ExtendedImpl<false, true>(line, 2);
+    }
+    else if (valid & bit)
+        std::memcpy(BGOBJLine, slot.Layers, sizeof(slot.Layers));
+    else
+    {
+        DrawBG_TextImpl<false, true, true>(line, 1);
+        DrawBG_ExtendedImpl<false, true, true>(line, 3);
+        DrawBG_ExtendedImpl<false, true, true>(line, 2);
+        std::memcpy(slot.Layers, BGOBJLine, sizeof(slot.Layers));
+        valid |= bit;
+    }
+    if (objects) InterleaveSprites(1);
+    DrawBG_3D();
+    if (objects) InterleaveSprites(0);
+    return true;
+}
+
 void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
 {
     const bool seedEnabled = Opaque3DSeed < 0 ?
@@ -582,10 +862,7 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
 
     }
 
-    if (GPU2D.DispCnt & 0xE000)
-        GPU2D.CalculateWindowMask(WindowMask, OBJWindow);
-    else
-        memset(WindowMask, 0xFF, 256);
+    PrepareWindowMask();
 
     ApplySpriteMosaicX();
     CurBGXMosaicTable = MosaicTable[GPU2D.BGMosaicSize[0]].data();
@@ -612,7 +889,10 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
         case 2: DrawScanlineBGMode<2>(line); break;
         case 3: DrawScanlineBGMode<3>(line); break;
         case 4: DrawScanlineBGMode<4>(line); break;
-        case 5: DrawScanlineBGMode<5>(line); break;
+        case 5:
+            if (!TiledRows || !DrawTiledBackgroundRows(line))
+                DrawScanlineBGMode<5>(line);
+            break;
         case 6: DrawScanlineBGMode6(line); break;
         case 7: DrawScanlineBGMode7(line); break;
     }
@@ -637,6 +917,13 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
         NDS4MiSTer::CompositeLineBypassEnabled() && !GPU.CaptureEnable &&
         displayMode == 1 && ((masterBrightness >> 14) & 0x3) == 0;
     bool compositeMixed = false;
+    // In the Observatory BG2 and BG3 stay selected for alpha blending
+    // after both layers have been hidden. BG3 is the only second target,
+    // even for forced OBJ and 3D blending. Keep every top pixel and flag.
+    if (GPU2D.BlendCnt == 0x0844 && !(GPU2D.LayerEnable & 0x0c) &&
+        GPU.GPU3D.InactiveBlendEnabled())
+        compositePassthrough = true;
+
 
     // ColorComposite() can only change an ordinary top pixel when a normal
     // color effect is selected for at least one first target.  Semi-transparent
@@ -695,6 +982,13 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
     else if (compositePassthrough)
     {
         memcpy(dst, BGOBJLine, 256*sizeof(u32));
+        if (Parent.StageProfileEnabled)
+            ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+    }
+    else if (GPU.GPU3D.CampBlendEnabled() && GPU2D.BlendCnt == 0x3B45 &&
+             GPU2D.EVA == 10 && GPU2D.EVB == 5)
+    {
+        CompositeQuestLayerLine(dst);
         if (Parent.StageProfileEnabled)
             ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
     }
@@ -833,8 +1127,9 @@ const u32* SoftRenderer2D::GetTextPalette(u32 slot, u32 palette)
 {
     const unsigned index = slot * 16 + palette;
     const u64 bit = u64(1) << index;
-    auto& colors = TableCache->Colors[index];
-    if (!(TableCache->ValidPalettes & bit))
+    PaletteExpansion& palettes = ExtendedPalette ? *ExtendedPalette : static_cast<PaletteExpansion&>(*TableCache);
+    auto& colors = palettes.Colors[index];
+    if (!(palettes.ValidPalettes & bit))
     {
         const u16* raw = GPU2D.GetBGExtPal(slot, palette);
         for (unsigned i = 0; i < colors.size(); ++i)
@@ -843,7 +1138,7 @@ const u32* SoftRenderer2D::GetTextPalette(u32 slot, u32 palette)
             colors[i] = ((c & 31u) << 1) | ((((c & 0x3e0u) >> 4) | (c >> 15)) << 8) |
                 ((c & 0x7c00u) << 7);
         }
-        TableCache->ValidPalettes |= bit;
+        palettes.ValidPalettes |= bit;
     }
     return colors.data();
 }
@@ -853,12 +1148,12 @@ void SoftRenderer2D::DrawBG_Text(u32 line, u32 bgnum)
 {
     // Extended 8bpp tiles use a separately tracked palette for each VRAM slot.
     const bool eligible = !(GPU2D.BGCnt[bgnum] & (1u << 7)) ||
-        (!mosaic && (TableCache || !(GPU2D.DispCnt & (1u << 30))));
+        (!mosaic && (TableCache || ExtendedPalette || !(GPU2D.DispCnt & (1u << 30))));
     if (StandardPaletteCache && eligible) DrawBG_TextImpl<mosaic, true>(line, bgnum);
     else DrawBG_TextImpl<mosaic, false>(line, bgnum);
 }
 
-template<bool mosaic, bool cached>
+template<bool mosaic, bool cached, bool track>
 void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
 {
     // workaround for backgrounds missing on aarch64 with lto build
@@ -982,6 +1277,7 @@ void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
                     tilesetaddr + ((curtile & 0x03FF) << 6) +
                     (((curtile & (1<<11)) ?
                       (7-(yoff&0x7)) : (yoff&0x7)) << 3);
+                if constexpr (track) TiledRows->Track(line, mapAddress, pixelsaddr & bgvrammask);
                 if (span == 8)
                 {
                     u32 windowWords[2];
@@ -1004,7 +1300,7 @@ void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
                                 sizeof(packed));
                     const u32 layerFlag = 0x01000000u << bgnum;
                     if constexpr (cached) {
-                        if (TableCache && extpal) {
+                        if ((TableCache || ExtendedPalette) && extpal) {
                             if (packed == 0) {
                                 screenX += 8; xoff = static_cast<u16>(xoff + 8);
                                 continue;
@@ -1395,16 +1691,16 @@ void SoftRenderer2D::DrawBG_Affine(u32 line, u32 bgnum)
 template<bool mosaic>
 void SoftRenderer2D::DrawBG_Extended(u32 line, u32 bgnum)
 {
-    // Only standard-palette tiled affine backgrounds use expanded colors.
-    // Bitmap/direct-color and extended palette paths retain their old work.
+    // Keep bitmap and direct-color modes separate. An extended palette
+    // belongs to the selected tile, so resolve its bank after each map read.
     if (StandardPaletteCache && !(GPU2D.BGCnt[bgnum] & (1u << 7)) &&
-        !(GPU2D.DispCnt & (1u << 30)))
+        (!(GPU2D.DispCnt & (1u << 30)) || (!mosaic && ExtendedPalette)))
         DrawBG_ExtendedImpl<mosaic, true>(line, bgnum);
     else
         DrawBG_ExtendedImpl<mosaic, false>(line, bgnum);
 }
 
-template<bool mosaic, bool cached>
+template<bool mosaic, bool cached, bool track>
 void SoftRenderer2D::DrawBG_ExtendedImpl(u32 line, u32 bgnum)
 {
     u16 bgcnt = GPU2D.BGCnt[bgnum];
@@ -1563,7 +1859,7 @@ void SoftRenderer2D::DrawBG_ExtendedImpl(u32 line, u32 bgnum)
         }
 
         const auto* colors = [&]() {
-            if constexpr (cached) return GetStandardBGColors(pal);
+            if constexpr (cached) return extpal ? static_cast<const u32*>(nullptr) : GetStandardBGColors(pal);
             else return pal;
         }();
         u16 curtile;
@@ -1602,9 +1898,13 @@ void SoftRenderer2D::DrawBG_ExtendedImpl(u32 line, u32 bgnum)
                         // Tile rows and the VRAM wrap boundary are aligned
                         // to eight bytes, so this row cannot cross the wrap.
                         const u8* pixels = &bgvram[rowAddress];
+                        if constexpr (track) TiledRows->Track(line, mapAddress, rowAddress);
                         const auto* palette = colors;
-                        if constexpr (!cached)
-                            if (extpal) palette = GPU2D.GetBGExtPal(bgnum, tile >> 12);
+                        if (extpal)
+                        {
+                            if constexpr (cached) palette = GetTextPalette(bgnum, tile >> 12);
+                            else palette = GPU2D.GetBGExtPal(bgnum, tile >> 12);
+                        }
                         // A complete, aligned tile row is one doubleword.
                         // Keep the two partial boundary runs on the scalar path.
                         // Palette pointers and pixels are still fetched afresh
@@ -1642,6 +1942,34 @@ void SoftRenderer2D::DrawBG_ExtendedImpl(u32 line, u32 bgnum)
                                 u64 packed;
                                 std::memcpy(&packed, pixels, sizeof(packed));
                                 const bool allVisible = (windows[0] & windows[1] & bits) == bits;
+                                if constexpr (cached)
+                                {
+                                    // The palette conversion already contains all RGB6 bits.
+                                    // Copy both layers in blocks only for complete coverage.
+                                    if (ExtendedPalette && extpal && allVisible)
+                                    {
+                                        if (packed == 0)
+                                        {
+                                            i += 8;
+                                            rotX += 8 * 0x100;
+                                            continue;
+                                        }
+                                        const u64 zero = (packed - 0x0101010101010101ULL) &
+                                            ~packed & 0x8080808080808080ULL;
+                                        if (!zero)
+                                        {
+                                            auto* dst = BGOBJLine + i;
+                                            std::memcpy(dst + 256, dst, 8 * sizeof(*dst));
+                                            if (flipX) packed = __builtin_bswap64(packed);
+                                            #pragma GCC unroll 8
+                                            for (unsigned j = 0; j < 8; ++j)
+                                                dst[j] = palette[u8(packed >> (j * 8))] | layer;
+                                            i += 8;
+                                            rotX += 8 * 0x100;
+                                            continue;
+                                        }
+                                    }
+                                }
                                 auto draw = [&](u32 x, u32 shift)
 #if defined(__GNUC__) || defined(__clang__)
                                     __attribute__((always_inline))
@@ -1706,8 +2034,11 @@ void SoftRenderer2D::DrawBG_ExtendedImpl(u32 line, u32 bgnum)
                             tileBase = tilesetaddr + ((tile & 0x03FF) << 6);
                             tileFlip = (tile & (1<<10) ? 7u : 0u) |
                                 (tile & (1<<11) ? 56u : 0u);
-                            if constexpr (!cached)
-                                tilePalette = extpal ? GPU2D.GetBGExtPal(bgnum, tile >> 12) : pal;
+                            if (extpal)
+                            {
+                                if constexpr (cached) tilePalette = GetTextPalette(bgnum, tile >> 12);
+                                else tilePalette = GPU2D.GetBGExtPal(bgnum, tile >> 12);
+                            }
                         }
                         const u32 offset = (((finalY >> 5) & 56) |
                             ((finalX >> 8) & 7)) ^ tileFlip;
@@ -1743,8 +2074,11 @@ void SoftRenderer2D::DrawBG_ExtendedImpl(u32 line, u32 bgnum)
                 {
                     curtile = *(u16*)&bgvram[(tilemapaddr + (((((finalY & coordmask) >> 11) << yshift) + ((finalX & coordmask) >> 11)) << 1)) & bgvrammask];
 
-                    if constexpr (!cached)
-                        curpal = extpal ? GPU2D.GetBGExtPal(bgnum, curtile>>12) : pal;
+                    if (extpal)
+                    {
+                        if constexpr (cached) curpal = GetTextPalette(bgnum, curtile >> 12);
+                        else curpal = GPU2D.GetBGExtPal(bgnum, curtile >> 12);
+                    }
 
                     // draw pixel
                     u32 tilexoff = (finalX >> 8) & 0x7;

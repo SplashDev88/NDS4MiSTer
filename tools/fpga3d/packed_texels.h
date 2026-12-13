@@ -8,6 +8,7 @@
 #define NDS4MISTER_PACKED_TEXTURES_NEON 1
 #endif
 namespace fpga3d {
+inline bool fieldPackedChannels = false;
 constexpr uint32_t expandTexture5(uint32_t v) { return (v << 1) + (v != 0); }
 constexpr uint32_t unpackTexture16(uint16_t v) {
  return expandTexture5(v & 31) | (expandTexture5((v >> 5) & 31) << 8) |
@@ -18,6 +19,33 @@ inline bool packTexture16(const uint32_t* pixels,size_t count,std::vector<uint32
  std::vector<uint32_t> packed(count/2);
  size_t i=0;
 #ifdef NDS4MISTER_PACKED_TEXTURES_NEON
+ // Each channel must round-trip, including zero, alpha and all high
+ // bits. Check bytes in the original channels before merging to RGB555.
+ if (fieldPackedChannels) {
+  const uint8x8_t mask = vdup_n_u8(0x3e);
+  const auto encodedRGB = [mask](uint8x8_t x, uint8x8_t& bad) {
+   const auto high = vand_u8(x, mask);
+   const auto canonical = vsub_u8(high, vcgt_u8(high, vdup_n_u8(0)));
+   bad = vorr_u8(bad, veor_u8(x,canonical));
+   return high;
+  };
+  while (i+8<=count) {
+   uint8x8_t bad = vdup_n_u8(0);
+   const auto end = i + ((count-i >= 64) ? 64 : 8);
+   for (;i<end;i+=8) {
+    const auto x = vld4_u8(reinterpret_cast<const uint8_t*>(pixels+i));
+    const auto r = encodedRGB(x.val[0],bad);
+    const auto g = encodedRGB(x.val[1],bad);
+    const auto b = encodedRGB(x.val[2],bad);
+    const auto a = vceq_u8(x.val[3],vdup_n_u8(31));
+    bad = vorr_u8(bad,vbic_u8(x.val[3],a));
+    auto rg = vorrq_u16(vmovl_u8(vshr_n_u8(r,1)),vshll_n_u8(g,4));
+    auto ba = vshlq_n_u16(vmovl_u8(vorr_u8(b,vand_u8(a,vdup_n_u8(64)))),9);
+    vst1q_u32(packed.data()+i/2,vreinterpretq_u32_u16(vorrq_u16(rg,ba)));
+   }
+   if (vget_lane_u64(vreinterpret_u64_u8(bad),0)) return false;
+  }
+ }
  // Validate the complete RGBA value after expansion, just as the scalar
  // path does. No noncanonical channel or partial alpha is quantized away.
  const auto packFour=[](uint32x4_t p,uint32x4_t& valid) {

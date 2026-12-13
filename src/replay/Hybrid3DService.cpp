@@ -719,6 +719,72 @@ bool request_fresh_session(Header& header)
     return true;
 }
 
+// A long geometry prefix can consume most of the first query's CPU
+// slice. For NSMB let it run under the ordinary intake policy. Keep
+// the existing bounded boost for short, synchronous follow-up queries.
+constexpr bool useQueryPriority(bool nsmb, std::size_t count, unsigned minimum)
+{
+    return count > minimum && (!nsmb || count <= 128u);
+}
+
+// NSMB sends four consecutive matrix fences per castle update. Keep the
+// ordinary intake poll running briefly after each of the first three fast
+// replies. Never bypass session checks, packet order, or backpressure.
+// This state belongs to the intake thread, including its reset on restart.
+class MatrixReplyBurst {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point deadline_{};
+    std::uint32_t frame_ = 0;
+    unsigned count_ = 0;
+    unsigned retries_ = 0;
+    unsigned tailRecords_ = 0;
+    bool countingTail_ = false;
+    bool heavyTail_ = false;
+    unsigned earlyPackets_ = 0;
+    bool shortPoll_ = false;
+public:
+    void disarm() noexcept { retries_ = 0; }
+    // Measure records after the fourth matrix reply through SWAP. The
+    // count is only a scheduling hint for the next group of queries.
+    bool earlyPoll() const noexcept { return shortPoll_; }
+    void endEarlyPoll() noexcept { shortPoll_ = false; }
+    void finishPacket(unsigned records, bool replied, bool swap) noexcept {
+        shortPoll_ = false;
+        if (swap) earlyPackets_ = 0;
+        else if (replied || records != 1024) earlyPackets_ = 2;
+        else if (earlyPackets_ < 2) {
+            ++earlyPackets_;
+            shortPoll_ = heavyTail_;
+        }
+        if (replied) {
+            tailRecords_ = 0;
+            countingTail_ = count_ == 4;
+        } else if (countingTail_ && tailRecords_ <= 1024) {
+            tailRecords_ += records;
+        }
+        if (swap) {
+            heavyTail_ = countingTail_ && tailRecords_ > 1024;
+            countingTail_ = false;
+        }
+    }
+    bool ordinaryFollowUp(std::uint32_t frame) const noexcept {
+        return heavyTail_ && frame_ == frame && count_ > 0 && count_ < 4;
+    }
+    void reply(std::uint32_t frame, Clock::time_point now) noexcept
+    {
+        if (frame_ != frame) { frame_ = frame; count_ = 0; }
+        if (count_ < 4) ++count_;
+        retries_ = count_ < 4 ? 48u : 0u;
+        deadline_ = now + std::chrono::microseconds(160);
+    }
+    bool retry(Clock::time_point now) noexcept
+    {
+        if (retries_ == 0 || now >= deadline_) { disarm(); return false; }
+        --retries_;
+        return true;
+    }
+};
+
 class Hybrid3DService {
 public:
     static constexpr std::uint32_t HeartbeatPollInterval = 256;
@@ -869,6 +935,17 @@ public:
     void configure_colored_quads(bool enabled) { colored_quads_ = enabled; }
     void configure_summon_hud(bool enabled) { summon_hud_ = enabled; }
     void configure_linear_color_spans(bool enabled) { linear_color_spans_ = enabled; }
+    void configure_space_priority(bool enabled) { infinite_space_priority_ = enabled; }
+    void configure_quest_field_captures(bool enabled) { quest_field_captures_ = enabled; }
+    void configure_window_row_reuse(bool enabled) { window_row_reuse_ = enabled; }
+    void configure_field_hash(bool enabled) { field_hash_ = enabled; }
+    void configure_column_runs(bool enabled) { column_runs_ = enabled; }
+    void configure_short_reply_limit(unsigned records) { short_reply_limit_ = records; }
+    void configure_inactive_blend(bool enabled) { inactive_blend_ = enabled; }
+    void configure_bg_palette(bool enabled) { bg_palette_ = enabled; }
+    void configure_cabin_views(bool enabled) { cabin_views_ = enabled; }
+    void configure_direct_field_cache(bool enabled) { direct_field_cache_ = enabled; }
+    void configure_vector_w_depth(bool enabled) { vector_w_depth_ = enabled; }
     void configure_occluded_spans(bool enabled) { occluded_spans_ = enabled; }
     void configure_strange_journey(bool enabled) { strange_journey_profile_ = enabled; }
     void configure_row_depth_rectangles(bool enabled) { row_depth_rectangles_ = enabled; }
@@ -1209,7 +1286,13 @@ public:
     }
 
     const std::string& error() const { return error_; }
-    bool uses_short_query_poll() const { return ffiii_display_ || lunar_knights_; }
+    bool uses_short_query_poll() const {
+        return ffiii_display_ || lunar_knights_ ||
+            (bg_palette_ && nsmb_replies_.earlyPoll());
+    }
+    bool retry_matrix_burst() {
+        return bg_palette_ && nsmb_replies_.retry(std::chrono::steady_clock::now());
+    }
     bool fast_matrix_replies_active() const
     {
         return matrix_prefix_mode_ == 2 && matrix_prefix_.valid() &&
@@ -1437,6 +1520,18 @@ private:
         nds_->GPU.GPU3D.SetRectangleTextureXEnabled(rectangle_texture_x_);
         nds_->GPU.GPU3D.SetBackgroundRowReuseEnabled(background_row_reuse_);
         if (draw_position_reuse_) nds_->GPU.GPU3D.SetDrawPositionReuseEnabled();
+        nds_->GPU.GPU3D.SetColumnRunsEnabled(column_runs_);
+        nds_->GPU.GPU3D.SetDirectFieldCacheEnabled(direct_field_cache_);
+        nds_->GPU.GPU3D.SetCampBlendEnabled(quest_field_captures_);
+        nds_->GPU.GPU3D.SetInactiveBlendEnabled(inactive_blend_);
+        nds_->GPU.GPU3D.SetExpandedBGPaletteEnabled(bg_palette_);
+        // The same exact NSMB cartridge list qualifies the narrow 3D spans.
+        nds_->GPU.GPU3D.SetNarrowOverlaySpansEnabled(bg_palette_);
+        nds_->GPU.GPU3D.SetFixedWProjectionEnabled(bg_palette_);
+        nds_->GPU.GPU3D.SetWindowRowReuseEnabled(window_row_reuse_);
+        nds_->GPU.GPU3D.SetCabinObjectMaskEnabled(cabin_views_);
+        nds_->GPU.GPU3D.SetFieldHashEnabled(field_hash_);
+        nds_->GPU.GPU3D.SetVectorWDepthEnabled(vector_w_depth_);
         nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(occluded_spans_);
         nds_->GPU.GPU3D.SetLinearColorSpansEnabled(linear_color_spans_);
         nds_->GPU.GPU3D.SetLinearDepthSpansEnabled(linear_color_spans_);
@@ -1444,7 +1539,7 @@ private:
             approximate_factors_ || cop_street_renderer_, approximate_factors_);
         // The Aliens cartridge profile also benefits from vector BG0 composition.
         const bool tiled3DLayer = sprite_spans_without_aa_ || colored_quads_;
-        nds_->GPU.GPU2D_A.SetVector3DLayerEnabled(tiled3DLayer);
+        nds_->GPU.GPU2D_A.SetVector3DLayerEnabled(tiled3DLayer || bg_palette_);
         nds_->GPU.GPU2D_A.SetWindowlessAffineRows(summon_hud_);
         nds_->GPU.GPU2D_B.SetWindowlessAffineRows(summon_hud_);
         nds_->GPU.GPU2D_A.SetOpaque3DSeedEnabled(opaque_3d_seed_ || tiled3DLayer, tiled3DLayer);
@@ -1564,6 +1659,7 @@ private:
         arm_video_render_this_frame_ = false;
         arm_video_skipped_frames_ = 0;
         matched_recovery_pacer_.reset();
+        last_upper_polygons_ = 0;
         matched_3d_revision_valid_ = false;
         arm_video_frame_ready_ = false;
         golden_sun_scene_marker_ = 0;
@@ -1671,6 +1767,8 @@ private:
         // room in the local replay ring. The worker is the sole reader and can
         // only reduce this count, so one pre-begin capacity check is enough.
         if (!replay_queue_has_capacity()) {
+            nsmb_replies_.disarm();
+            nsmb_replies_.endEarlyPoll();
             return PollResult::Empty;
         }
 
@@ -1696,7 +1794,12 @@ private:
                     frame_packet::RecordKind::GxReadbackFence ?
                 packet.records.back().address_or_aux : 0u;
             trace(TimelineLane::Intake, TimelineKind::AcquireBegin,
-                packet_header_.packet_sequence, packet_header_.frame, 0, query,
+                packet_header_.packet_sequence, packet_header_.frame,
+                // Previous HBlank plus one, bit 16 marks ordinary follow-ups.
+                bg_palette_ && query ? (timeline_input_line_ + 1u) |
+                    (nsmb_replies_.ordinaryFollowUp(packet_header_.frame) ? 65536u : 0u) |
+                    (nsmb_replies_.earlyPoll() ? 131072u : 0u) :
+                    (bg_palette_ && nsmb_replies_.earlyPoll() ? 131072u : 0u), query,
                 nds4mister::crash::CausalTimeline::micros(consumer_.acquisition_started()));
             trace(TimelineLane::Intake, TimelineKind::AcquireEnd,
                 packet_header_.packet_sequence, packet_header_.frame,
@@ -1708,7 +1811,12 @@ private:
         // Restore normal scheduling before publishing work to the replay ring.
         nds4mister::replay::QueryPriorityBackend priority_backend;
         nds4mister::replay::ScopedQueryPriority query_priority(priority_backend,
+            // IV uses one validation group and IX uses two.
+            // Keep ordinary intake priority for those. Longer prefixes
+            // retain the same bounded priority and deadline checkpoints.
             scoped_query_priority_ && !packet.records.empty() &&
+            useQueryPriority(bg_palette_, packet.records.size(), short_reply_limit_) &&
+            (!bg_palette_ || !nsmb_replies_.ordinaryFollowUp(packet_header_.frame)) &&
             frame_packet::record_kind(packet.records.back()) ==
                 frame_packet::RecordKind::GxReadbackFence);
         packet_pending_ = true;
@@ -1746,7 +1854,7 @@ private:
                         packet_header_.packet_sequence, timeline_input_lcd_,
                         timeline_input_line_, packet_header_.frame);
             }
-            if (colored_quads_ && frame_packet::packed_vertex_words(record)) {
+            if ((colored_quads_ || bg_palette_) && frame_packet::packed_vertex_words(record)) {
                 // These words accept any 32-bit payload. The matrix prefix is
                 // their only intake-side consumer; the renderer still replays all three.
                 if (matrix_prefix_mode_) {
@@ -1837,12 +1945,19 @@ private:
         // clipped rectangles even though each snapshot verifies later.
         // Let the existing owner retire busy/partial work; keep the prefix
         // eligible so the next settled query can still reply immediately.
+        nsmb_replies_.disarm();
+        std::uint64_t replyStamp = 0;
         if (matrix_prefix_mode_ == 2 && packet.prefix_snapshot[0] &&
             !(packet.prefix_snapshot[gx_readback::StatusWord] & 0x08000001u)) {
             if (!publish_prefix_snapshot(packet.prefix_snapshot))
                 return PollResult::Fault;
             packet.prefix_published = true;
-            trace(TimelineLane::Intake, TimelineKind::QueryFastReply,
+            if (bg_palette_)
+                nsmb_replies_.reply(packet_header_.frame, std::chrono::steady_clock::now());
+            if (bg_palette_ && timeline_)
+                replyStamp = nds4mister::replay::QueryPriorityBackend::now_us();
+            else
+                trace(TimelineLane::Intake, TimelineKind::QueryFastReply,
                 packet_header_.packet_sequence, packet_header_.frame,
                 packet.records.back().address_or_aux);
             if (pipeline_profile_enabled_)
@@ -1855,7 +1970,24 @@ private:
                     nds4mister::crash::PacingMetric::GxFastMaxUs,
                     packet.readback_received);
         }
-        query_priority.release();
+        if (replyStamp) {
+            // Retain the reply timestamp. In NSMB traces, the previously
+            // unused second word holds the elapsed restore time and a flag
+            // indicating whether the boost was still active at release.
+            using Clock = nds4mister::replay::QueryPriorityBackend;
+            const bool boosted = query_priority.active();
+            const auto before = Clock::now_us();
+            query_priority.release();
+            const auto elapsed = Clock::now_us() - before;
+            const auto duration = elapsed > 0x7fffffffu ? 0x7fffffffu :
+                static_cast<std::uint32_t>(elapsed);
+            trace(TimelineLane::Intake, TimelineKind::QueryFastReply,
+                packet_header_.packet_sequence, packet_header_.frame,
+                packet.records.back().address_or_aux,
+                duration | (boosted ? 0x80000000u : 0u), replyStamp);
+        } else {
+            query_priority.release();
+        }
         if (pacing_trace_enabled_) {
             using M = nds4mister::crash::PacingMetric;
             if (saw_swap)
@@ -1885,6 +2017,9 @@ private:
                 packet_header_.packet_sequence, timeline_input_lcd_,
                 timeline_input_line_, packet_header_.frame);
         const auto record_count = packet.records.size();
+        if (bg_palette_)
+            nsmb_replies_.finishPacket(static_cast<unsigned>(record_count),
+                                        packet.prefix_published, saw_swap);
         trace(TimelineLane::Intake, TimelineKind::InputQueued,
             packet_header_.packet_sequence, packet_header_.frame,
             static_cast<std::uint32_t>(record_count), saw_swap ? 1u : 0u);
@@ -3659,10 +3794,48 @@ private:
                 const auto main_display = nds_->GPU.GPU2D_A.DispCnt;
                 const bool golden_field = golden_sun_display_ && golden_sun_hud_mode() &&
                     (main_display == 0x1175cu || main_display == 0x1135du);
-                const bool fresh_scene = (ffiii_scene || golden_field) && new_geometry && queued < 48 &&
+                // C and D alternate on the field. When one view falls behind,
+                // grant it one extra frame of latitude, within the packet budget.
+                // Keep all regular admissions and never wait for the other view.
+                const auto& gpu = nds_->GPU;
+                const auto capture = gpu.CaptureCnt;
+                const auto bank = (capture >> 16) & 1u;
+                const bool field_capture = quest_field_captures_ && gpu.ScreensEnabled &&
+                    ((capture == 0xc0320010u && main_display == 0xaf728u && gpu.GPU2D_B.DispCnt == 0x11023u) ||
+                     (capture == 0xc0330010u && main_display == 0xef728u && gpu.GPU2D_B.DispCnt == 0x10823u));
+                // Keep normal scheduling. On an alternating camera capture that
+                // is one frame too old for normal admission, give the upper
+                // view a chance to catch up when its geometry count changes.
+                // Reserve extra lower-view draws for the blank upper scene.
+                bool priority_bank = bank == 0;
+                if (cabin_views_ && field_capture)
+                {
+                    const auto count = g3d.RenderNumPolygons;
+                    if (bank == 1u)
+                    {
+                        priority_bank = count >= 1 && count <= 64 &&
+                            count != last_upper_polygons_;
+                    }
+                    else
+                    {
+                        priority_bank = last_upper_polygons_ == 1 &&
+                            display_frame - last_field_capture_[1] < 4u;
+                    }
+                }
+                const bool late_view = field_capture && priority_bank && new_geometry &&
+                    display_frame - last_field_capture_[bank] >= 4u &&
+                    display_frame - last_field_capture_[1u-bank] < 4u &&
+                    std::uint32_t(latest - replay_packet_frame_) == 2u && queued <= matched_packet_limit_;
+                // The ship view can retain its 3D plane across adjacent updates.
+                // Allow a HUD refresh after one repeat, and never omit a capture.
+                const bool fresh_ship = infinite_space_priority_ && matched_reuse_3d_ &&
+                    g3d.RenderNumPolygons > 0 && (main_display & 8u) &&
+                    !(nds_->GPU.CaptureCnt & (1u << 31));
+                const bool fresh_scene = (ffiii_scene || golden_field || fresh_ship) && new_geometry && queued < 48 &&
                     std::uint32_t(latest - replay_packet_frame_) <= 2;
-                const bool repeat_geometry = (ffiii_scene || golden_field) && !new_geometry &&
-                    arm_video_skipped_frames_ < 4;
+                const bool repeat_geometry = !new_geometry &&
+                    (((ffiii_scene || golden_field) && arm_video_skipped_frames_ < 4) ||
+                     (fresh_ship && g3d.RenderFrameIdentical && arm_video_skipped_frames_ == 0));
                 const bool landscape_due = !golden_sun_valid_[1] ||
                     display_frame - golden_sun_last_capture_[1] >= 6;
                 const bool logo_due = !golden_sun_valid_[0] ||
@@ -3675,8 +3848,13 @@ private:
                 const bool menu_capture = golden_sun_display_ && golden_sun_backdrop_capture() &&
                     (nds_->GPU.CaptureCnt & (1u << 31));
                 const bool allowed = golden_title ? capture_camera : menu_capture || prologue_camera ||
-                    !repeat_geometry && (fresh_scene || (matched_recovery_skip_enabled_ ?
+                    !repeat_geometry && (late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
                         matched_recovery_pacer_.can_draw(near_head) : near_head));
+                if (allowed && field_capture) last_field_capture_[bank] = display_frame;
+                if (cabin_views_) {
+                    if (!field_capture) last_upper_polygons_ = 0;
+                    else if (allowed && bank == 1u) last_upper_polygons_ = g3d.RenderNumPolygons;
+                }
                 if (pacing_trace_enabled_) {
                     using M = nds4mister::crash::PacingMetric;
                     const bool old = std::uint32_t(latest - replay_packet_frame_) > 1u;
@@ -6294,6 +6472,20 @@ private:
     bool draw_position_reuse_ = false;
     bool pinball_2d_ = false;
     bool strange_journey_profile_ = false;
+    // Indexed by the capture destination, C or D, in the dual-camera field.
+    std::array<std::uint32_t, 2> last_field_capture_ {};
+    bool infinite_space_priority_ = false;
+    bool quest_field_captures_ = false;
+    bool window_row_reuse_ = false;
+    bool field_hash_ = false;
+    bool column_runs_ = false;
+    bool cabin_views_ = false;
+    bool inactive_blend_ = false;
+    bool bg_palette_ = false;
+    MatrixReplyBurst nsmb_replies_;
+    std::uint32_t last_upper_polygons_ = 0;
+    bool direct_field_cache_ = false;
+    bool vector_w_depth_ = false;
     bool occluded_spans_ = false;
     bool linear_color_spans_ = false;
     bool summon_hud_ = false;
@@ -6316,6 +6508,7 @@ private:
     std::uint32_t matched_3d_trace_flags_ = 0;
     std::uint64_t matched_3d_revision_ = 0;
     bool matched_3d_revision_valid_ = false;
+    unsigned short_reply_limit_ = 0;
     bool scoped_query_priority_ = false;
     // Opt-in: remove only the cadence ceiling, retaining line-zero admission.
     bool matched_full_rate_ = false;
@@ -12481,6 +12674,9 @@ try {
                 service.reset();
             }
             if (service) {
+                if (fast_query_poll && result == PollResult::Empty &&
+                    service->fast_matrix_replies_active() && service->retry_matrix_burst())
+                    continue;
                 if ((query_burst || service->uses_short_query_poll()) && result == PollResult::Empty &&
                     service->fast_matrix_replies_active() &&
                     idle_burst.retry(std::chrono::steady_clock::now())) {
@@ -12619,6 +12815,20 @@ try {
             bool colored_quads = false;
             bool fixed_w_clip_reject = false;
             bool strange_journey_profile = false;
+            bool infinite_space = false;
+            bool quest_field_captures = false;
+            bool window_row_reuse = false;
+            bool field_hash = false;
+            bool column_runs = false;
+            bool retain_staged = false;
+            bool bg_palette = false;
+            bool two_query_groups = false;
+            bool field_words = false;
+            bool field_packed = false;
+            bool cabin_views = false;
+            bool inactive_blend = false;
+            bool direct_field_cache = false;
+            bool vector_w_depth = false;
             bool occluded_spans = false;
             bool linear_color_spans = false;
             bool lunar_knights = false;
@@ -12707,7 +12917,35 @@ try {
                     selected, nds4mister::replay::GoldenSunCartridges);
                 linear_color_spans = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::ValkyrieCartridges);
                 fixed_w_clip_reject = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::ValkyrieCartridges);
-                occluded_spans = golden_sun_display || strange_journey_profile ||
+                infinite_space = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::InfiniteSpaceCartridges);
+                quest_field_captures = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::DragonQuestVICartridges);
+                window_row_reuse = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::WindowRowCartridges);
+                field_hash = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::FieldHashCartridges);
+                column_runs = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::ColumnRunsCartridges);
+                two_query_groups = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::TwoQueryGroupsCartridges);
+                bg_palette = nds4mister::replay::nsmb_palette_profile(selected);
+                retain_staged = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::RetainPreparedCartridges);
+                inactive_blend = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::InactiveBlendCartridges);
+                cabin_views = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::CabinViewCartridges);
+                direct_field_cache = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::DirectFieldCartridges);
+                // Large 8-bit textures reuse a converted 256-color palette per decode.
+                // The cache still validates VRAM and the palette at every invalidation.
+                ncolor8_palette_expansion |= infinite_space;
+                vector_w_depth = infinite_space;
+                field_words = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::WordFieldCartridges);
+                field_packed = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::PackedFieldCartridges);
+                occluded_spans = infinite_space || golden_sun_display || strange_journey_profile ||
                     colored_quads || linear_color_spans;
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
@@ -12765,6 +13003,7 @@ try {
                     << " background_span_reuse=" << background_row_reuse
                     << " golden_sun_display=" << golden_sun_display
                     << " draw_position_reuse=" << draw_position_reuse
+                    << " quest_field_captures=" << quest_field_captures
                     << " ffiii_display=" << ffiii_display
                     << " filter_unchanged_texture_blocks=" << (cop_street_renderer || lighting_result_reuse)
                     << " row_depth_rectangles=" << row_depth_rectangles
@@ -12838,13 +13077,29 @@ try {
             candidate->configure_golden_sun_display(golden_sun_display);
             candidate->configure_sprite_spans_without_aa(sprite_spans_without_aa);
             candidate->configure_dawn_damage_probe(dawn_damage_probe);
+            candidate->configure_bg_palette(bg_palette);
             fpga3d::ffiiiIndexedTextures = ffiii_display;
-            fpga3d::antliaIndexedTextures = strange_journey_profile;
-            if (ffiii_display || strange_journey_profile) fpga3d::preparedTexturesEnabled = true;
+            fpga3d::fieldPackedChannels = field_packed;
+            fpga3d::prepareFieldWords = field_words;
+            fpga3d::fieldSpanBytes = field_packed;
+            if (quest_field_captures) fpga3d::segmentedCommandsEnabled = true;
+            fpga3d::antliaIndexedTextures = strange_journey_profile || quest_field_captures || direct_field_cache;
+            fpga3d::retainPreparedBuffers = retain_staged;
+            if (ffiii_display || strange_journey_profile || quest_field_captures || direct_field_cache) fpga3d::preparedTexturesEnabled = true;
             candidate->configure_ffiii_display(ffiii_display);
             candidate->configure_draw_position_reuse(draw_position_reuse);
             candidate->configure_pinball_2d(pinball_2d);
             candidate->configure_strange_journey(strange_journey_profile);
+            candidate->configure_space_priority(infinite_space);
+            candidate->configure_quest_field_captures(quest_field_captures);
+            candidate->configure_window_row_reuse(window_row_reuse);
+            candidate->configure_field_hash(field_hash);
+            candidate->configure_column_runs(column_runs);
+            candidate->configure_short_reply_limit(retain_staged ? (two_query_groups ? 128u : 64u) : 0u);
+            candidate->configure_inactive_blend(inactive_blend);
+            candidate->configure_cabin_views(cabin_views);
+            candidate->configure_direct_field_cache(direct_field_cache);
+            candidate->configure_vector_w_depth(vector_w_depth);
             candidate->configure_occluded_spans(occluded_spans);
             candidate->configure_linear_color_spans(linear_color_spans);
             candidate->configure_summon_hud(summon_hud);

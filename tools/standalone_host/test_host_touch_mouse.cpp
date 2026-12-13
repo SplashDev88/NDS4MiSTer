@@ -49,14 +49,16 @@ struct HostTest {
     assert(pipe(panel) == 0 && pipe(mouse) == 0 && pipe(second) == 0);
     for (int fd : {panel[0], mouse[0], second[0]}) fcntl(fd, F_SETFL, O_NONBLOCK);
     Pad pad; pad.fd = panel[0]; pad.id = "045e_028e";
-    pad.path = (root / "panel").string(); std::ofstream(pad.path).put('x');
+    // scan() validates that the pathname still names the open device inode.
+    // A separate regular file is not the pipe supplying these test events.
+    pad.path = "/proc/self/fd/" + std::to_string(panel[0]);
     pad.map[12] = BTN_THUMBR;
     // First reproduce an arcade panel with no right stick.
     Pad pointer; pointer.fd = mouse[0]; pointer.id = "13ba_0018";
-    pointer.path = (root / "mouse").string(); std::ofstream(pointer.path).put('x');
+    pointer.path = "/proc/self/fd/" + std::to_string(mouse[0]);
     if (mouse_first) h.pads = {pointer, pad}; else h.pads = {pad, pointer};
     Pad pointer2; pointer2.fd = second[0];
-    pointer2.path = (root / "mouse2").string(); std::ofstream(pointer2.path).put('x');
+    pointer2.path = "/proc/self/fd/" + std::to_string(second[0]);
     h.pads.push_back(pointer2);
     h.menu = false; h.spi.history.clear();
     TouchCore core;

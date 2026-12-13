@@ -1,22 +1,19 @@
-# NDS4MiSTer — v1.0.9
+# NDS4MiSTer — v1.1.0
 
 Experimental Nintendo DS core for the MiSTer FPGA.
 
-[**Download 1.0.9**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.9/NDS4MiSTer_v1.0.9_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
+[**Download 1.1.0**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.0/NDS4MiSTer_v1.1.0_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
 
 Compatibility, speed and sound vary by game. Full speed is not guaranteed, and graphics-heavy scenes can slow down even in games that otherwise run well.
 
 **How it differs from other cores:** NDS4MiSTer is a hybrid core, similar to [DreamSTer](https://github.com/skmp/DreamSTer), and is launched from **Scripts** rather than a typical `.rbf` in the `_Console` directory. While you play, it temporarily takes over from the normal MiSTer menu, and it hands control back when you exit.
 
-## What's new in 1.0.9
+## What's new in 1.1.0
 
-Now available in Update All under **Other Cores → Hybrid Cores → NDS4MiSTer**.
+* Improved performance in New Super Mario Bros., Dragon Quest IV, V, VI and IX, Infinite Space and Nintendogs.
+* Added optional alternative buttons under **System → Define NDS buttons**.
 
-* Faster gameplay in Aliens: Infestation, Batman: The Brave and the Bold, Summon Night: Twin Age, Valkyrie Profile: Covenant of the Plume and Ni no Kuni.
-* Rune Factory: A Fantasy Harvest Moon's opening movie now plays at native speed.
-* Restored support for MiSTer Linux 5.15.1 and fixed the position of filenames on the loading screen.
-
-See the [release notes](docs/RELEASE_NOTES_V109.md) for FPS measurements.
+See the [release notes](docs/RELEASE_NOTES_V110.md) for details.
 
 ---
 
@@ -44,7 +41,7 @@ Put your games in `games/NDS/`. For CRTs or scalers, follow [Video setup](#video
 
 ### Option 2: Manual installation
 
-1. Download the [1.0.9 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.0.9/NDS4MiSTer_v1.0.9_Standalone.zip).
+1. Download the [1.1.0 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.0/NDS4MiSTer_v1.1.0_Standalone.zip).
 2. Extract **everything** to the SD card root, merging folders. Include the hidden `Scripts/.NDS/` folder, because the core won't start without it.
 3. Put your games in `games/NDS/`.
 4. For CRTs or scalers, add an `[NDS]` section to `MiSTer.ini` at the **SD card root** (see [Video setup](#video-setup)). HDMI usually needs no changes; use the HDMI block below if you need to override global settings.
@@ -58,7 +55,7 @@ Do not move the `.rbf` to `_Console`.
 
 **Update All / Downloader (recommended)** — Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh**. If you installed from a ZIP, enable NDS4MiSTer in Update All as described above. If you use standalone Downloader with the NDS feed enabled, run **downloader.sh**. After the update, reboot if MiSTer or Linux was updated, then launch **Scripts → NDS.sh**.
 
-**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.0.9 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
+**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.1.0 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 
 ---
 
@@ -94,7 +91,9 @@ Do not move the `.rbf` to `_Console`.
 | Hold mapped **Blow into Mic** or F11 | Blow into mic |
 | USER button | Reset game |
 
-Go to **System → Define NDS buttons** to assign **Screen Peek**, **Blow into Mic** and **Cycle Video Layout** to controller buttons. Press and release your chosen button at each prompt; completing the mapping saves it automatically. The MiSTer's physical **USER** button skips a prompt if you don't want to assign it. Hold your mapped Peek or Mic button during play; no keyboard is needed. To close the DS lid, open the menu and select **Lid**.
+Go to **System → Define NDS buttons** to assign **Screen Peek**, **Blow into Mic** and **Cycle Video Layout** to controller buttons. Press and release your chosen button at each prompt. Press **Space** or the MiSTer's **USER** button to skip a prompt. Hold your mapped Peek or Mic button during play. To close the DS lid, open the menu and select **Lid**.
+
+After you finish the primary mapping, choose **Yes** at the alternative buttons prompt to assign a second control to each action. For example, you can use both the analog stick and D-pad for movement. **No** is selected by default. Cancelling the second pass keeps your primary mapping. Existing saved mappings continue to work.
 
 ---
 
@@ -122,6 +121,10 @@ Go to **System → Define NDS buttons** to assign **Screen Peek**, **Blow into M
 - Castlevania: Order of Ecclesia
 - Castlevania: Portrait of Ruin
 - Chrono Trigger
+- Dragon Quest IV: Chapters of the Chosen
+- Dragon Quest V: Hand of the Heavenly Bride
+- Dragon Quest VI: Realms of Revelation
+- Dragon Quest IX: Sentinels of the Starry Skies
 - Final Fantasy III
 - Final Fantasy IV
 - Final Fantasy Tactics A2: Grimoire of the Rift
@@ -129,6 +132,7 @@ Go to **System → Define NDS buttons** to assign **Screen Peek**, **Blow into M
 - Golden Sun: Dark Dawn
 - Grand Theft Auto: Chinatown Wars
 - Hotel Dusk: Room 215
+- Infinite Space
 - Last Window: The Secret of Cape West
 - Lunar Knights
 - Mario & Luigi: Bowser's Inside Story
@@ -136,6 +140,7 @@ Go to **System → Define NDS buttons** to assign **Screen Peek**, **Blow into M
 - Metroid Prime Pinball
 - New Super Mario Bros.
 - Ni no Kuni
+- Nintendogs
 - Pokémon Black
 - Pokémon Conquest
 - Pokémon HeartGold

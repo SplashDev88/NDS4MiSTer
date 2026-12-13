@@ -19,6 +19,7 @@
 #pragma once
 
 #include "GPU2D.h"
+#include <cstring>
 
 namespace melonDS
 {
@@ -44,11 +45,65 @@ private:
     // The paired output cache compares these buffers before X mosaic changes
     // them, after sprite preparation and any parallel worker have completed.
     friend class SoftRenderer;
-    // Metroid Prime Pinball builds its tables from two extended-color text layers.
-    struct TableRenderCache
+    // Each bit tracks one 512-byte extended palette in this engine.
+    struct PaletteExpansion
     {
         std::array<std::array<u32, 256>, 64> Colors;
         u64 ValidPalettes = 0;
+    };
+    std::unique_ptr<PaletteExpansion> ExtendedPalette;
+    // For mode 5, reuse only the tiled backgrounds below BG0. Sprite
+    // priority, the incoming 3D image and final colors remain live.
+    struct TiledBackgroundRows
+    {
+        struct Key
+        {
+            u32 Display, Backdrop;
+            s32 X2, Y2, X3, Y3;
+            u16 Text, Bg2, Bg3, X1, Y1, Pad;
+        };
+        static_assert(sizeof(Key) == 36);
+        struct Row
+        {
+            Key State;
+            alignas(16) u32 Layers[512];
+        };
+        Row Rows[192] {};
+        struct BaseRow
+        {
+            u64 Ready = 0, Epoch = 0;
+            u32 Display, Control, Y;
+            alignas(16) u32 Pixels[512];
+        };
+        BaseRow Base[192] {};
+        u64 BaseEpoch = 1;
+        u64 BaseReaders[512 * 1024 / 64] {};
+        // Map entries and 8bpp tile rows cannot straddle a 64-byte unit.
+        // Retired readers may force an extra miss, never a false hit.
+        u32 Readers[512 * 1024 / 64][6] {};
+        u32 Valid[6] {}, Seen[6] {};
+        void Reset()
+        {
+            std::memset(Valid, 0, sizeof(Valid));
+            std::memset(Seen, 0, sizeof(Seen));
+            ++BaseEpoch;
+        }
+        void Track(u32 y, u32 map, u32 tile)
+        {
+            const u32 mask = 1u << (y & 31);
+            Readers[map >> 6][y >> 5] |= mask;
+            Readers[tile >> 6][y >> 5] |= mask;
+        }
+        void BeforePage(melonDS::GPU& gpu, u32 address);
+    };
+    std::unique_ptr<TiledBackgroundRows> TiledRows;
+    bool DrawTiledBackgroundRows(u32 line);
+    bool DrawScrollingBase(u32 line);
+
+
+    // Metroid Prime Pinball builds its tables from two extended-color text layers.
+    struct TableRenderCache : PaletteExpansion
+    {
         // Below BG1 and all objects, BG2 starts with only the backdrop.
 
         struct BaseRow
@@ -183,6 +238,14 @@ private:
     alignas(8) u32 BGOBJLine[256*2];
 
     alignas(8) u8 WindowMask[256];
+    struct WindowRow
+    {
+        u8 Key[12];
+        u8 End0, End1;
+        bool Valid = false;
+        alignas(8) u8 Objects[256];
+    } LastWindow;
+    void PrepareWindowMask();
 
     alignas(8) u32 OBJLine[256];
     alignas(8) u8 OBJWindow[256];
@@ -206,6 +269,7 @@ private:
         return table;
     }();
 
+    void CompositeQuestLayerLine(u32* dst) const;
     u32 ColorComposite(int i, u32 val1, u32 val2) const;
 
     template<u32 bgmode> void DrawScanlineBGMode(u32 line);
@@ -217,10 +281,10 @@ private:
 
     void DrawBG_3D();
     template<bool mosaic> void DrawBG_Text(u32 line, u32 bgnum);
-    template<bool mosaic, bool cached> void DrawBG_TextImpl(u32 line, u32 bgnum);
+    template<bool mosaic, bool cached, bool track = false> void DrawBG_TextImpl(u32 line, u32 bgnum);
     template<bool mosaic> void DrawBG_Affine(u32 line, u32 bgnum);
     template<bool mosaic> void DrawBG_Extended(u32 line, u32 bgnum);
-    template<bool mosaic, bool cached> void DrawBG_ExtendedImpl(u32 line, u32 bgnum);
+    template<bool mosaic, bool cached, bool track = false> void DrawBG_ExtendedImpl(u32 line, u32 bgnum);
     template<bool mosaic> void DrawBG_Large(u32 line);
 
     void ApplySpriteMosaicX();

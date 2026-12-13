@@ -95,6 +95,8 @@
       ],
       "source_size": 33554432,
       "source_sha256": "dd2e519a9e46134e213e6e63dd2b478d9a258627769b777baddb2316dc21b81d",
+      "wii_u_vc_sha1": "6bc7c70a64f21996dcb08bf32146cc47351eacd4",
+      "wii_u_vc_crc32": "876d743f",
       "arm9_sha256": "e8d8db8f8a719d4a53d386a4e03e67a1280449dcd493db5f0a5ff74853c01ebe",
       "arm9_layout": [
         16384,
@@ -159,6 +161,8 @@
       ],
       "source_size": 33554432,
       "source_sha256": "331e7e9d3f409e5b47f4c56b977dbd5b51cc2fa014855042cbaaf823580f47d1",
+      "wii_u_vc_sha1": "661a9dbf2d5620bac3173c2e381e64e547e4cd87",
+      "wii_u_vc_crc32": "323ffe7d",
       "arm9_sha256": "a46c66c074d179880aa1b00b35bb8e4f84f781bc2922b0b72773cec4f3384438",
       "arm9_layout": [
         16384,

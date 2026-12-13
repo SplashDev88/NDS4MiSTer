@@ -25,6 +25,7 @@ inline volatile uint32_t* publication=nullptr;
 inline bool permitted=false,writeCombined=false,streaming=true;
 inline bool textureResidencyEnabled=false;
 inline bool preparedTexturesEnabled=false;
+inline bool retainPreparedBuffers=false;
 inline bool fastCommandsEnabled=false;
 inline bool segmentedCommandsEnabled=false;
 inline bool hashedTexturesEnabled=false;
@@ -122,6 +123,7 @@ struct Frame {
  std::map<const uint32_t*,uint32_t> textureOffsets;
  Outcome failure=Outcome::SubmitFailed;
  bool valid=true,active=false,transportError=false,recyclePublished=false,allowIndexed=true;
+ const uint32_t* emptyFieldTexture=nullptr;
  bool segmented=false,hashed=false,compact=false;
  unsigned deadlineMs=100;
  uint8_t* stencil=nullptr;
@@ -135,7 +137,7 @@ struct Frame {
   if(active){poisonedSession=frameSession;++failedFrames;}
   failure=Outcome::SubmitFailed;commands.clear();packedCommands.clear();textures.clear();textureOffsets.clear();stencil=nullptr;valid=true;active=false;transportError=false;recyclePublished=false;
   published=0;segmented=false;hashed=false;compact=false;commandCapacity=segmentedAvailable()?MaxSegmentedCommands:MaxCommands;uploadUs=waitUs=copyUs=0;allowIndexed=true;
-  canonicalizedColors=0;uploadPreparedSet=false;
+  canonicalizedColors=0;uploadPreparedSet=false;emptyFieldTexture=nullptr;
  }
  size_t commandCount()const{return compact?published:recyclePublished?published+packedCommands.size():commands.size();}
  void append(const Command& c){
@@ -273,7 +275,7 @@ struct Frame {
   }
   textures.swap(packed);
  }
- bool start(const std::vector<uint32_t>* compactWords=nullptr){
+ bool start(const std::vector<uint32_t>* compactWords=nullptr,bool fieldHash=false){
   if(active)return compactWords?false:true;
   if(!valid || !available() || textures.size()>TextureBytes/4)return false;
   if(compactWords && (!compactAvailable() || compactWords->size()<16 ||
@@ -284,10 +286,13 @@ struct Frame {
   // Reserve full descriptor capacity before starting. Texture-heavy frames
   // keep the Device arena rather than regressing F3D3's admission capacity.
   const bool useWC=writeCombined && textures.size()*4<=TextureBytes-MaxCommands*64;
-  segmented=!compact && segmentedAvailable();
-  // F3DB preserves the ordinary arena contract. Explicit segmented mode
-  // takes precedence when both opt-ins are set, and retains direct indexing.
-  hashed=!compact && !segmented && hashingAvailable();
+  // F3DB retains the ordinary command limit. Override F3DA only on the
+  // selected small view, with positive firmware negotiation. Both mode
+  // bits remain fixed for the entire job, including streamed publication.
+  const bool useFieldHash=fieldHash && !compact && useWC && segmentedAvailable() &&
+      control[(Mailbox-0x3fc00000+24)/4]==HashedMagic;
+  segmented=!compact && !useFieldHash && segmentedAvailable();
+  hashed=useFieldHash || (!compact && !segmented && hashingAvailable());
   commandBase=compact?(writeCombined?PaddedCommands:Commands):
       (segmented || useWC)?((Textures+uint32_t(textures.size()*4)+63)&~63u):
       writeCombined && fastCommandsEnabled?PaddedCommands:Commands;
@@ -344,8 +349,8 @@ struct Frame {
  }
  // Native fixture generation keeps batch behavior; live WC rendering starts
  // only after feature/texture admission and before scanline command emission.
- void startStream(){
-  if(writeCombined && streaming && start()){
+ void startStream(bool fieldHash=false){
+  if(writeCombined && streaming && start(nullptr,fieldHash)){
    recyclePublished=true;
    for(const auto& c:commands)packedCommands.push_back(pack(c));
    commands.clear();
@@ -441,6 +446,9 @@ public:
  explicit PreparedTextureBorrow(Frame* frame) : frame_(frame) {
   if(frame_) swapBuffers();
  }
+ // On a newly prepared set the live frame already owns the right
+ // buffers. Keep them through command emission and yield them on exit.
+ void retainOnExit(Frame& frame) noexcept { frame_=&frame; }
  ~PreparedTextureBorrow() {
   if(frame_) swapBuffers();
  }

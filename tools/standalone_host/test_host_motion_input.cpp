@@ -349,6 +349,143 @@ struct HostTest {
     std::cout << "PASS mapping isolation: held keyboard entry/stick, fresh-axis rearm, "
                  "same-model input/disconnect, selected-axis full release, keyboard Skip and Cancel\n";
   }
+  static void alternateMappingEvents(const fs::path &root) {
+    unsigned cases = 0;
+    for (unsigned bus : {BUS_USB, BUS_BLUETOOTH})
+      for (bool signed_axis : {false, true})
+        for (bool digital_alias : {false, true}) {
+      const auto dir = root / std::to_string(cases++), kit = dir / "kit";
+      const auto sd = dir / "sd", input = dir / "input";
+      fs::create_directories(kit); fs::create_directories(input);
+      auto device = gamepad(); device.id.bustype = bus;
+      const int lo = signed_axis ? -32768 : 0, hi = signed_axis ? 32767 : 255;
+      const int center = signed_axis ? 0 : 128;
+      device.axes[ABS_X] = device.axes[ABS_Y] = {center, lo, hi, 0, 0, 0};
+      device.axes[ABS_Z] = device.axes[ABS_RZ] = {lo, lo, hi, 0, 0, 0};
+      device.setKey(BTN_TL2, digital_alias); device.setKey(BTN_TR2, digital_alias);
+      const auto node = input / "event0", keyboard = input / "event1";
+      createNode(node, device);
+      Device keys; keys.name = "Keyboard"; keys.id = {BUS_USB, 0x1234, 1, 1};
+      createNode(keyboard, keys);
+      Host h(kit.string(), (sd / "games/NDS").string(), sd); h.scan(input);
+      const auto mapfile = kit / "inputs/NDS_input_054c_0ce6_v3.map";
+      const auto key = [&](const fs::path &path, int code) {
+        emit(path, {{EV_KEY, code, 1}, {EV_SYN, SYN_REPORT, 0},
+                    {EV_KEY, code, 0}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+      };
+      const auto axis = [&](int code, int value) {
+        emit(node, {{EV_ABS, code, value}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+      };
+      const auto start = [&] { h.menu = h.system_menu = true; h.cursor = 1; h.action(2); };
+      const auto choose = [&] {
+        assert(h.mapping_alternate_prompt && h.cursor == 0);
+        key(keyboard, KEY_DOWN); key(keyboard, KEY_ENTER);
+        assert(h.mapping_step == 0 && h.mapping_alternate);
+      };
+      const std::array<unsigned, 16> primary = {0x321, 0x320, 0x323, 0x322,
+          BTN_EAST, BTN_SOUTH, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR,
+          BTN_SELECT, BTN_START, BTN_THUMBR, 0, 0, 0};
+      start();
+      for (unsigned step = 0; step < primary.size(); ++step) {
+        if (step < 4) {
+          const int code = step < 2 ? ABS_HAT0X : ABS_HAT0Y;
+          axis(code, step % 2 ? -1 : 1); axis(code, 0);
+        } else key(primary[step] ? node : keyboard, primary[step] ? primary[step] : KEY_SPACE);
+      }
+      std::array<uint32_t, 32> saved_primary{};
+      assert(Host::readmap(mapfile, saved_primary));
+      for (unsigned step = 0; step < primary.size(); ++step)
+        assert(saved_primary[Host::button_slots[step]] == primary[step]);
+      choose();
+      for (unsigned step = 0; step < primary.size(); ++step) {
+        assert(h.mapping_step == int(step));
+        if (step < 4) {
+          const int code = step < 2 ? ABS_X : ABS_Y;
+          axis(code, step % 2 ? lo : hi);
+          assert(h.mapping_pending && h.mapping_step == int(step));
+          axis(code, center);
+        } else if (step == 8 || step == 9) {
+          const int code = step == 8 ? ABS_Z : ABS_RZ;
+          const int alias = step == 8 ? BTN_TL2 : BTN_TR2;
+          axis(code, hi);
+          if (digital_alias) {
+            emit(node, {{EV_KEY, alias, 1}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+            assert(h.mappingBinding() == unsigned(alias));
+            emit(node, {{EV_KEY, alias, 0}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+            assert(h.mapping_step == int(step)); // Digital release alone is insufficient.
+          }
+          axis(code, center); assert(h.mapping_step == int(step));
+          axis(code, lo);
+        } else {
+          // A keyboard skip must preserve the nonzero primary half, and
+          // ignore autorepeat even while the menu-entry key remains held.
+          emit(keyboard, {{EV_KEY, KEY_ENTER, 1}, {EV_KEY, KEY_SPACE, 1},
+                          {EV_KEY, KEY_SPACE, 2}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+          assert(h.mapping_step == int(step) && h.mapping_pending);
+          emit(keyboard, {{EV_KEY, KEY_SPACE, 0}, {EV_SYN, SYN_REPORT, 0},
+                          {EV_KEY, KEY_ENTER, 0}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+        }
+        assert(h.mapping_step == (step == 15 ? -1 : int(step + 1)));
+      }
+      assert(!h.mapping_alternate_prompt);
+      std::array<uint32_t, 32> saved{}; assert(Host::readmap(mapfile, saved));
+      for (unsigned step = 0; step < primary.size(); ++step) {
+        const unsigned expected = step < 4 ? 0x300 + 2 * (step < 2 ? ABS_X : ABS_Y) + (step % 2 == 0) :
+            step == 8 ? (digital_alias ? BTN_TL2 : 0x301 + 2 * ABS_Z) :
+            step == 9 ? (digital_alias ? BTN_TR2 : 0x301 + 2 * ABS_RZ) : 0;
+        assert(saved[Host::button_slots[step]] == (primary[step] | (expected << 16)));
+      }
+      // Actual gameplay input processing: D-pad + stick, shoulder + trigger.
+      h.togglemenu();
+      for (unsigned step : {0u, 1u, 2u, 3u, 8u, 9u}) {
+        const unsigned bit = 1u << step;
+        const int code = step < 4 ? (step < 2 ? ABS_X : ABS_Y) : (step == 8 ? ABS_Z : ABS_RZ);
+        const int rest = step < 4 ? center : lo;
+        const int press = step < 4 && step % 2 ? lo : hi;
+        if (step < 4) axis(step < 2 ? ABS_HAT0X : ABS_HAT0Y, step % 2 ? -1 : 1);
+        else { emit(node, {{EV_KEY, int(primary[step]), 1}, {EV_SYN, SYN_REPORT, 0}}); poll(h); }
+        assert(h.lastjoy & bit);
+        axis(code, press);
+        if (step >= 8 && digital_alias) {
+          emit(node, {{EV_KEY, step == 8 ? BTN_TL2 : BTN_TR2, 1}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+        }
+        if (step < 4) axis(step < 2 ? ABS_HAT0X : ABS_HAT0Y, 0);
+        else { emit(node, {{EV_KEY, int(primary[step]), 0}, {EV_SYN, SYN_REPORT, 0}}); poll(h); }
+        assert(h.lastjoy & bit);
+        axis(code, rest);
+        if (step >= 8 && digital_alias) {
+          emit(node, {{EV_KEY, step == 8 ? BTN_TL2 : BTN_TR2, 0}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+        }
+        assert(!(h.lastjoy & bit));
+      }
+      { Host reloaded(kit.string(), (sd / "games/NDS").string(), sd);
+        reloaded.scan(input);
+        // Directory order can put the keyboard before the selected controller.
+        const auto selected = std::find_if(reloaded.pads.begin(), reloaded.pads.end(),
+            [&](const Pad &pad) { return pad.path == node.string(); });
+        assert(selected != reloaded.pads.end() && selected->id == "054c_0ce6");
+        assert(selected->map == saved); }
+
+      // Interrupted alternate sessions keep the committed primary map.
+      start(); key(node, BTN_TL);
+      for (unsigned i = 1; i < primary.size(); ++i) key(keyboard, KEY_SPACE);
+      assert(h.mapping_alternate_prompt); choose(); axis(ABS_X, hi); axis(ABS_X, center);
+      std::array<uint32_t, 32> before_drop{}; assert(Host::readmap(mapfile, before_drop));
+      emit(node, {{EV_SYN, SYN_DROPPED, 0}, {EV_SYN, SYN_REPORT, 0}}); poll(h);
+      assert(h.mapping_step == -1 && !h.mapping_alternate_prompt);
+      std::array<uint32_t, 32> after_drop{};
+      assert(Host::readmap(mapfile, after_drop) && after_drop == before_drop);
+      start(); key(node, BTN_TL);
+      for (unsigned i = 1; i < primary.size(); ++i) key(keyboard, KEY_SPACE);
+      assert(h.mapping_alternate_prompt);
+      fs::remove(node); h.scan(input);
+      assert(!h.mapping_alternate_prompt && h.mapping_step == -1);
+      assert(Host::readmap(mapfile, after_drop) && after_drop == before_drop);
+    }
+    std::cout << "PASS alternate evdev mapping: " << cases
+              << " USB/Bluetooth signed/unsigned analog-only/digital-trigger cases, "
+                 "both passes, OR-held controls, reload, repeat, skip, input loss and disconnect\n";
+  }
   static void mappingCycles(const fs::path &root) {
     struct Range { int lo, hi, rest, pull, halfway; unsigned axis; };
     const std::array<Range, 5> ranges{{
@@ -850,6 +987,7 @@ int main() {
   HostTest::recoverJumpAttack(fs::path(directory) / "jump-attack");
   HostTest::xboxReport(fs::path(directory) / "xbox-report");
   HostTest::mappingIsolation(fs::path(directory) / "mapping-isolation");
+  HostTest::alternateMappingEvents(fs::path(directory) / "alternate-mapping");
   HostTest::mappingCycles(fs::path(directory) / "mapping-cycles");
   HostTest::run(directory);
   HostTest::triggerMappings(fs::path(directory) / "triggers");

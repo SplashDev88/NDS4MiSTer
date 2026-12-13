@@ -450,25 +450,56 @@ inline void pack_full_frame_screen(
     std::uint32_t* destination, const std::uint32_t* source) noexcept
 {
 #if defined(__ARM_NEON)
-    const auto red_mask = vdupq_n_u32(0x0000003fu);
-    const auto green_mask = vdupq_n_u32(0x00000fc0u);
-    const auto blue_mask = vdupq_n_u32(0x0003f000u);
-    for (std::size_t i = 0; i < PlanePixels; i += 4) {
-        const auto pixels = vld1q_u32(source + i);
-        uint32x4_t red, green, blue;
-        if constexpr (PackedInput) {
-            red = pixels;
-            green = vshrq_n_u32(pixels, 2);
-            blue = vshrq_n_u32(pixels, 4);
-        } else {
-            red = vshrq_n_u32(pixels, 18);
-            green = vshrq_n_u32(pixels, 4);
-            blue = vshlq_n_u32(pixels, 10);
+    if constexpr (PackedInput) {
+        // Input keeps six useful bits in each of three bytes. Insert
+        // green above red and blue above both, then discard the high bits.
+        // Independent groups let the CPU overlap shifts with loads.
+        const auto pack = [](uint32x4_t x) {
+            auto rg = vsliq_n_u32(x, vshrq_n_u32(x, 8), 6);
+            return vandq_u32(vsliq_n_u32(rg, vshrq_n_u32(x, 16), 12),
+                             vdupq_n_u32(0x3ffffu));
+        };
+        static_assert(PlanePixels % 32 == 0);
+        // Prefetch every 32 bytes in the 128-byte block three iterations
+        // ahead. The final three iterations have no further valid block.
+        for (std::size_t i = 0; i < PlanePixels; i += 32) {
+            if (i + 96 < PlanePixels) {
+                __builtin_prefetch(source + i + 96, 0, 0);
+                __builtin_prefetch(source + i + 104, 0, 0);
+                __builtin_prefetch(source + i + 112, 0, 0);
+                __builtin_prefetch(source + i + 120, 0, 0);
+            }
+            const auto p0 = vld1q_u32(source + i + 0);
+            const auto p4 = vld1q_u32(source + i + 4);
+            const auto p8 = vld1q_u32(source + i + 8);
+            const auto p12 = vld1q_u32(source + i + 12);
+            const auto p16 = vld1q_u32(source + i + 16);
+            const auto p20 = vld1q_u32(source + i + 20);
+            const auto p24 = vld1q_u32(source + i + 24);
+            const auto p28 = vld1q_u32(source + i + 28);
+            vst1q_u32(destination + i + 0, pack(p0));
+            vst1q_u32(destination + i + 4, pack(p4));
+            vst1q_u32(destination + i + 8, pack(p8));
+            vst1q_u32(destination + i + 12, pack(p12));
+            vst1q_u32(destination + i + 16, pack(p16));
+            vst1q_u32(destination + i + 20, pack(p20));
+            vst1q_u32(destination + i + 24, pack(p24));
+            vst1q_u32(destination + i + 28, pack(p28));
         }
-        const auto packed = vorrq_u32(vandq_u32(red, red_mask),
-            vorrq_u32(vandq_u32(green, green_mask),
-                      vandq_u32(blue, blue_mask)));
-        vst1q_u32(destination + i, packed);
+    } else {
+        const auto red_mask = vdupq_n_u32(0x0000003fu);
+        const auto green_mask = vdupq_n_u32(0x00000fc0u);
+        const auto blue_mask = vdupq_n_u32(0x0003f000u);
+        for (std::size_t i = 0; i < PlanePixels; i += 4) {
+            const auto pixels = vld1q_u32(source + i);
+            const auto red = vshrq_n_u32(pixels, 18);
+            const auto green = vshrq_n_u32(pixels, 4);
+            const auto blue = vshlq_n_u32(pixels, 10);
+            const auto packed = vorrq_u32(vandq_u32(red, red_mask),
+                vorrq_u32(vandq_u32(green, green_mask),
+                          vandq_u32(blue, blue_mask)));
+            vst1q_u32(destination + i, packed);
+        }
     }
 #else
     for (std::size_t i = 0; i < PlanePixels; ++i)

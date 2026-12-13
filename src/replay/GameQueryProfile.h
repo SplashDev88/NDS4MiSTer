@@ -106,6 +106,114 @@ inline constexpr GameQueryIdentity AliensCartridges[] = {
     {{{'B','7','9','P'}}, 0, 0x84a00a96u},
 };
 
+inline constexpr GameQueryIdentity DragonQuestVICartridges[] = {
+    {{{'Y','I','V','E'}}, 0, 0x7e02ab94u},
+    {{{'Y','I','V','J'}}, 0, 0xb4fd141au},
+    {{{'Y','I','V','P'}}, 0, 0xd731205bu},
+    {{{'Y','V','5','E'}}, 0, 0x22681771u},
+    {{{'Y','V','5','J'}}, 0, 0x42a173ffu},
+    {{{'Y','V','5','P'}}, 0, 0x204e24ffu},
+    {{{'Y','V','I','E'}}, 0, 0x8e0b4899u},
+    {{{'Y','V','I','J'}}, 0, 0xebe8070bu},
+    {{{'Y','V','I','P'}}, 0, 0xbf253b94u},
+};
+
+inline constexpr GameQueryIdentity FieldHashCartridges[] = {
+    {{{'Y','V','I','E'}}, 0, 0x8e0b4899u},
+    {{{'Y','V','I','J'}}, 0, 0xebe8070bu},
+    {{{'Y','V','I','P'}}, 0, 0xbf253b94u},
+};
+
+inline constexpr GameQueryIdentity WindowRowCartridges[] = {
+    {{{'Y','V','I','E'}}, 0, 0x8e0b4899u},
+    {{{'Y','V','I','J'}}, 0, 0xebe8070bu},
+    {{{'Y','V','I','P'}}, 0, 0xbf253b94u},
+};
+
+inline constexpr GameQueryIdentity CabinViewCartridges[] = {
+    {{{'Y','V','5','E'}}, 0, 0x22681771u},
+    {{{'Y','V','5','J'}}, 0, 0x42a173ffu},
+    {{{'Y','V','5','P'}}, 0, 0x204e24ffu},
+};
+
+inline constexpr GameQueryIdentity PackedFieldCartridges[] = {
+    {{{'Y','I','V','E'}}, 0, 0x7e02ab94u},
+    {{{'Y','I','V','J'}}, 0, 0xb4fd141au},
+    {{{'Y','I','V','P'}}, 0, 0xd731205bu},
+    {{{'Y','V','I','E'}}, 0, 0x8e0b4899u},
+    {{{'Y','V','I','J'}}, 0, 0xebe8070bu},
+    {{{'Y','V','I','P'}}, 0, 0xbf253b94u},
+};
+
+inline constexpr GameQueryIdentity TwoQueryGroupsCartridges[] = {
+    {{{'Y','D','Q','E'}}, 0, 0x63c44e2du},
+    {{{'Y','D','Q','J'}}, 0, 0x4891ace3u},
+    {{{'Y','D','Q','P'}}, 0, 0x7083cd8au},
+};
+
+inline constexpr GameQueryIdentity InactiveBlendCartridges[] = {
+    {{{'Y','D','Q','E'}}, 0, 0x63c44e2du},
+    {{{'Y','D','Q','J'}}, 0, 0x4891ace3u},
+    {{{'Y','D','Q','P'}}, 0, 0x7083cd8au},
+};
+
+inline constexpr GameQueryIdentity RetainPreparedCartridges[] = {
+    {{{'Y','I','V','E'}}, 0, 0x7e02ab94u},
+    {{{'Y','I','V','J'}}, 0, 0xb4fd141au},
+    {{{'Y','I','V','P'}}, 0, 0xd731205bu},
+    {{{'Y','D','Q','E'}}, 0, 0x63c44e2du},
+    {{{'Y','D','Q','J'}}, 0, 0x4891ace3u},
+    {{{'Y','D','Q','P'}}, 0, 0x7083cd8au},
+};
+
+inline constexpr GameQueryIdentity WordFieldCartridges[] = {
+    {{{'Y','V','5','E'}}, 0, 0x22681771u},
+    {{{'Y','V','5','J'}}, 0, 0x42a173ffu},
+    {{{'Y','V','5','P'}}, 0, 0x204e24ffu},
+};
+
+inline constexpr GameQueryIdentity DirectFieldCartridges[] = {
+    {{{'Y','I','V','E'}}, 0, 0x7e02ab94u},
+    {{{'Y','I','V','J'}}, 0, 0xb4fd141au},
+    {{{'Y','I','V','P'}}, 0, 0xd731205bu},
+    {{{'Y','V','5','E'}}, 0, 0x22681771u},
+    {{{'Y','V','5','J'}}, 0, 0x42a173ffu},
+    {{{'Y','V','5','P'}}, 0, 0x204e24ffu},
+    {{{'Y','V','I','E'}}, 0, 0x8e0b4899u},
+    {{{'Y','V','I','J'}}, 0, 0xebe8070bu},
+    {{{'Y','V','I','P'}}, 0, 0xbf253b94u},
+    {{{'Y','D','Q','E'}}, 0, 0x63c44e2du},
+    {{{'Y','D','Q','J'}}, 0, 0x4891ace3u},
+    {{{'Y','D','Q','P'}}, 0, 0x7083cd8au},
+};
+
+inline constexpr GameQueryIdentity InfiniteSpaceCartridges[] = {
+    {{{'C','6','C','E'}}, 0, 0x7ea972d8u},
+    {{{'C','6','C','J'}}, 0, 0x9e9d02d0u},
+    {{{'C','6','C','P'}}, 0, 0x17eeb520u},
+};
+
+inline constexpr GameQueryIdentity ColumnRunsCartridges[] = {
+    {{{'A','D','2','E'}}, 0, 0x3a5bb145u},
+    {{{'A','D','2','J'}}, 0, 0xb996bec2u},
+    {{{'A','D','2','J'}}, 1, 0x3a463e0bu},
+    {{{'A','D','2','K'}}, 0, 0xa9536cbau},
+    {{{'A','D','2','P'}}, 0, 0x20d8f641u},
+    {{{'A','D','3','E'}}, 0, 0xcae6d1acu},
+    {{{'A','D','3','J'}}, 0, 0x67843d47u},
+    {{{'A','D','3','J'}}, 1, 0x0ab932ebu},
+    {{{'A','D','3','K'}}, 0, 0x440ad8c8u},
+    {{{'A','D','3','P'}}, 0, 0xbac31623u},
+    {{{'A','D','5','E'}}, 0, 0xeb50d784u},
+    {{{'A','D','7','E'}}, 0, 0xc2c6fb39u},
+    {{{'A','D','7','P'}}, 0, 0xef6207d3u},
+    {{{'A','D','G','E'}}, 0, 0xefe4446du},
+    {{{'A','D','G','J'}}, 0, 0x5924b865u},
+    {{{'A','D','G','J'}}, 1, 0xdaf438acu},
+    {{{'A','D','G','K'}}, 0, 0x2b4167fau},
+    {{{'A','D','G','P'}}, 0, 0xaf794104u},
+};
+
 inline constexpr GameQueryIdentity BatmanCartridges[] = {
     {{{'B','3','B','E'}}, 0, 0x044a4b9fu},
     {{{'B','3','B','P'}}, 0, 0x7d9ec625u},
@@ -306,6 +414,15 @@ inline bool dawn_renderer_port_profile(const GameQuerySelection& selected)
 #include "replay/DawnRendererPortCartridges.inc"
     };
     return gta_retail_render_profile(selected) || matches_game_cartridge(selected, cartridges);
+}
+
+// Reuse the validated cartridge and launcher header list, including
+// region, revision and CRC. Kiosk demos and unknown headers stay out.
+inline bool nsmb_palette_profile(const GameQuerySelection& selected)
+{
+    const auto& code = selected.identity.code;
+    return code[0] == 'A' && code[1] == '2' && code[2] == 'D' &&
+           dawn_renderer_port_profile(selected);
 }
 
 // Existing bounded perspective shortcut and exact neutral-white shader.

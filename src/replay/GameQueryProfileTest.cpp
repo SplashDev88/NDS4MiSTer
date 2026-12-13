@@ -20,8 +20,93 @@ static GameQueryHeader load_header(const char* path)
     return header;
 }
 
+static void check_regional_profiles()
+{
+    enum Game { DQ4, DQ5, DQ6, DQ9, SPACE, DOGS };
+    constexpr struct { GameQueryIdentity id; Game game; } cases[] = {
+        {{{{'Y','I','V','E'}}, 0, 0x7e02ab94u}, DQ4},
+        {{{{'Y','I','V','J'}}, 0, 0xb4fd141au}, DQ4},
+        {{{{'Y','I','V','P'}}, 0, 0xd731205bu}, DQ4},
+        {{{{'Y','V','5','E'}}, 0, 0x22681771u}, DQ5},
+        {{{{'Y','V','5','J'}}, 0, 0x42a173ffu}, DQ5},
+        {{{{'Y','V','5','P'}}, 0, 0x204e24ffu}, DQ5},
+        {{{{'Y','V','I','E'}}, 0, 0x8e0b4899u}, DQ6},
+        {{{{'Y','V','I','J'}}, 0, 0xebe8070bu}, DQ6},
+        {{{{'Y','V','I','P'}}, 0, 0xbf253b94u}, DQ6},
+        {{{{'Y','D','Q','E'}}, 0, 0x63c44e2du}, DQ9},
+        {{{{'Y','D','Q','J'}}, 0, 0x4891ace3u}, DQ9},
+        {{{{'Y','D','Q','P'}}, 0, 0x7083cd8au}, DQ9},
+        {{{{'C','6','C','E'}}, 0, 0x7ea972d8u}, SPACE},
+        {{{{'C','6','C','J'}}, 0, 0x9e9d02d0u}, SPACE},
+        {{{{'C','6','C','P'}}, 0, 0x17eeb520u}, SPACE},
+        {{{{'A','D','2','E'}}, 0, 0x3a5bb145u}, DOGS},
+        {{{{'A','D','2','J'}}, 0, 0xb996bec2u}, DOGS},
+        {{{{'A','D','2','J'}}, 1, 0x3a463e0bu}, DOGS},
+        {{{{'A','D','2','K'}}, 0, 0xa9536cbau}, DOGS},
+        {{{{'A','D','2','P'}}, 0, 0x20d8f641u}, DOGS},
+        {{{{'A','D','3','E'}}, 0, 0xcae6d1acu}, DOGS},
+        {{{{'A','D','3','J'}}, 0, 0x67843d47u}, DOGS},
+        {{{{'A','D','3','J'}}, 1, 0x0ab932ebu}, DOGS},
+        {{{{'A','D','3','K'}}, 0, 0x440ad8c8u}, DOGS},
+        {{{{'A','D','3','P'}}, 0, 0xbac31623u}, DOGS},
+        {{{{'A','D','5','E'}}, 0, 0xeb50d784u}, DOGS},
+        {{{{'A','D','7','E'}}, 0, 0xc2c6fb39u}, DOGS},
+        {{{{'A','D','7','P'}}, 0, 0xef6207d3u}, DOGS},
+        {{{{'A','D','G','E'}}, 0, 0xefe4446du}, DOGS},
+        {{{{'A','D','G','J'}}, 0, 0x5924b865u}, DOGS},
+        {{{{'A','D','G','J'}}, 1, 0xdaf438acu}, DOGS},
+        {{{{'A','D','G','K'}}, 0, 0x2b4167fau}, DOGS},
+        {{{{'A','D','G','P'}}, 0, 0xaf794104u}, DOGS},
+    };
+    for (const auto& fixture : cases) {
+        const auto game = fixture.game;
+        auto verify = [game](const GameQuerySelection& selected, bool known) {
+            check(matches_game_cartridge(selected, DragonQuestVICartridges) ==
+                  (known && (game == DQ4 || game == DQ5 || game == DQ6)), "DragonQuestVI regional profile");
+            check(matches_game_cartridge(selected, FieldHashCartridges) ==
+                  (known && (game == DQ6)), "FieldHash regional profile");
+            check(matches_game_cartridge(selected, WindowRowCartridges) ==
+                  (known && (game == DQ6)), "WindowRow regional profile");
+            check(matches_game_cartridge(selected, CabinViewCartridges) ==
+                  (known && (game == DQ5)), "CabinView regional profile");
+            check(matches_game_cartridge(selected, PackedFieldCartridges) ==
+                  (known && (game == DQ4 || game == DQ6)), "PackedField regional profile");
+            check(matches_game_cartridge(selected, TwoQueryGroupsCartridges) ==
+                  (known && (game == DQ9)), "TwoQueryGroups regional profile");
+            check(matches_game_cartridge(selected, InactiveBlendCartridges) ==
+                  (known && (game == DQ9)), "InactiveBlend regional profile");
+            check(matches_game_cartridge(selected, RetainPreparedCartridges) ==
+                  (known && (game == DQ4 || game == DQ9)), "RetainPrepared regional profile");
+            check(matches_game_cartridge(selected, WordFieldCartridges) ==
+                  (known && (game == DQ5)), "WordField regional profile");
+            check(matches_game_cartridge(selected, DirectFieldCartridges) ==
+                  (known && (game == DQ4 || game == DQ5 || game == DQ6 || game == DQ9)), "DirectField regional profile");
+            check(matches_game_cartridge(selected, InfiniteSpaceCartridges) ==
+                  (known && (game == SPACE)), "InfiniteSpace regional profile");
+            check(matches_game_cartridge(selected, ColumnRunsCartridges) ==
+                  (known && (game == DOGS)), "ColumnRuns regional profile");
+        };
+        GameQuerySelection item {GameQueryProfile::Fast, fixture.id, true};
+        verify(item, true);
+        verify({GameQueryProfile::Fast, fixture.id, false}, false);
+        for (unsigned rev = 0; rev < 256; ++rev) {
+            item.identity.revision = static_cast<std::uint8_t>(rev);
+            verify(item, rev == fixture.id.revision);
+        }
+        for (unsigned bit = 0; bit < 32; ++bit) {
+            item.identity = fixture.id;
+            item.identity.header_crc32 ^= 1u << bit;
+            verify(item, false);
+        }
+        item.identity = fixture.id;
+        item.identity.code[3] = '?';
+        verify(item, false);
+    }
+}
+
 int main(int argc, char** argv)
 {
+    check_regional_profiles();
     constexpr GameQueryIdentity logic_cartridges[] = {
         {{{'A','M','C','E'}}, 0, 0x62424ee7u},
         {{{'A','M','C','P'}}, 0, 0x6a9adf5fu},

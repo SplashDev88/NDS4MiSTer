@@ -464,6 +464,7 @@ class Host {
   std::string mapping_path, mapping_release_pad, mapping_release_path;
   int mapping_release_axis = -1;
   bool mapping_pending = false, mapping_ready = true;
+  bool mapping_alternate = false, mapping_alternate_prompt = false;
   std::array<uint32_t, 32> new_map{};
   bool board_buttons_initialized = false, board_press_menu = false,
        board_press_mapping = false;
@@ -1510,7 +1511,7 @@ class Host {
     }
   }
   void animateMenu(uint64_t now) {
-    if (!menu || storage_job || storage_choices || mapping_step >= 0 ||
+    if (!menu || storage_job || storage_choices || mapping_step >= 0 || mapping_alternate_prompt ||
         reset_confirm || recent_clear_confirm || firmware_error_dialog)
       return;
     if (browser) {
@@ -1594,7 +1595,7 @@ class Host {
       dirty = false;
       return;
     }
-    if (system_menu && mapping_step < 0 && !reset_confirm && !recent_clear_confirm && !firmware_error_dialog) {
+    if (system_menu && mapping_step < 0 && !mapping_alternate_prompt && !reset_confirm && !recent_clear_confirm && !firmware_error_dialog) {
       drawSystem();
       return;
     }
@@ -1617,6 +1618,15 @@ class Host {
       }
       rows[15] = "       Return to menu";
       selected = 15;
+    } else if (mapping_alternate_prompt) {
+      frame.setTitle("Define buttons");
+      // MiSTer Main MENU_JOYDIGMAP3: identical text, rows and default No.
+      rows[6] = "    Do you want to setup";
+      rows[7] = "    alternative buttons?";
+      rows[8] = "           No";
+      rows[9] = "           Yes";
+      rows[10] = "     A/Enter to confirm";
+      selected = 8 + cursor;
     } else if (mapping_step >= 0) {
       frame.setTitle("Define buttons");
       rows[3] = std::string(" Press: ") + button_names[mapping_step];
@@ -1694,7 +1704,7 @@ class Host {
       if (independent_outputs_supported && !display_menu)
         lid_gap_row = mainMenuRow(LID_CURSOR);
     }
-    const unsigned arrows = browser || mapping_step >= 0 || reset_confirm || recent_clear_confirm || firmware_error_dialog ? 0
+    const unsigned arrows = browser || mapping_step >= 0 || mapping_alternate_prompt || reset_confirm || recent_clear_confirm || firmware_error_dialog ? 0
                             : (system_menu || display_menu) ? nds_osd::arrow_left
                                           : nds_osd::arrow_right;
     nds_osd::Row lid_carry{};
@@ -1755,7 +1765,7 @@ class Host {
     browser = system_menu = display_menu = reset_confirm = false;
     recent_view = recent_clear_confirm = choosing_firmware = storage_devices =
         false;
-    mapping_step = -1;
+    cancelMapping();
     cursor = 0;
     dirty = true;
     message.clear();
@@ -1783,6 +1793,18 @@ class Host {
         cursor = 1;
         dirty = true;
       }
+      return;
+    }
+    if (mapping_alternate_prompt) {
+      if (a == 0 || a == 1) cursor ^= 1;
+      if (a == 2 || a == 3 || a == 4) {
+        const bool alternate = a == 2 && cursor == 1;
+        mapping_alternate_prompt = false;
+        repeat_action = -1;
+        cursor = 1; // Return to Define NDS buttons, with primary map saved.
+        if (alternate) beginMapping(true);
+      }
+      dirty = true;
       return;
     }
     if (a == 4) {
@@ -1920,19 +1942,7 @@ class Host {
             openCoreBrowser();
             break;
           case 1:
-            mapping_step = 0;
-            mapping_pad.clear();
-            mapping_path.clear();
-            mapping_release_pad.clear();
-            mapping_release_path.clear();
-            mapping_release_axis = -1;
-            new_map.fill(0);
-            mapping_pending = false;
-            for (auto &pad : pads)
-              for (unsigned axis = 0; axis < ABS_CNT; ++axis)
-                pad.mapping_axis_ready[axis] = mappingAxisNeutral(pad, axis);
-            mapping_ready = mappingNeutral();
-            repeat_action = -1;
+            beginMapping();
             break;
           case 2:
             reset_confirm = true;
@@ -2089,7 +2099,7 @@ class Host {
     browser = system_menu = display_menu = false;
     recent_view = recent_clear_confirm = choosing_firmware = storage_devices =
         false;
-    mapping_step = -1;
+    cancelMapping();
     neutralInput();
     dirty = true;
     log(title + ": " + detail);
@@ -2527,12 +2537,11 @@ class Host {
       if (it->disconnected || stat(it->path.c_str(), &node) < 0 ||
           fstat(it->fd, &opened) < 0 || node.st_ino != opened.st_ino ||
           node.st_dev != opened.st_dev) {
-        if (mapping_step >= 0 &&
+        if ((mapping_step >= 0 || mapping_alternate_prompt) &&
             ((it->id == mapping_pad && it->path == mapping_path) ||
              (mapping_pending && it->id == mapping_release_pad &&
               it->path == mapping_release_path))) {
-          mapping_step = -1;
-          mapping_pending = false;
+          cancelMapping();
           message = "Controller disconnected";
           dirty = true;
         }
@@ -2685,6 +2694,44 @@ class Host {
       if (int(code) != except && p.pressed[code]) return false;
     return true;
   }
+  void cancelMapping() {
+    mapping_step = -1;
+    mapping_pending = mapping_alternate = mapping_alternate_prompt = false;
+    repeat_action = -1;
+  }
+  void beginMapping(bool alternate = false) {
+    mapping_alternate = alternate;
+    mapping_alternate_prompt = false;
+    mapping_step = 0;
+    if (!alternate) {
+      mapping_pad.clear();
+      mapping_path.clear();
+      new_map.fill(0);
+    } else {
+      // The primary map has already been committed, just like Main. Build
+      // the optional second pass in memory; cancel must not change that file.
+      for (auto slot : button_slots) new_map[slot] &= 0xffff;
+    }
+    mapping_release_pad.clear();
+    mapping_release_path.clear();
+    mapping_release_axis = -1;
+    mapping_pending = false;
+    for (auto &pad : pads)
+      for (unsigned axis = 0; axis < ABS_CNT; ++axis)
+        pad.mapping_axis_ready[axis] = mappingAxisNeutral(pad, axis);
+    mapping_ready = mappingNeutral();
+    repeat_action = -1;
+  }
+  unsigned mappingBinding() const {
+    return (new_map[button_slots[mapping_step]] >> (mapping_alternate ? 16 : 0)) & 0xffff;
+  }
+  void setMappingBinding(unsigned code) {
+    auto &slot = new_map[button_slots[mapping_step]];
+    // Primary remapping replaces the old pair. Only the optional second
+    // pass preserves the first binding, including when Space/USER skips it.
+    slot = mapping_alternate ? (slot & 0xffffu) | ((code & 0xffffu) << 16)
+                             : code & 0xffffu;
+  }
   bool mappingNeutral() const {
     if (mapping_pending) {
       if (mapping_release_pad.empty()) return true; // Completed USER skip.
@@ -2693,7 +2740,7 @@ class Host {
             p.path == mapping_release_path) {
           // An unassigned slot is a keyboard skip. Only Space itself has to
           // come up, even if Enter or a modifier is still held.
-          if (new_map[button_slots[mapping_step]] == 0)
+          if (mappingBinding() == 0)
             return !p.pressed[KEY_SPACE];
           return mappingKeysReleased(p) &&
               (mapping_release_axis < 0 || mappingAxisNeutral(p, mapping_release_axis));
@@ -2717,10 +2764,18 @@ class Host {
           atomicFile(fs::path(kit) / "inputs" /
                          ("NDS_input_" + mapping_pad + "_v3.map"),
                      new_map.data(), sizeof(new_map));
-          for (auto &pad : pads)
+          for (auto &pad : pads) {
             if (pad.id == mapping_pad) pad.map = new_map;
+            // Main offers the second pass for joypads, not keyboard maps.
+            if (!mapping_alternate && pad.pad && !pad.disconnected &&
+                pad.id == mapping_pad && pad.path == mapping_path)
+              mapping_alternate_prompt = true;
+          }
         }
         mapping_step = -1;
+        mapping_alternate = false;
+        if (mapping_alternate_prompt) cursor = 0;
+        repeat_action = -1;
         message.clear();
         // The chosen gesture is released. Do not carry cached pre-wizard
         // menu/game button state into the newly saved mapping.
@@ -2731,8 +2786,7 @@ class Host {
   }
   void mappingPress(Pad &p, int code) {
     if (code == KEY_ESC || code == KEY_F12) {
-      mapping_step = -1;
-      mapping_pending = false;
+      cancelMapping();
       dirty = true;
       return;
     }
@@ -2741,12 +2795,12 @@ class Host {
       // the button binding used by previous versions. Do not require a driver
       // to advertise or deliver that alias: an axis-only pull is sufficient.
       if (mapping_release_pad == p.id && mapping_release_path == p.path) {
-        auto &chosen = new_map[button_slots[mapping_step]];
+        const auto chosen = mappingBinding();
         if ((code == BTN_TL2 && (chosen == 0x300 + ABS_Z * 2 ||
                                 chosen == 0x301 + ABS_Z * 2)) ||
             (code == BTN_TR2 && (chosen == 0x300 + ABS_RZ * 2 ||
                                 chosen == 0x301 + ABS_RZ * 2)))
-          chosen = code;
+          setMappingBinding(code);
       }
       return;
     }
@@ -2758,7 +2812,7 @@ class Host {
       mapping_path = p.path;
     }
     if (code == KEY_SPACE || (mapping_pad == p.id && mapping_path == p.path)) {
-      new_map[button_slots[mapping_step]] = code == KEY_SPACE ? 0 : code;
+      setMappingBinding(code == KEY_SPACE ? 0 : code);
       mapping_release_pad = p.id;
       mapping_release_path = p.path;
       mapping_release_axis = code >= 0x300 && code < 0x300 + ABS_CNT * 2 ?
@@ -2769,7 +2823,7 @@ class Host {
   }
   void mappingSkip() {
     if (mapping_step < 0 || !mapping_ready || !mappingNeutral()) return;
-    new_map[button_slots[mapping_step]] = 0;
+    setMappingBinding(0);
     mapping_release_pad.clear();
     mapping_release_path.clear();
     mapping_release_axis = -1;
@@ -2791,7 +2845,7 @@ class Host {
     if (!board_buttons_previous && buttons) {
       board_buttons_gesture = buttons;
       board_press_menu = menu;
-      board_press_mapping = mapping_step >= 0;
+      board_press_mapping = mapping_step >= 0 || mapping_alternate_prompt;
       board_press_mapping_step = mapping_step;
     } else if (buttons && board_buttons_gesture) {
       board_buttons_gesture |= buttons;
@@ -2801,11 +2855,14 @@ class Host {
     const auto gesture = board_buttons_gesture;
     board_buttons_gesture = 0;
     // Do not apply a release to a different menu/wizard entered while held.
-    if (board_press_menu != menu || board_press_mapping != (mapping_step >= 0)) return;
+    if (board_press_menu != menu || board_press_mapping != (mapping_step >= 0 || mapping_alternate_prompt)) return;
+    if (mapping_alternate_prompt) {
+      if ((gesture & 1) && board_press_mapping_step == -1) action(4);
+      return;
+    }
     if (mapping_step >= 0) {
       if (gesture & 1) { // OSD wins a chord; cancel without saving the draft.
-        mapping_step = -1;
-        mapping_pending = false;
+        cancelMapping();
         dirty = true;
       } else if ((gesture & 2) && board_press_mapping_step == mapping_step) {
         mappingSkip();
@@ -3062,9 +3119,8 @@ class Host {
           continue;
         }
         if (e.type == EV_SYN && e.code == SYN_DROPPED) {
-          if (mapping_step >= 0) {
-            mapping_step = -1;
-            mapping_pending = false;
+          if (mapping_step >= 0 || mapping_alternate_prompt) {
+            cancelMapping();
             message = "Input interrupted; define again";
             dirty = true;
           }

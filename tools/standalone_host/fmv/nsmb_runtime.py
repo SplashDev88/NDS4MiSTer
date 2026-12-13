@@ -6,7 +6,9 @@ The original local input packet, active connection and sequencer paths remain.
 Bone-read reduction deliberately retains stale transforms for six body parts;
 it is an optional compatibility tradeoff, not a proven equivalent shortcut.
 """
+import hashlib
 import struct
+import zlib
 import json
 from pathlib import Path
 from ndspy import code, _common
@@ -31,6 +33,30 @@ MODES = {
 }
 
 
+def matches_image(source, profile, progress):
+    if source.size != profile['source_size']:
+        return False
+    if 'wii_u_vc_sha1' not in profile:
+        identity = source.sha256(progress)
+        return identity == profile['source_sha256'] or identity == profile.get('wii_u_vc_sha256')
+
+    # For the European and Japanese Wii U releases the catalog gives SHA-1
+    # and CRC32. Check both in the same read as the retail SHA-256. The ARM9
+    # layout, SHA-256 and hook sites must still match the regional cartridge.
+    vc_hash = hashlib.sha1()
+    crc = 0
+
+    def observe(offset, block):
+        nonlocal crc
+        vc_hash.update(block)
+        crc = zlib.crc32(block, crc)
+
+    identity = source.sha256(progress, on_block=observe)
+    return identity == profile['source_sha256'] or (
+        vc_hash.hexdigest() == profile['wii_u_vc_sha1'] and
+        f'{crc:08x}' == profile['wii_u_vc_crc32'])
+
+
 def assemble(source, mode, progress=lambda n: None):
     require(mode in MODES, 'unknown NSMB experiment mode')
     header = bytearray(source.read(0, 512))
@@ -39,11 +65,9 @@ def assemble(source, mode, progress=lambda n: None):
     registry = json.loads((Path(__file__).parent/'nsmb_hooks.json').read_text())
     profile = select_profile(registry, header, raw)
     require(profile is not None, 'no game-code/ARM9-CRC32 hook profile')
-    require(source.size == profile['source_size'] and
-            source.sha256(progress) in (profile['source_sha256'], profile.get('wii_u_vc_sha256')),
-            'unqualified NSMB cartridge identity')
     require([offset, entry, address, length] == profile['arm9_layout'] and
             digest(raw) == profile['arm9_sha256'], 'unexpected NSMB ARM9 code/layout')
+    require(matches_image(source, profile, progress), 'unqualified NSMB cartridge identity')
     arm = code.MainCodeFile(raw, address)
     require(arm.codeSettingsOffs == profile['code_settings'] and
             len(arm.sections) == profile['section_count'], 'unexpected NSMB autoload table')
@@ -91,6 +115,65 @@ def assemble(source, mode, progress=lambda n: None):
         branch = 0xea000000 | (((0xd00-bone_at-8)//4) & 0xffffff)
         struct.pack_into('<I', data, bone_at, branch)
     section.data = data
+    # Advance horizontal sensors across confirmed empty spans, while
+    # retaining each boundary and detailed terrain check. Only recognized
+    # source hashes qualify after the cartridge and executable checks.
+    stage_scans = {
+        '9f67fef1b4c73e966767f6153431ada3751dc1b0da2c70f386c14a5e3017f354': (0x1fffd5c, 32672, 'f974ec50c7859740caefa10defd36993aac04b8bdfb4f7f2ecd9630aa13c089c',
+            'f0472de900a0a0e10190a0e10280a0e10360a0e120709de50050a0e3240000eb05c050e00400000af087bdb80150a0e3'
+            '0680a0e124709de51a0000eaf421d9e1f631d9e1bcc1d9e105c09ce1000057031000001a100058e3100078130d00001a'
+            '000058e3f0c1d9b1f2c1d9a101c04ca202c04ca00cc042b00240e0a10240a0b1ff4004e204005ce104c0a081f0c00ce2'
+            '2cc2a0e1982c22e0082082e0073083e0b421c9e1b631c9e10a00a0e10910a0e1d9ffffea00c0a0e3bac1c1e1bcc1c1e1'
+            'f421d1e1f031d1e1030052e1f231d1a1020053a1050000daf631d1e1fcc0d1e10c0053e1fec0d1a103005ca1020000ca'
+            '0100a0e31eff2fe168b108020cc01fe500c09ce5b2c0dce120001ce301cb8012b0c7dc110c200210ff2c02e2ff3c03e2'
+            '832282e022c480e06422dce5bc21c1e1010052e30200a0911eff2f9170402de90150a0e10060a0e1c8409fe5004094e5'
+            'c4c09fe502219ce7f431d5e1f611d5e1f03003e2f01001e2231281e08110a0e1b12092e1ba21c5e1b811d5e1020001e0'
+            '0f0a10e30000a0037080bd080200c1e1800010e30000a0137080bd18'
+        ),
+        'dd2e519a9e46134e213e6e63dd2b478d9a258627769b777baddb2316dc21b81d': (0x1fffcdc, 32544, 'bc3730bf576c23ef718dcf0b2f14f187b7eeaddcdcacaf62725783cc0ab4501f',
+            'f0472de900a0a0e10190a0e10280a0e10360a0e120709de50050a0e3240000eb05c050e00400000af087bdb80150a0e3'
+            '0680a0e124709de51a0000eaf021d9e1f231d9e1b8c1d9e105c09ce1000057031000001a100058e3100078130d00001a'
+            '000058e3fcc0d9b1fec0d9a101c04ca202c04ca00cc042b00240e0a10240a0b1ff4004e204005ce104c0a081f0c00ce2'
+            '2cc2a0e1982c22e0082082e0073083e0b021c9e1b231c9e10a00a0e10910a0e1d9ffffea00c0a0e3b6c1c1e1b8c1c1e1'
+            'f021d1e1fc30d1e1030052e1fe30d1a1020053a1050000daf231d1e1f8c0d1e10c0053e1fac0d1a103005ca1020000ca'
+            '0100a0e31eff2fe104da09020cc01fe500c09ce5b2c0dce120001ce301cb8012b0c7dc110c200210ff2c02e2ff3c03e2'
+            '832282e022c480e06422dce5b821c1e1010052e30200a0911eff2f9170402de90150a0e10060a0e1c8409fe5004094e5'
+            'c4c09fe502219ce7f031d5e1f211d5e1f03003e2f01001e2231281e08110a0e1b12092e1b621c5e1b411d5e1020001e0'
+            '0f0a10e30000a0037080bd080200c1e1800010e30000a0137080bd18'
+        ),
+        '331e7e9d3f409e5b47f4c56b977dbd5b51cc2fa014855042cbaaf823580f47d1': (0x1fffcdc, 32544, '9928d5c90a6d5d23b939f8366733b85a4a8591c3138955bdb6d6f5c6eb2913b7',
+            'f0472de900a0a0e10190a0e10280a0e10360a0e120709de50050a0e3240000eb05c050e00400000af087bdb80150a0e3'
+            '0680a0e124709de51a0000eaf021d9e1f231d9e1b8c1d9e105c09ce1000057031000001a100058e3100078130d00001a'
+            '000058e3fcc0d9b1fec0d9a101c04ca202c04ca00cc042b00240e0a10240a0b1ff4004e204005ce104c0a081f0c00ce2'
+            '2cc2a0e1982c22e0082082e0073083e0b021c9e1b231c9e10a00a0e10910a0e1d9ffffea00c0a0e3b6c1c1e1b8c1c1e1'
+            'f021d1e1fc30d1e1030052e1fe30d1a1020053a1050000daf231d1e1f8c0d1e10c0053e1fac0d1a103005ca1020000ca'
+            '0100a0e31eff2fe180a708020cc01fe500c09ce5b2c0dce120001ce301cb8012b0c7dc110c200210ff2c02e2ff3c03e2'
+            '832282e022c480e06422dce5b821c1e1010052e30200a0911eff2f9170402de90150a0e10060a0e1c8409fe5004094e5'
+            'c4c09fe502219ce7f031d5e1f211d5e1f03003e2f01001e2231281e08110a0e1b12092e1b621c5e1b411d5e1020001e0'
+            '0f0a10e30000a0037080bd080200c1e1800010e30000a0137080bd18'
+        ),
+        '86ef4b05ba8057a6e21015948221db9a3c26bf4df4c67c038acf794589b7cfc2': (0x1fffcdc, 32544, 'af01957aac286258f66f2a1b755ac92c343d98ca8e74e5e353f361e5ccef5954',
+            'f0472de900a0a0e10190a0e10280a0e10360a0e120709de50050a0e3240000eb05c050e00400000af087bdb80150a0e3'
+            '0680a0e124709de51a0000eaf021d9e1f231d9e1b8c1d9e105c09ce1000057031000001a100058e3100078130d00001a'
+            '000058e3fcc0d9b1fec0d9a101c04ca202c04ca00cc042b00240e0a10240a0b1ff4004e204005ce104c0a081f0c00ce2'
+            '2cc2a0e1982c22e0082082e0073083e0b021c9e1b231c9e10a00a0e10910a0e1d9ffffea00c0a0e3b6c1c1e1b8c1c1e1'
+            'f021d1e1fc30d1e1030052e1fe30d1a1020053a1050000daf231d1e1f8c0d1e10c0053e1fac0d1a103005ca1020000ca'
+            '0100a0e31eff2fe164bd08020cc01fe500c09ce5b2c0dce120001ce301cb8012b0c7dc110c200210ff2c02e2ff3c03e2'
+            '832282e022c480e06422dce5b821c1e1010052e30200a0911eff2f9170402de90150a0e10060a0e1c8409fe5004094e5'
+            'c4c09fe502219ce7f031d5e1f211d5e1f03003e2f01001e2231281e08110a0e1b12092e1b621c5e1b411d5e1020001e0'
+            '0f0a10e30000a0037080bd080200c1e1800010e30000a0137080bd18'
+        ),
+    }
+    scan = stage_scans.get(profile['source_sha256'])
+    if 'packet_lookup' in requested and scan is not None:
+        start, size, expected, scan_hex = scan
+        itcm = arm.sections[1]
+        off = start - itcm.ramAddress
+        require(itcm.ramAddress == 0x1ff8000 and len(itcm.data) == size and
+                0 <= off <= size-0x228 and digest(itcm.data[off:off+0x228]) == expected,
+                'NSMB stage tile lookup differs')
+        scan_code = bytes.fromhex(scan_hex)
+        itcm.data[off:off+len(scan_code)] = scan_code
     progress(source.size)
     # The DS loader accepts an uncompressed ARM9 (as used by our FMV profiles).
     # Recompressing this small executable in Python costs tens of seconds on

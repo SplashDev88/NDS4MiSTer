@@ -1654,6 +1654,22 @@ private:
         }
 
 #if defined(__arm__) && defined(__ARM_NEON)
+        // For X in (0,256), F = X + floor(X*(256-X)*(W0-W1)/D),
+        // D = X*W0 + (256-X)*W1. X*(256-X) <= 16384 and D >=
+        // 256*min(W0,W1). Under the strict bound below the correction
+        // is -1 on descending W, and zero otherwise. Exclude both ends.
+        inline bool UnitWSpan(s32 firstX, s32 endX) const noexcept
+        {
+            static_assert(dir == 0);
+            if (xdiff != 256 || linear || firstX <= x0 || endX > x1 ||
+                u32(w0n) > 65535u || u32(w1d) > 65535u) return false;
+            const s32 lo = std::min(w0n, w1d);
+            return 64 * (std::max(w0n, w1d) - lo) < lo;
+        }
+        inline u32 UnitWFactor(s32 absoluteX) const noexcept
+        {
+            return u32(absoluteX - x0 - (w0n < w1d));
+        }
         inline bool CanBatchPerspectiveFactors(s32 firstX, s32 endX) const noexcept
         {
             static_assert(dir == 0);
@@ -1834,6 +1850,17 @@ private:
                 return true;
             }
 
+            inline uint32x4_t BeginDepthRun(u32 first, uint32x4_t& increment) const noexcept
+            {
+                // Interpolate Z as an unsigned numerator. Valid values always
+                // lie in [0, 0xffffff00]. Descending deltas wrap modulo 2^32.
+                const u32 dz = u32(Z1)-u32(Z0);
+                const u32 start = u32(Z0)*256u + dz*first;
+                const uint32x4_t lanes = {start,start+dz,start+2*dz,start+3*dz};
+                increment = vdupq_n_u32(4u*dz);
+                return lanes;
+            }
+
             inline bool CanBatchPerspectiveDepth4() const noexcept
             {
                 return Parent.wbuffer && Parent.xdiff > 0 && !Parent.linear &&
@@ -1872,11 +1899,38 @@ private:
             constexpr SpanInterpolator(
                 const Interpolator& parent,
                 s32 r0, s32 r1, s32 g0, s32 g1, s32 b0, s32 b1,
-                s32 s0, s32 s1, s32 t0, s32 t1)
+                s32 s0, s32 s1, s32 t0, s32 t1, bool primeShort = false)
                 : Parent(parent)
             {
                 const s32 first[5] = {r0, g0, b0, s0, t0};
                 const s32 second[5] = {r1, g1, b1, s1, t1};
+                // A one- or two-pixel linear span has divisor 1 or 2. Seed
+                // the recurrence one position before the left endpoint so
+                // its first sample takes the ordinary one-step path. The
+                // first descending numerator carries the bias width - 1.
+                // Clipped or revisited samples use the normal exact resync.
+                const u32 shift = static_cast<u32>(Parent.xdiff) - 1;
+                if (primeShort && Parent.linear && shift <= 1)
+                {
+                    for (int i = 0; i < 5; ++i)
+                    {
+                        const bool up = first[i] < second[i];
+                        const u32 delta = up ? u32(second[i] - first[i]) : u32(first[i] - second[i]);
+                        const s32 q = static_cast<s32>(delta >> shift);
+                        const u32 rem = delta & shift;
+                        Ascending[i] = up;
+                        Base[i] = up ? first[i] : second[i];
+                        Delta[i] = delta;
+                        StepQuotient[i] = up ? q : -q;
+                        StepRemainder[i] = rem;
+                        StepSign[i] = up ? 1 : -1;
+                        Current[i] = up ? first[i] - q - s32(rem) : first[i] + q;
+                        Remainder[i] = up ? rem : shift - rem;
+                    }
+                    LastX = -1;
+                    Valid = true;
+                    return;
+                }
                 for (int i = 0; i < 5; ++i)
                 {
                     Ascending[i] = first[i] < second[i];
@@ -2006,6 +2060,20 @@ private:
                 packedColor = (static_cast<u32>(Base[0]) >> 3) |
                     ((static_cast<u32>(Base[1]) >> 3) << 8) |
                     ((static_cast<u32>(Base[2]) >> 3) << 16);
+                return true;
+            }
+
+            // Raw texture coordinates are in sixteenths of a texel. Keep the
+            // eight extra factor bits until the final integer address step.
+            inline bool ColumnStep(u32 f, s32& s, s32& t, s32& dt) const noexcept
+            {
+                if (Base[3] < -32768 || Base[3] > 32767 ||
+                    Base[4] < -32768 || Base[4] > 32767 ||
+                    Delta[3] > 15u-(u32(Base[3])&15u) ||
+                    Delta[4] > u32(32767-Base[4])) return false;
+                s = Base[3] >> 4;
+                dt = Ascending[4] ? s32(Delta[4]) : -s32(Delta[4]);
+                t = Base[4]*256 + s32(Delta[4])*s32(Ascending[4]?f:256-f);
                 return true;
             }
 
@@ -2387,6 +2455,13 @@ private:
             return x;
         }
 
+        void AdvanceVerticalTo(s32 row)
+        {
+            assert(Increment == 0 && row == y + 8);
+            y = row;
+            Interp.SetX(row);
+        }
+
         constexpr s32 Step()
         {
             dx += Increment;
@@ -2532,12 +2607,14 @@ private:
             bool Wireframe;
             bool CachedModulate;
             bool ConstantVertexColor;
+            bool VerticalPair;
             const u16* RectangleTextureX;
             bool FlatRectangle;
             bool PreparedRectangle;
             bool GrayRectangle;
             bool TileColorsPrepared;
             u8 TileRunLength;
+            u16 OverlayRowBase;
         };
 
         Polygon* PolyData;
@@ -2692,6 +2769,8 @@ private:
         Interpolator<0>::SpanInterpolator& spanAttributes,
         u32 packedSpanColor = 0, s32 constantSpanDepth = 0);
 #if defined(__arm__) && defined(__ARM_NEON)
+    template<bool Mirror> s32 DrawColumnRun(RendererPolygon*,s32,s32,s32,Interpolator<0>&,
+        Interpolator<0>::SpanDepthInterpolator&,u32,s32,s32,s32);
     template<bool BatchWDepth, bool OpaquePolygon = true, bool Approximate = false, bool Corrected = false>
     [[gnu::hot, gnu::noinline]] s32
     RenderCachedModulatePerspectiveInteriorBatch4(
@@ -2833,6 +2912,9 @@ private:
     u8 UploadBanksAtStart[9] {};
     u32 UploadTextureMapping[4] {}, UploadPaletteMapping[8] {};
     bool UseTextureCache;
+    fpga3d::FieldWords FieldCommands[MaxRendererPolygons];
+    bool FieldCommandsActive=false;
+    std::array<u8,192> FieldFilledRows{};
     fpga3d::Frame FpgaFrame;
     fpga3d::CompactProducer FpgaCompact;
     fpga3d::Admission FpgaAdmission;
@@ -2913,6 +2995,8 @@ private:
     // frame-done fence and drained the per-line tokens, completed scanlines
     // can be read without taking the same 192 semaphore locks again.
     bool RenderFrameFinished = false;
+    bool DeferredWhiteRaster = false;
+    bool DisplayHides3D() const noexcept;
 
     // Used by the main thread to tell the render thread to start rendering a frame
     Platform::Semaphore* Sema_RenderStart;

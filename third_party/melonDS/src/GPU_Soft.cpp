@@ -138,6 +138,8 @@ void SoftRenderer::PostSavestate()
         auto* engine = static_cast<SoftRenderer2D*>(renderer);
         engine->StandardPaletteValid = engine->StandardPaletteChecked = false;
         if (engine->TableCache) engine->TableCache->Invalidate();
+        if (engine->ExtendedPalette) engine->ExtendedPalette->ValidPalettes = 0;
+        if (engine->TiledRows) engine->TiledRows->Reset();
     }
     if (PairedACache)
     {
@@ -168,6 +170,17 @@ void SoftRenderer::SetRenderSettings(RendererSettings& settings)
             engine->StandardPaletteRevision = revision;
         }
         auto& cache = engine->TableCache;
+        auto& palette = engine->ExtendedPalette;
+        if (!settings.Pinball2DCache && GPU.GPU3D.ExpandedBGPaletteEnabled())
+        {
+            if (!palette) palette = std::make_unique<SoftRenderer2D::PaletteExpansion>();
+        }
+        else palette.reset();
+        if (palette && renderer == Rend2D_A.get())
+        {
+            if (!engine->TiledRows) engine->TiledRows = std::make_unique<SoftRenderer2D::TiledBackgroundRows>();
+        }
+        else engine->TiledRows.reset();
         if (settings.Pinball2DCache && !cache)
             cache = std::make_unique<SoftRenderer2D::TableRenderCache>();
         else if (!settings.Pinball2DCache)

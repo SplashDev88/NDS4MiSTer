@@ -174,6 +174,8 @@ public:
         UseIntegralTextureSpans = enabled;
     }
     void SetFixedWClipRejectEnabled(bool enabled) noexcept { UseFixedWClipReject = enabled; }
+    void SetFixedWProjectionEnabled(bool enabled) noexcept { FixedWProjection = enabled; }
+    bool FixedWProjectionEnabled() const noexcept { return FixedWProjection; }
     void SetSpanTexelReuseEnabled(bool enabled) noexcept { ReuseSpanTexels = enabled; }
     void SetTintedRectanglesEnabled(bool enabled) noexcept { TintedRectangles = enabled; }
     void SetBlendedTilesEnabled(bool enabled) noexcept { BlendedTiles = enabled; }
@@ -252,6 +254,26 @@ public:
     void SetCompareSubmittedPolygons(bool enabled) noexcept { CompareSubmittedPolygons = enabled; }
     void SetRowDepthRectanglesEnabled(bool enabled) noexcept { UseRowDepthRectangles = enabled; }
     bool RowDepthRectanglesEnabled() const noexcept { return UseRowDepthRectangles; }
+    void SetColumnRunsEnabled(bool enabled) noexcept { ColumnRuns = enabled; }
+    bool ColumnRunsEnabled() const noexcept { return ColumnRuns; }
+    void SetDirectFieldCacheEnabled(bool enabled) noexcept { DirectFieldCache = enabled; }
+    bool DirectFieldCacheEnabled() const noexcept { return DirectFieldCache; }
+    void SetCampBlendEnabled(bool enabled) noexcept { CampBlend = enabled; }
+    bool CampBlendEnabled() const noexcept { return CampBlend; }
+    void SetInactiveBlendEnabled(bool enabled) noexcept { InactiveBlend = enabled; }
+    bool InactiveBlendEnabled() const noexcept { return InactiveBlend; }
+    void SetExpandedBGPaletteEnabled(bool enabled) noexcept { ExpandedBGPalette = enabled; }
+    bool ExpandedBGPaletteEnabled() const noexcept { return ExpandedBGPalette; }
+    void SetNarrowOverlaySpansEnabled(bool enabled) noexcept { NarrowOverlaySpans = enabled; }
+    bool NarrowOverlaySpansEnabled() const noexcept { return NarrowOverlaySpans; }
+    void SetCabinObjectMaskEnabled(bool enabled) noexcept { CabinObjectMask = enabled; }
+    bool CabinObjectMaskEnabled() const noexcept { return CabinObjectMask; }
+    void SetWindowRowReuseEnabled(bool enabled) noexcept { WindowRowReuse = enabled; }
+    void SetFieldHashEnabled(bool enabled) noexcept { FieldHash = enabled; }
+    bool WindowRowReuseEnabled() const noexcept { return WindowRowReuse; }
+    bool FieldHashEnabled() const noexcept { return FieldHash; }
+    void SetVectorWDepthEnabled(bool enabled) noexcept { VectorWDepth = enabled; }
+    bool VectorWDepthEnabled() const noexcept { return VectorWDepth; }
     void SetOccludedSpanCullingEnabled(bool enabled) noexcept { CullOccludedSpans = enabled; }
     bool OccludedSpanCullingEnabled() const noexcept { return CullOccludedSpans; }
     void SetApproximateFactorsEnabled(bool enabled, bool useNeutralWhite = true) noexcept
@@ -349,6 +371,7 @@ private:
     void NextVertexSlot() noexcept;
     void StallPolygonPipeline(s32 delay, s32 nonstalldelay) noexcept;
     void SubmitPolygon() noexcept;
+    template<bool fixed> void SubmitPolygonImpl() noexcept;
     template<s32 W, bool horizontalFirst = false, bool colored = false>
     bool TrySubmitOrthographicQuad() noexcept;
     void SubmitVertex() noexcept;
@@ -493,6 +516,7 @@ public:
     bool SkipEmptyTintedRows = false;
     bool ScheduleVisibleTiles = false;
     bool UseFixedWClipReject = false;
+    bool FixedWProjection = false;
     bool OutsideFixedWViewport(int nverts) const noexcept;
     bool UseCoveredSpriteTiles = false;
     bool PositionalDamageProbeEligible = false;
@@ -511,6 +535,16 @@ public:
     bool UseApproximateFactors = false;
     bool UseNeutralWhite = false;
     bool UseRowDepthRectangles = false;
+    bool ColumnRuns = false;
+    bool DirectFieldCache = false;
+    bool CampBlend = false;
+    bool WindowRowReuse = false;
+    bool CabinObjectMask = false;
+    bool InactiveBlend = false;
+    bool ExpandedBGPalette = false;
+    bool NarrowOverlaySpans = false;
+    bool FieldHash = false;
+    bool VectorWDepth = false;
     bool CullOccludedSpans = false;
     bool FilterUnchangedTextureBlocks = false;
     NDS4MiSTerBoxHistory box_history_;

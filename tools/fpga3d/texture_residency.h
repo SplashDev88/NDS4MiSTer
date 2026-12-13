@@ -60,7 +60,7 @@ struct PreparedTextures {
   return true;
  }
  template<class Uses> void remember(const Uses& uses,const std::vector<uint32_t>& data,
-                                   const std::map<const uint32_t*,uint32_t>& offsets,uint64_t revision=0){
+                                   const std::map<const uint32_t*,uint32_t>& offsets,uint64_t revision=0,bool deferBuffers=false){
   ++generation;
   ready=false;sources.clear();bindings.clear();staged.clear();
   if(uses.size()>512 || uses.size()!=offsets.size())return;
@@ -72,7 +72,8 @@ struct PreparedTextures {
   for(const auto& use:uses){
    if(!sources.emplace(use.pixels,std::vector<uint32_t>(use.pixels,use.pixels+use.count)).second){sources.clear();return;}
   }
-  staged=data;bindings=offsets;sourceRevision=revision;ready=true;
+  if(!deferBuffers){staged=data;bindings=offsets;}
+  sourceRevision=revision;ready=true;
  }
 };
 }
