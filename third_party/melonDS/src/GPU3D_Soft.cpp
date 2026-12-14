@@ -7900,7 +7900,20 @@ bool SoftRenderer3D::TryFpgaFrame()
     // Reject unsupported frames before copying any decoded textures. Shadow
     // polygons commonly sort after opaque geometry, so a single combined pass
     // would copy most of a frame's textures before selecting software fallback.
-    if(!preparedHit)for(int i=0;i<CurrentPolygonCount;i++)
+    if(!preparedHit && mapTextures && indexed && !FpgaFrame.allowIndexed &&
+       FpgaFrame.preparedTextures.ready)
+    {
+        for(const auto& use:textureUses)
+        {
+            if(FpgaFrame.importPackedTexture(use,sourceRevision)) continue;
+            if(!FpgaFrame.addTexture(use.pixels,use.count))
+            {
+                FpgaAdmission.unsupported();
+                return trace.finish(FpgaFrame.failure);
+            }
+        }
+    }
+    else if(!preparedHit)for(int i=0;i<CurrentPolygonCount;i++)
     {
         const auto& ps=PolygonList[i].PixelState;
         if(!PolygonList[i].PolyData->IsShadowMask && ps.TextureEnabled &&

@@ -152,6 +152,27 @@ struct Frame {
    if(texture)rebindTexture(packedCommands.back(),texture);
   }
  }
+ // On a map layout miss the previous staging buffer is still immutable.
+ // Reuse only complete, bit-exact RGB555A1 payloads. Allocate a fresh
+ // binding in current draw order and keep the normal raw/alpha fallback.
+ bool importPackedTexture(const TextureUse& u,uint64_t revision) {
+  const auto& saved=preparedTextures;
+  if(active || allowIndexed || !packedTexturesEnabled || !saved.ready ||
+     !u.pixels || !u.count || (u.count&63) || u.count>TextureBytes ||
+     textures.size()+u.count/2>TextureBytes/4)return false;
+  const auto addr=saved.bindings.find(u.pixels);
+  if(addr==saved.bindings.end() || (addr->second & 3u)!=2u || addr->second<Textures)return false;
+  const size_t pos=(addr->second-Textures)>>2;
+  if(pos>saved.staged.size() || u.count/2>saved.staged.size()-pos)return false;
+  const auto source=saved.sources.find(u.pixels);
+  if(source==saved.sources.end() || source->second.size()!=u.count ||
+     ((!revision || revision!=saved.sourceRevision) &&
+      std::memcmp(source->second.data(),u.pixels,4*u.count)))return false;
+  if(!textureOffsets.emplace(u.pixels,(Textures+uint32_t(textures.size()*4))|2u).second)
+   return false;
+  textures.insert(textures.end(),saved.staged.begin()+pos,saved.staged.begin()+pos+u.count/2);
+  return true;
+ }
  bool addTexture(const uint32_t* pixels,size_t count){
   const auto reject=[&](Outcome why){failure=why;return false;};
   if(active)return reject(Outcome::TextureState);
