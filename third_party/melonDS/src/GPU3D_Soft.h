@@ -1401,6 +1401,18 @@ public:
     void RestartFrame() override;
 
     u32* GetLine(int line) override;
+    // The completed software frame already records every possibly written
+    // pixel for the next sparse clear. A raw row with transparent clear can
+    // limit 2D composition to the eight-pixel groups touching that interval.
+    void LimitComposition(u32 y, const u32* row, int& begin, int& end) const noexcept
+    {
+        if (!FullFrameCompletion || !RenderFrameFinished || !TransparentBorderReady ||
+            WasFrameCanceled() || y >= VisibleScanlines ||
+            row != &ColorBuffer[FirstPixelOffset + y * ScanlineWidth])
+            return;
+        begin = FinalPassMinX[y] & ~7;
+        end = FinalPassMaxX[y];
+    }
     [[nodiscard]] bool IsFrameIdentical() const noexcept
     {
         return FrameIdentical;
@@ -1540,6 +1552,24 @@ private:
         {
             assert(linear);
             this->x = x - x0;
+            factor_valid = false;
+        }
+
+        // Within an active map edge the nine-bit weight is at most
+        // 512. Compute floor(n / (2d)) with the bounded eight-bit
+        // divider and recover the low bit from its exact remainder.
+        [[gnu::always_inline]] inline void SetMapRow(s32 row)
+        {
+            static_assert(dir == 1);
+            const u32 pos = u32(row - x0);
+            if (xdiff <= 0 || pos >= u32(xdiff) || (linear && !wbuffer))
+                return SetX(row);
+            const u32 den = pos * u32(w0d) + (u32(xdiff)-pos)*u32(w1d);
+            if (den == 0 || den > 0x00ffff00u) return SetX(row);
+            const u32 num = pos * u32(factor_numerator_step);
+            const u32 even = NDS4MiSTerDivideFactorDeltaExact(num >> 1, den) << 1;
+            x = s32(pos);
+            yfactor = even + (num - even*den >= den);
             factor_valid = false;
         }
 
@@ -1718,6 +1748,14 @@ private:
         }
 #endif
 
+        [[gnu::always_inline]] inline bool LinearTriangleScale(s32& q) const
+        {
+            if (!xdiff) { q = 0; return true; }
+            if (!linear || u32(xdiff) > 255 || u32(x) > u32(xdiff)) return false;
+            q = x == xdiff ? 0x7fffffff : s32((u32(x) * linear_reciprocal + 128u) >> 1);
+            return true;
+        }
+
         // RenderPolygonScanline evaluates five attributes at both polygon
         // edges, so leaving this helper out of line costs ten calls for every
         // polygon scanline.  Keep the exact DS interpolation math, but expose
@@ -1755,6 +1793,30 @@ private:
                     return y1 + divideLinear(
                         static_cast<s64>(y0-y1) * (xdiff - x), xdiff);
             }
+        }
+
+        // A qualified map edge uses one nine-bit perspective fraction
+        // for the color channels and both signed texture coordinates.
+        [[gnu::always_inline]] inline bool MapFraction(s32& f) const noexcept
+        {
+            static_assert(dir == 1);
+            if (linear || !xdiff || yfactor > 512) return false;
+            f = s32(yfactor);
+            return true;
+        }
+
+        [[gnu::always_inline]] static inline void MapAttributes(
+            s32 f, const Vertex& a, const Vertex& b,
+            s32& r, s32& g, s32& blue, s32& s, s32& t) noexcept
+        {
+            // The delta between two signed 16-bit values times 512
+            // fits in 26 bits. Arithmetic shift preserves descending ties.
+            const auto mix = [f](s32 x, s32 y) { return x + (((y - x) * f) >> 9); };
+            r = mix(a.FinalColor[0], b.FinalColor[0]);
+            g = mix(a.FinalColor[1], b.FinalColor[1]);
+            blue = mix(a.FinalColor[2], b.FinalColor[2]);
+            s = mix(a.TexCoords[0], b.TexCoords[0]);
+            t = mix(a.TexCoords[1], b.TexCoords[1]);
         }
 
         constexpr s32 InterpolateZ(s32 z0, s32 z1) const
@@ -2462,6 +2524,13 @@ private:
             Interp.SetX(row);
         }
 
+        [[gnu::always_inline]] inline s32 StepMap()
+        {
+            dx += Increment;
+            Interp.SetMapRow(++y);
+            return XVal();
+        }
+
         constexpr s32 Step()
         {
             dx += Increment;
@@ -2608,6 +2677,7 @@ private:
             bool CachedModulate;
             bool ConstantVertexColor;
             bool VerticalPair;
+            bool LinearTriangle;
             const u16* RectangleTextureX;
             bool FlatRectangle;
             bool PreparedRectangle;
@@ -2703,6 +2773,8 @@ private:
         u16 first, end;
     };
     PendingClearSpan PendingClearRows[VisibleScanlines] {};
+    bool OmitEmptyOverlayDamage = false;
+    bool TransparentBorderReady = false;
     bool ClearAtRaster = false;
     u32 RasterClearColor = 0;
     u32 RasterClearDepth = 0;
@@ -2804,6 +2876,28 @@ private:
         Interpolator<0>::SpanInterpolator& spanAttributes);
     void PlotTranslucentPixel(u32 pixeladdr, u32 color, u32 z, u32 polyattr, u32 shadow);
     void AdvancePolygonEdges(RendererPolygon* rp, s32 y) const;
+    // Move to the next scanline without interpolating an edge that will
+    // be replaced at that row. A continuing edge still takes one step.
+    inline void AdvanceMapRow(RendererPolygon* rp, s32 next) const
+    {
+        if (next < rp->NextEdgeY)
+        {
+            rp->XL = rp->SlopeL.StepMap();
+            rp->XR = rp->SlopeR.StepMap();
+            return;
+        }
+        const auto* p = rp->PolyData;
+        if (rp->CurVL != p->VBottom && next >= p->Vertices[rp->NextVL]->FinalPosition[1])
+            SetupPolygonLeftEdge(rp, next);
+        else
+            rp->XL = rp->SlopeL.StepMap();
+        if (rp->CurVR != p->VBottom && next >= p->Vertices[rp->NextVR]->FinalPosition[1])
+            SetupPolygonRightEdge(rp, next);
+        else
+            rp->XR = rp->SlopeR.StepMap();
+        SetNextEdgeY(rp);
+    }
+
     static void SetNextEdgeY(RendererPolygon* rp);
     void SetupPolygonLeftEdge(RendererPolygon* rp, s32 y) const;
     void SetupPolygonRightEdge(RendererPolygon* rp, s32 y) const;
@@ -2835,6 +2929,9 @@ private:
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
         u16* finalPassMinX, u16* finalPassMaxX);
+    bool RenderLinearTriangle(
+        RendererPolygon* rp, s32 y, s32 clipStartX, s32 clipEndX,
+        u16* finalPassMinX, u16* finalPassMaxX);
     void RenderPolygonScanline(
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
@@ -2844,6 +2941,7 @@ private:
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
         u16* finalPassMinX, u16* finalPassMaxX);
+    bool DirectRasterOrder = false;
     bool SoftwareScheduleCulled = false;
     u32 BuildScanlinePolygonLists(int npolys, bool omitCoveredTiles = false);
     void RenderScanline(
@@ -2861,7 +2959,8 @@ private:
     void RenderPolygonsDualCore(bool threaded, Polygon** polygons, int npolys,
         bool overlapClear = false);
     void FinalPassRows(s32 firstLine, s32 endLine, bool antiAliasOnly);
-    int SetupRenderPolygons(Polygon** polygons, int npolys, bool clearedFrame = false);
+    int SetupRenderPolygons(Polygon** polygons, int npolys, bool clearedFrame = false,
+        bool* fogSource = nullptr);
 #if defined(__ARM_NEON)
     void PrepareCoveredTileRows(int count);
     void PrepareTileRuns(int count, bool findOverlay);
@@ -2912,8 +3011,56 @@ private:
     u8 UploadBanksAtStart[9] {};
     u32 UploadTextureMapping[4] {}, UploadPaletteMapping[8] {};
     bool UseTextureCache;
+    // This index lives only for one frame. Slots refer to the ordered
+    // list, so vector growth cannot invalidate a match. Compare the
+    // complete pixel pointer even when the address hashes collide.
+    struct MapTextureIndex
+    {
+        std::array<u8,128> slots{};
+        // Keep one small index per textured polygon. Resolve it only after
+        // the final upload layout, including format flags, has been chosen.
+        std::array<u8,1024> use;
+        std::array<u32,64> address;
+        bool resolve(const std::vector<fpga3d::Frame::TextureUse>& uses,
+                     const std::map<const u32*,u32>& bindings)
+        {
+            if (uses.size()>address.size()) return false;
+            for (size_t j=0;j<uses.size();++j)
+            {
+                const auto it=bindings.find(uses[j].pixels);
+                if (it==bindings.end()) return false;
+                address[j]=it->second;
+            }
+            return true;
+        }
+        u32 bound(int i) const { return address[use[i]]; }
+        size_t bytes=0;
+        bool add(std::vector<fpga3d::Frame::TextureUse>& uses,
+                 const u32* pixels, size_t count, unsigned rows, u8* out=nullptr)
+        {
+            unsigned h=(u32(reinterpret_cast<uintptr_t>(pixels)>>5)*2654435761u)>>25;
+            while (slots[h])
+            {
+                auto& entry=uses[slots[h]-1];
+                if (entry.pixels==pixels)
+                {
+                    if (out) *out=slots[h]-1;
+                    entry.rows+=rows;
+                    return true;
+                }
+                h=(h+1)&127;
+            }
+            if (uses.size()>=64) return false;
+            uses.push_back({pixels,count,rows});
+            slots[h]=u8(uses.size());
+            if (out) *out=slots[h]-1;
+            bytes+=count*4;
+            return true;
+        }
+    };
     fpga3d::FieldWords FieldCommands[MaxRendererPolygons];
     bool FieldCommandsActive=false;
+    bool MapEdgesActive=false;
     std::array<u8,192> FieldFilledRows{};
     fpga3d::Frame FpgaFrame;
     fpga3d::CompactProducer FpgaCompact;
@@ -2932,13 +3079,15 @@ private:
         std::vector<u32> RowBounds;
         s32 FirstLine=0, EndLine=0;
         u32 Hash=0, KeyWords=0, TextureAddress=0;
+        u32 RecordedTexture=0, PackedRebind=0;
         bool Ready=false, Hit=false, Record=false;
     };
     std::vector<FpgaPolygonSpans> FpgaSpanCache;
     std::vector<FpgaPolygonSpans> FpgaSpanCacheScratch;
     bool FpgaSpanCacheEnabled=true;
+    std::array<u32,128> MapGeometryBuckets {};
     u32 FpgaSpanCacheHits=0, FpgaSpanCacheCommands=0;
-    void PrepareFpgaSpanCache();
+    void PrepareFpgaSpanCache(bool mapFrame = false, const MapTextureIndex* bindings = nullptr);
     void RenderFpgaPolygonScanline(RendererPolygon* rp, s32 y,
         bool& prevIsShadowMask, u8* stencilBuffer, s32 clipStartX,
         s32 clipEndX, u16* finalPassMinX, u16* finalPassMaxX);

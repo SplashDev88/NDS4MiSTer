@@ -408,6 +408,104 @@ inline bool gta_retail_render_profile(const GameQuerySelection& selected)
     return false;
 }
 
+// Post-castle NSMB launcher images. The secure-area CRC changes
+// whenever the loader moves code in the first 16 KiB. Keep the
+// material-only and four-matrix readers separate. The US Wii U
+// reissue assembles to the same headers as the US cartridge.
+inline bool nsmb_prepared_material_only(const GameQuerySelection& selected)
+{
+    constexpr GameQueryIdentity cartridges[] = {
+        {{{'A','2','D','E'}}, 0, 0x37e5275du},
+        {{{'A','2','D','E'}}, 0, 0xb8daad30u},
+        {{{'A','2','D','E'}}, 0, 0x0e185af1u},
+        {{{'A','2','D','E'}}, 0, 0xa27f5620u},
+        {{{'A','2','D','E'}}, 0, 0xc03c31d6u},
+        {{{'A','2','D','E'}}, 0, 0xa4b6da74u},
+        {{{'A','2','D','E'}}, 0, 0x2b895019u},
+        {{{'A','2','D','E'}}, 0, 0x9d4ba7d8u},
+        {{{'A','2','D','E'}}, 0, 0x312cab09u},
+        {{{'A','2','D','E'}}, 0, 0x536fccffu},
+        {{{'A','2','D','P'}}, 0, 0xda4d75d5u},
+        {{{'A','2','D','P'}}, 0, 0x60f9a7edu},
+        {{{'A','2','D','P'}}, 0, 0x80e8fec6u},
+        {{{'A','2','D','P'}}, 0, 0x3546f3aau},
+        {{{'A','2','D','P'}}, 0, 0x9a08fdccu},
+        {{{'A','2','D','P'}}, 0, 0x0dac9821u},
+        {{{'A','2','D','P'}}, 0, 0xb7184a19u},
+        {{{'A','2','D','P'}}, 0, 0x57091332u},
+        {{{'A','2','D','P'}}, 0, 0xe2a71e5eu},
+        {{{'A','2','D','P'}}, 0, 0x4de91038u},
+        {{{'A','2','D','J'}}, 0, 0x5ddb192bu},
+        {{{'A','2','D','J'}}, 0, 0x6f69a0a2u},
+        {{{'A','2','D','J'}}, 0, 0x4e757a2fu},
+        {{{'A','2','D','J'}}, 0, 0x8b96b6fau},
+        {{{'A','2','D','J'}}, 0, 0x43ade5adu},
+        {{{'A','2','D','J'}}, 0, 0xf0d19217u},
+        {{{'A','2','D','J'}}, 0, 0xc2632b9eu},
+        {{{'A','2','D','J'}}, 0, 0xe37ff113u},
+        {{{'A','2','D','J'}}, 0, 0x269c3dc6u},
+        {{{'A','2','D','J'}}, 0, 0xeea76e91u},
+        {{{'A','2','D','K'}}, 0, 0x8eaa617eu},
+        {{{'A','2','D','K'}}, 0, 0xd735db5cu},
+        {{{'A','2','D','K'}}, 0, 0x4c5a757eu},
+        {{{'A','2','D','K'}}, 0, 0x9052441bu},
+        {{{'A','2','D','K'}}, 0, 0x07430ac4u},
+        {{{'A','2','D','K'}}, 0, 0x53cb4cf7u},
+        {{{'A','2','D','K'}}, 0, 0x0a54f6d5u},
+        {{{'A','2','D','K'}}, 0, 0x913b58f7u},
+        {{{'A','2','D','K'}}, 0, 0x4d336992u},
+        {{{'A','2','D','K'}}, 0, 0xda22274du},
+    };
+    return matches_game_cartridge(selected, cartridges);
+}
+
+inline bool nsmb_prepared_material_and_player(const GameQuerySelection& selected)
+{
+    constexpr GameQueryIdentity cartridges[] = {
+        {{{'A','2','D','E'}}, 0, 0x7120850fu},
+        {{{'A','2','D','E'}}, 0, 0xfe1f0f62u},
+        {{{'A','2','D','E'}}, 0, 0x48ddf8a3u},
+        {{{'A','2','D','E'}}, 0, 0xe4baf472u},
+        {{{'A','2','D','E'}}, 0, 0x86f99384u},
+        {{{'A','2','D','E'}}, 0, 0xe2737826u},
+        {{{'A','2','D','E'}}, 0, 0x6d4cf24bu},
+        {{{'A','2','D','E'}}, 0, 0xdb8e058au},
+        {{{'A','2','D','E'}}, 0, 0x77e9095bu},
+        {{{'A','2','D','E'}}, 0, 0x15aa6eadu},
+        {{{'A','2','D','P'}}, 0, 0x83ef8712u},
+        {{{'A','2','D','P'}}, 0, 0x395b552au},
+        {{{'A','2','D','P'}}, 0, 0xd94a0c01u},
+        {{{'A','2','D','P'}}, 0, 0x6ce4016du},
+        {{{'A','2','D','P'}}, 0, 0xc3aa0f0bu},
+        {{{'A','2','D','P'}}, 0, 0x540e6ae6u},
+        {{{'A','2','D','P'}}, 0, 0xeebab8deu},
+        {{{'A','2','D','P'}}, 0, 0x0eabe1f5u},
+        {{{'A','2','D','P'}}, 0, 0xbb05ec99u},
+        {{{'A','2','D','P'}}, 0, 0x144be2ffu},
+        {{{'A','2','D','J'}}, 0, 0x2363dea6u},
+        {{{'A','2','D','J'}}, 0, 0x11d1672fu},
+        {{{'A','2','D','J'}}, 0, 0x30cdbda2u},
+        {{{'A','2','D','J'}}, 0, 0xf52e7177u},
+        {{{'A','2','D','J'}}, 0, 0x3d152220u},
+        {{{'A','2','D','J'}}, 0, 0x8e69559au},
+        {{{'A','2','D','J'}}, 0, 0xbcdbec13u},
+        {{{'A','2','D','J'}}, 0, 0x9dc7369eu},
+        {{{'A','2','D','J'}}, 0, 0x5824fa4bu},
+        {{{'A','2','D','J'}}, 0, 0x901fa91cu},
+        {{{'A','2','D','K'}}, 0, 0x2fd4ee8eu},
+        {{{'A','2','D','K'}}, 0, 0x764b54acu},
+        {{{'A','2','D','K'}}, 0, 0xed24fa8eu},
+        {{{'A','2','D','K'}}, 0, 0x312ccbebu},
+        {{{'A','2','D','K'}}, 0, 0xa63d8534u},
+        {{{'A','2','D','K'}}, 0, 0xf2b5c307u},
+        {{{'A','2','D','K'}}, 0, 0xab2a7925u},
+        {{{'A','2','D','K'}}, 0, 0x3045d707u},
+        {{{'A','2','D','K'}}, 0, 0xec4de662u},
+        {{{'A','2','D','K'}}, 0, 0x7b5ca8bdu},
+    };
+    return matches_game_cartridge(selected, cartridges);
+}
+
 // Only these prepared NSMB cartridges have the reader for batched matrices.
 // Retail headers and earlier launcher builds keep the standard reply.
 inline bool nsmb_material_vector_profile(const GameQuerySelection& selected)
@@ -446,7 +544,8 @@ inline bool nsmb_material_vector_profile(const GameQuerySelection& selected)
         {{{'A','2','D','K'}}, 0, 0x7be67814u},
         {{{'A','2','D','K'}}, 0, 0x92ec2f33u},
     };
-    return matches_game_cartridge(selected, cartridges);
+    return nsmb_prepared_material_only(selected) || nsmb_prepared_material_and_player(selected) ||
+           matches_game_cartridge(selected, cartridges);
 }
 
 inline bool nsmb_player_matrices_profile(const GameQuerySelection& selected)
@@ -477,7 +576,7 @@ inline bool nsmb_player_matrices_profile(const GameQuerySelection& selected)
         {{{'A','2','D','K'}}, 0, 0xa687559du},
         {{{'A','2','D','K'}}, 0, 0x4f8d02bau},
     };
-    return matches_game_cartridge(selected, cartridges);
+    return nsmb_prepared_material_and_player(selected) || matches_game_cartridge(selected, cartridges);
 }
 
 inline bool dawn_renderer_port_profile(const GameQuerySelection& selected)
@@ -486,6 +585,7 @@ inline bool dawn_renderer_port_profile(const GameQuerySelection& selected)
 #include "replay/DawnRendererPortCartridges.inc"
     };
     return gta_retail_render_profile(selected) || nsmb_player_matrices_profile(selected) ||
+           nsmb_prepared_material_only(selected) ||
            matches_game_cartridge(selected, cartridges);
 }
 

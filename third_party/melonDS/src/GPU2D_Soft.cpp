@@ -833,6 +833,34 @@ bool SoftRenderer2D::DrawTiledBackgroundRows(u32 line)
 
 void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
 {
+    // The NSMB map uses BG0 as its only background, with no windows.
+    // If no objects cover this row, only the backdrop and 3D are visible.
+    // Keep scanline state in sync without filling two scratch planes.
+    if (!NumSprites && !GPU2D.Num && GPU2D.LayerEnable == 0x11 &&
+        GPU2D.DispCnt == 0xc821113du && GPU2D.BlendCnt == 0x3e41u &&
+        GPU2D.Vector3DLayerEnabled() && GPU.GPU3D.FixedWProjectionEnabled() &&
+        !GPU.CaptureEnable && !NDS4MiSTer::Trace2DEnabled() &&
+        !NDS4MiSTer::CompositeLineEnabled() && !NDS4MiSTer::CompositeLineBypassEnabled())
+    {
+        PrepareWindowMask();
+        ApplySpriteMosaicX();
+        CurBGXMosaicTable = MosaicTable[GPU2D.BGMosaicSize[0]].data();
+        u16 raw;
+        std::memcpy(&raw, GPU.Palette, sizeof(raw));
+        const u32 backdrop = 0x20000000u | ((raw & 31u) << 1) |
+            ((raw & 0x3e0u) << 4) | ((raw & 0x8000u) >> 7) | ((raw & 0x7c00u) << 7);
+        for (unsigned x=0; x<256; ++x)
+        {
+            const u32 v = Parent.Output3D[x];
+            const u32 top = v | 0x40000000u;
+            if ((v >> 24) == 31) dst[x] = top;
+            else if (v >> 24) dst[x] = ColorBlend5(top, backdrop);
+            else dst[x] = backdrop;
+        }
+        if (Parent.StageProfileEnabled)
+            ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+        return;
+    }
     const bool seedEnabled = Opaque3DSeed < 0 ?
         GPU2D.Opaque3DSeedEnabled() : Opaque3DSeed != 0;
     const bool only3D = GPU2D.DirectOpaque3DEnabled() &&
@@ -985,6 +1013,23 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
         if (Parent.StageProfileEnabled)
             ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
     }
+    else if (GPU2D.Vector3DLayerEnabled() && GPU.GPU3D.FixedWProjectionEnabled() &&
+             GPU2D.DispCnt == 0xc821113du && GPU2D.BlendCnt == 0x3e41u &&
+             !GPU.CaptureEnable && !GPU2D.Num)
+    {
+        // NSMB map: only BG0 is a first target. Fully opaque 3D returns
+        // its top word unchanged even for forced ColorBlend5. Ordinary
+        // non-BG0 pixels pass through. Preserve the full path otherwise.
+        for (int i = 0; i < 256; ++i)
+        {
+            const u32 top = BGOBJLine[i];
+            const u32 flag = top >> 24;
+            dst[i] = (flag == 0x5fu || !(flag & 0xc1u)) ?
+                top : ColorComposite(i, top, BGOBJLine[256+i]);
+        }
+        if (Parent.StageProfileEnabled)
+            ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+    }
     else if (GPU.GPU3D.CampBlendEnabled() && GPU2D.BlendCnt == 0x3B45 &&
              GPU2D.EVA == 10 && GPU2D.EVB == 5)
     {
@@ -1044,7 +1089,11 @@ void SoftRenderer2D::DrawBG_3D()
         // Move the old top pixel down only when both the 3D alpha and
         // the window allow the 3D layer. Keep both layers intact elsewhere.
         const uint32x4_t tag = vdupq_n_u32(0x40000000);
-        for (int i = 0; i < 256; i += 8)
+        int begin = 0, end = 256;
+        if (GPU.GPU3D.NarrowOverlaySpansEnabled() && GPU.GPU3D.FixedWProjectionEnabled())
+            static_cast<const SoftRenderer3D*>(Parent.Rend3D.get())->LimitComposition(
+                GPU.VCount, Parent.Output3D, begin, end);
+        for (int i = begin; i < end; i += 8)
         {
             const uint32x4_t a = vld1q_u32(Parent.Output3D + i);
             const uint32x4_t b = vld1q_u32(Parent.Output3D + i + 4);

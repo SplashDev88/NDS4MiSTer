@@ -1681,6 +1681,7 @@ private:
         arm_video_sparse_frame_ = 0;
         arm_video_sparse_last_line_ = -1;
         arm_video_last_line_ = -1;
+        map_rows_ = {};
         radiant_finishing_capture_ = 0;
         late_blank_armed_[0] = late_blank_armed_[1] = false;
         late_blank_hold_ = false;
@@ -2224,6 +2225,50 @@ private:
         return true;
     }
 
+    // In the NSMB overworld the two LCDs use no display capture. At
+    // visible line zero, Start3DRendering has latched a read-only bank.
+    // While the raster worker owns that bank, replay may populate the
+    // other one without waiting for the first pixel. Keep every 2D phase
+    // in order. A display mutation, publication, queue boundary without
+    // more work or end of the visible range drains the pending prefix.
+    struct PendingMapRows {
+        std::uint32_t frame = 0;
+        unsigned count = 0;
+        static bool sameControl(std::uint32_t addr, std::uint64_t val, unsigned width,
+                                std::uint32_t current) noexcept {
+            // GXSTAT updates matrix stack flags and FIFO IRQ selection only.
+            // It cannot affect the two LCDs or the already latched raster.
+            if (addr == 0x04000600u && (width == 1 || width == 2)) return true;
+            return addr == 0x04000060u && ((width == 1 && (val & 0xffffu) == 0x19u) || (width == 2 && val == 0x19u)) &&
+                (current & 0x4fffu) == 0x19u;
+        }
+        bool accepts(std::uint32_t f, unsigned line) const noexcept {
+            return count && count == line && f == frame && line < 191;
+        }
+        template<class Start, class End>
+        bool drain(Start start, End finish) {
+            const auto rows = count;
+            count = 0;
+            for (unsigned line = 0; line < rows; ++line) {
+                // The start of row zero already armed the original renderer.
+                if (line && !start(line, frame)) return false;
+                if (!finish(line, frame)) return false;
+            }
+            return true;
+        }
+    } map_rows_;
+
+    bool draw_pending_map_rows() {
+        return map_rows_.drain(
+            [this](unsigned line, std::uint32_t frame) {
+                return nds_->GPU.ApplyExternalRendererPhase(
+                    0, line, line, 0u, 0u, frame, true, false, false);
+            },
+            [this](unsigned line, std::uint32_t frame) {
+                return finish_video_row(line, frame, 0u, true, false, {});
+            });
+    }
+
     bool apply_replay_packet(const ReplayPacket& packet)
     {
         if (gx_capture_) {
@@ -2245,6 +2290,11 @@ private:
         std::size_t index = 0;
         while (index != packet.records.size()) {
             const auto kind = frame_packet::record_kind(packet.records[index]);
+            if (map_rows_.count && !geometry_record_kind(kind) &&
+                kind != frame_packet::RecordKind::HBlank &&
+                kind != frame_packet::RecordKind::GxReadbackFence &&
+                kind != frame_packet::RecordKind::GxRegister &&
+                !draw_pending_map_rows()) return false;
             const auto kind_index =
                 static_cast<std::uint32_t>(kind) - 1u;
             std::size_t run_end = index + 1;
@@ -2475,6 +2525,8 @@ private:
                     !prepare_replay_frame(packet_frame))
                     return;
                 if (!apply_replay_packet(*packet)) return;
+                if (map_rows_.count && !replay_queue_count() &&
+                    !draw_pending_map_rows()) return;
                 latest_replay_frame_.store(
                     packet_frame, std::memory_order_relaxed);
                 if (packet_flags == frame_packet::FlagFrameEnd &&
@@ -3765,6 +3817,14 @@ private:
             matched_next_line_ = line == 262 ? 0 : line + 1;
         }
 
+        if (map_rows_.count) {
+            if (map_rows_.accepts(display_frame, line)) {
+                ++map_rows_.count;
+                return true;
+            }
+            if (!draw_pending_map_rows()) return false;
+        }
+
         if (line == 192 && mkds_b_batch_ && !mkds_b_batch_->blank(
                 [this](const auto& r) { return apply_arm_video_write(r, true); }))
             return false;
@@ -4017,6 +4077,27 @@ private:
             arm_video_render_in_flight_ = true;
         if (line == 0 && arm_video_render_this_frame_)
             arm_video_renderer_started_ = true;
+        if (line == 0 && renderer_resync && bg_palette_ && matched_display_test_ &&
+            arm_video_render_shadow_ && asynchronous_arm_video_replay_ &&
+            !arm_video_engine_b_only_ && !pipeline_profile_enabled_ &&
+            !black_event_trace_enabled_ && !golden_sun_display_ && !late_blank_hold_ &&
+            !nds_->GPU.CaptureEnable && !(nds_->GPU.CaptureCnt & (1u << 31)) &&
+            nds_->GPU.GPU2D_A.DispCnt == 0xc821113du &&
+            nds_->GPU.GPU2D_B.DispCnt == 0x11f10u &&
+            nds_->GPU.GPU3D.RenderNumPolygons >= 500 &&
+            nds_->GPU.GPU3D.RenderNumPolygons <= 1024) {
+            map_rows_.frame = display_frame;
+            map_rows_.count = 1;
+            return true;
+        }
+        return finish_video_row(line, display_frame, vblank, render_phase,
+                                phase_2d_only, phase_started);
+    }
+
+    bool finish_video_row(std::uint32_t line, std::uint32_t display_frame,
+                          unsigned vblank, bool render_phase, bool phase_2d_only,
+                          std::chrono::steady_clock::time_point phase_started)
+    {
         if (golden_sun_display_ && arm_video_render_this_frame_ && line < 192)
             apply_golden_sun_hud_line(line);
         auto& main = nds_->GPU.GPU2D_A;
@@ -4313,6 +4394,13 @@ private:
                 return fail(FaultBadEvent, "invalid ordered GX readback fence");
             return publish_gx_readback(session_, record.address_or_aux);
         case frame_packet::RecordKind::GxRegister: {
+            // The map rewrites the same DISP3DCNT during active scanout.
+            // Check every write, even consecutive records of the same kind.
+            // The normal I/O path below still applies the write in order.
+            if (map_rows_.count &&
+                !PendingMapRows::sameControl(record.address_or_aux, record.data,
+                    static_cast<unsigned>(packet_width(record)), nds_->GPU.GPU3D.DispCnt) &&
+                !draw_pending_map_rows()) return false;
             if (packet_saw_swap_)
                 return fail(
                     FaultBadEvent,

@@ -360,7 +360,7 @@ struct Frame {
   if(control[2]==frameSession && control[0]==0x31443348 && std::chrono::steady_clock::now()<=deadline)return true;
   poisonedSession=frameSession;transportError=true;active=false;++failedFrames;return false;
  }
- void publish(){
+ void publish(bool mapRow=false){
   if(compact)return;
   if(!active || !ownershipHealthy())return;
   if(mailbox[4]==sequence){transportError=true;return;}
@@ -373,7 +373,20 @@ struct Frame {
    // Published descriptors already have immutable FPGA-owned storage. Reuse
    // the small CPU row buffer instead of carrying a 1 MiB logical command
    // history through the shared Cortex-A9 cache on every frame.
-   for(size_t i=0;i<packedCommands.size();i++)uploadPackedCommand(target(published+i),packedCommands[i],writeCombined && commandBase!=Commands);
+   // NSMB map descriptors follow the staged textures in a single WC
+   // extent. Transfer the finished row in one copy, then publish the
+   // same immutable prefix. Keep split and device mappings on their
+   // per-descriptor paths. No change to the row publication cadence.
+   if(mapRow && writeCombined && !segmented && commandBase>=Textures &&
+      commandBase<0x3fe00000u && !packedCommands.empty() &&
+      published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
+      commandCapacity<=(0x3fe00000u-commandBase)/64){
+    static_assert(sizeof(PackedCommand)==64);
+    std::memcpy(const_cast<uint32_t*>(target(published)),packedCommands.data(),
+                packedCommands.size()*sizeof(PackedCommand));
+   }else{
+    for(size_t i=0;i<packedCommands.size();i++)uploadPackedCommand(target(published+i),packedCommands[i],writeCombined && commandBase!=Commands);
+   }
    published+=packedCommands.size();packedCommands.clear();
   }else{
    for(;published<commands.size();published++)uploadCommand(target(published),commands[published],writeCombined && commandBase!=Commands);

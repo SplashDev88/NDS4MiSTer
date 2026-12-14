@@ -1172,6 +1172,29 @@ bool GPU3D::OutsideFixedWViewport(int nverts) const noexcept
     return false;
 }
 
+// The overworld submits long rows of scenery beyond the camera. Reject
+// only a common strict X half-space. Require Z and Y to be inside for
+// every vertex, since clipping those axes first can move an endpoint.
+static inline bool OutsideMapSide(const Vertex* v, bool quad) noexcept
+{
+    const s32 x = v[0].Position[0], w = v[0].Position[3];
+    if (w < 0 || u32(x) + u32(w) <= 2u * u32(w)) return false;
+    const auto insideZY = [](const Vertex& point) {
+        const auto* p = point.Position;
+        const u32 d = u32(p[3]);
+        return p[3] >= 0 && u32(p[1]) + d <= d*2u && u32(p[2]) + d <= d*2u;
+    };
+    if (!insideZY(v[0]) || !insideZY(v[1]) || !insideZY(v[2]) ||
+        (quad && !insideZY(v[3]))) return false;
+    if (x > w)
+        return v[1].Position[0] > v[1].Position[3] &&
+               v[2].Position[0] > v[2].Position[3] &&
+               (!quad || v[3].Position[0] > v[3].Position[3]);
+    return v[1].Position[0] < -v[1].Position[3] &&
+           v[2].Position[0] < -v[2].Position[3] &&
+           (!quad || v[3].Position[0] < -v[3].Position[3]);
+}
+
 void GPU3D::SubmitPolygon() noexcept
 {
 #if NDS4MISTER_GEOMETRY_TIMERS
@@ -1202,6 +1225,16 @@ void GPU3D::SubmitPolygon() noexcept
                     if (prev.Vertices[j]->Position[3] != w) same = false;
         }
         if (same) return SubmitPolygonImpl<true>();
+        if ((PolygonMode < 2 || !LastStripPolygon) && OutsideMapSide(&v[0], PolygonMode & 1))
+        {
+            // Preserve initial pipeline occupancy and break the strip
+            // link exactly as an empty clipped polygon does.
+            PolygonPipeline = 8;
+            VertexSlotCounter = 1;
+            VertexSlotsFree = 0b11110;
+            LastStripPolygon = nullptr;
+            return;
+        }
     }
     SubmitPolygonImpl<false>();
 }
@@ -3296,6 +3329,56 @@ void GPU3D::CheckFIFODMA() noexcept
 }
 
 
+// The high bit selects translucency and the next two bytes contain
+// bottom and top Y. Keep input order for ties and for manual translucency.
+// Bound the temporary data to the NSMB map's polygon count range.
+static bool OrderMapPolygons(Polygon* bank, u32 count, u32 opaque,
+                             bool manual, Polygon** out) noexcept
+{
+    if (count < 500 || count > 1024 || opaque > count) return false;
+    u32 ids[1024], topOrder[1024];
+    u16 top[256] = {}, bottom[512] = {};
+    u32 n = 0, trans = opaque;
+    for (u32 i = 0; i < count; ++i)
+    {
+        const auto& p = bank[i];
+        const u32 key = p.SortKey;
+        if ((key >> 16) != u32(p.Translucent)) return false;
+        if (manual && p.Translucent)
+        {
+            if (trans >= count) return false;
+            out[trans++] = bank+i;
+            continue;
+        }
+        ids[n++] = (key << 10) | i;
+        ++top[key & 255];
+        ++bottom[key >> 8];
+    }
+    if (manual && trans != count) return false;
+    const auto starts = [](u16* counts, unsigned size) {
+        unsigned sum = 0;
+        for (unsigned j = 0; j < size; ++j)
+        {
+            const unsigned next = sum + counts[j];
+            counts[j] = sum;
+            sum = next;
+        }
+    };
+    starts(top, 256);
+    starts(bottom, manual ? 256 : 512);
+    for (u32 j = 0; j < n; ++j)
+    {
+        const u32 v = ids[j];
+        topOrder[top[(v >> 10) & 255]++] = v;
+    }
+    for (u32 j = 0; j < n; ++j)
+    {
+        const u32 v = topOrder[j];
+        out[bottom[v >> 18]++] = bank + (v & 1023);
+    }
+    return true;
+}
+
 static bool TrySortOpaqueRuns(Polygon* polygons, unsigned count, unsigned opaque,
                               Polygon** output)
 {
@@ -3362,10 +3445,14 @@ void GPU3D::VBlank() noexcept
                     NumPolygons <= previous.size() && NumPolygons == RenderNumPolygons;
                 if (compare)
                     std::copy_n(RenderPolygonRAM.begin(), NumPolygons, previous.begin());
-                const bool sortedOpaqueRuns = UseLightingResultReuse && (FlushAttributes & 1) &&
+                const bool sortedMap = ExternalCommandReplay && FixedWProjection &&
+                    !HighResolutionCoordinatesEnabled && (FlushAttributes & 2) &&
+                    OrderMapPolygons(CurPolygonRAM, NumPolygons, NumOpaquePolygons,
+                        FlushAttributes & 1, RenderPolygonRAM.data());
+                const bool sortedOpaqueRuns = !sortedMap && UseLightingResultReuse && (FlushAttributes & 1) &&
                     NumOpaquePolygons >= 128 && TrySortOpaqueRuns(
                         CurPolygonRAM, NumPolygons, NumOpaquePolygons, RenderPolygonRAM.data());
-                if (NumPolygons && !sortedOpaqueRuns)
+                if (NumPolygons && !sortedMap && !sortedOpaqueRuns)
                 {
                     // separate translucent polygons from opaque ones
 
@@ -3413,7 +3500,22 @@ void GPU3D::VBlank() noexcept
                     && RenderFogOffset == FogOffset * 0x200
                     && memcmp(RenderEdgeTable, EdgeTable, 8*2) == 0
                     && memcmp(RenderFogDensityTable + 1, FogDensityTable, 32) == 0
-                    && memcmp(RenderToonTable, ToonTable, 32*2) == 0;
+                    && (memcmp(RenderToonTable, ToonTable, sizeof(RenderToonTable)) == 0 ||
+                        [this]() noexcept {
+                            // The retained NSMB list may not sample toon colors.
+                            // Both toon and highlight need polygon mode 2. Always
+                            // latch the new table below for subsequent lists.
+                            if (!FixedWProjection || !NarrowOverlaySpans || FlushRequest ||
+                                RenderNumPolygons > RenderPolygonRAM.size())
+                                return false;
+                            for (u32 i = 0; i < RenderNumPolygons; ++i)
+                            {
+                                const auto* p = RenderPolygonRAM[i];
+                                if (!p || (p->Attr & 0x30u) == 0x20u)
+                                    return false;
+                            }
+                            return true;
+                        }());
             }
 
             if (!RenderFrameIdentical) ++RenderStateRevision;
