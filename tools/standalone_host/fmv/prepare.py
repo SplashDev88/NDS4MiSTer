@@ -294,7 +294,7 @@ def extension_layout(profile, sections):
     return address, size
 
 
-def read_overlay(source, header, overlay_id, ram_address):
+def read_overlay(source, header, overlay_id, ram_address, *, progress=None):
     """Resolve an ARM9 overlay through its original table and FAT entry.
 
     Callers authenticate the complete source first. Return both stored and
@@ -319,7 +319,7 @@ def read_overlay(source, header, overlay_id, ram_address):
     stored = source.read(first, last - first)
     # Data in an uncompressed overlay can resemble a BLZ footer. The table,
     # rather than a heuristic over instruction bytes, declares compression.
-    raw = codeCompression.decompress(stored) if info[7] & 0x01000000 else stored
+    raw = codeCompression.decompress(stored, progress=progress) if info[7] & 0x01000000 else stored
     require(len(raw) == info[2], 'overlay size differs')
     return dict(info=info, row=row, file_offset=first, stored=stored,
                 decoded=bytearray(raw))

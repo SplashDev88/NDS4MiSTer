@@ -118,35 +118,59 @@ def matches_image(source, profile, progress):
         f'{crc:08x}' == profile['wii_u_vc_crc32'])
 
 
-def repack_cell_rows(raw, stored, limits):
-    # Backwards LZ. Rebuild only the flags and tokens touching the
-    # changed branch. The preceding dictionary and both ends are fixed.
-    lo, hi, begin, end, delta = limits
-    s = bytes(raw[max(0,lo-18):hi+4098][::-1])
-    pos = min(len(raw) - hi, 4098)
-    stop = pos + hi - lo
+def _encode_rows(s, pos, stop, allow_partial, progress=None):
+    # A backwards LZ reference can use 3..18 bytes at distances 3..4098.
+    # Start with the shortest match so literals cost one search. Extend
+    # the nearest match in place, searching earlier only if it stops.
+    start = pos
+    report = start + 2048
     encoded = bytearray()
     while pos < stop:
         index = len(encoded)
         encoded.append(0)
         mask = 0
         for bit in range(7, -1, -1):
-            if pos == stop and lo == 0: break
+            if pos == stop and allow_partial:
+                break
             require(pos < stop, 'NSMB partial cell block')
-            left = max(0, pos-4098)
-            for width in range(min(18, len(s)-pos), 2, -1):
-                found = s.rfind(s[pos:pos+width], left, pos)
-                if found >= 0:
-                    mask |= 1 << bit
-                    code = ((width-3) << 12) | (pos-found-3)
-                    encoded.extend((code >> 8, code & 255))
-                    pos += width
-                    break
+            left = max(0, pos - 4098)
+            maximum = min(18, len(s) - pos)
+            found = s.rfind(s[pos:pos+3], left, pos) if maximum >= 3 else -1
+            if found >= 0:
+                best = 3
+                while best < maximum:
+                    if found + best == pos or s[found+best] != s[pos+best]:
+                        # Any longer match must be earlier. Keep the
+                        # original no-overlap rule and rightmost tie break.
+                        earlier = s.rfind(s[pos:pos+best+1], left, found+best)
+                        if earlier < 0:
+                            break
+                        found = earlier
+                    best += 1
+                mask |= 1 << bit
+                token = ((best - 3) << 12) | (pos - found - 3)
+                encoded.extend((token >> 8, token & 255))
+                pos += best
             else:
                 encoded.append(s[pos])
                 pos += 1
         encoded[index] = mask
-    require(pos == stop and len(encoded) == end-begin+delta,
+        if progress is not None and pos >= report and pos < stop:
+            progress(pos - start, stop - start)
+            report += 2048
+    require(pos == stop, 'NSMB cell boundary differs')
+    if progress is not None and stop > start:
+        progress(stop - start, stop - start)
+    return encoded
+
+
+def repack_cell_rows(raw, stored, limits, progress=None):
+    # Rebuild only the flags and tokens touching the changed branch.
+    lo, hi, begin, end, delta = limits
+    s = bytes(raw[max(0,lo-18):hi+4098][::-1])
+    pos = min(len(raw) - hi, 4098)
+    encoded = _encode_rows(s, pos, pos + hi - lo, lo == 0, progress)
+    require(len(encoded) == end-begin+delta,
             'NSMB cell block differs')
     header = stored[-5] - delta
     require(8 <= header <= 255, 'NSMB cell padding differs')
@@ -162,7 +186,7 @@ def repack_cell_rows(raw, stored, limits):
 _CACHE_LIMIT = 36 * 1024**2
 
 
-def _read_prepared(source, entry, progress):
+def _read_prepared(source, entry, progress, work):
     from prepare import CHUNK
     from prepared_cache import stat_identity
     f, meta = entry
@@ -192,6 +216,8 @@ def _read_prepared(source, entry, progress):
         image.add(at, data)
         offset += n
         progress(min(offset, source.size))
+        if work is not None:
+            work.update(0, 5800, offset, size)
     require(image is not None and offset == image.size and not f.read(1)
             and stat_identity(before) == stat_identity(os.fstat(f.fileno()))
             and checksum.hexdigest() == meta['sha256'], 'NSMB cache verification failed')
@@ -210,13 +236,14 @@ class _PreparedNSMB(VirtualRom):
         if start or end not in (None, self.size):
             yield from super().blocks(start, end)
             return
+        from prepare import CHUNK
         from prepared_cache import Store, Writer, log
         store = writer = None
         try:
             try:
                 store = Store(self.root, self.key)
                 store.invalidate()
-                writer = Writer(store, self.size + 4096)
+                writer = Writer(store, self.size + 4096, buffer_size=4 * CHUNK)
             except (OSError, ValueError) as error:
                 log('NSMB cache disabled for this load: ' + str(error))
             at = 0
@@ -235,11 +262,19 @@ class _PreparedNSMB(VirtualRom):
                 store.close()
 
 
-def assemble(source, mode, progress=lambda n: None):
+def assemble_for_host(source, mode, work):
+    # Keep the original byte-count messages separate from the work bar.
+    # Older hosts negotiate no work records and see the same stream.
+    def verified(n):
+        work.emit(struct.pack('<Qii', n, 0, 7))
+    return assemble(source, mode, verified, work=work)
+
+
+def assemble(source, mode, progress=lambda n: None, *, work=None):
     if (os.environ.get('NDS_ROM_STREAM_PATCHES') != '1' or
             os.environ.get('NDS_ROM_CACHE_DIR') in ('', 'off') or
             source.size != 32 * 1024**2 or mode not in MODES):
-        return _assemble(source, mode, progress)
+        return _assemble(source, mode, progress, work)
     from prepared_cache import DEFAULT_ROOT, Store, cache_key, loader_identity, log
     root = os.environ.get('NDS_ROM_CACHE_DIR', str(DEFAULT_ROOT))
     store = None
@@ -254,9 +289,11 @@ def assemble(source, mode, progress=lambda n: None):
         if entry:
             with entry[0]:
                 try:
-                    image = _read_prepared(source, entry, progress)
+                    image = _read_prepared(source, entry, progress, work)
                 except (OSError, ValueError) as error:
                     log('NSMB invalid entry, rebuilding: ' + str(error))
+                    if work is not None:
+                        work.recovery()
                     store.invalidate()
                 else:
                     try:
@@ -267,15 +304,15 @@ def assemble(source, mode, progress=lambda n: None):
                     return image
     except (OSError, ValueError, MemoryError) as error:
         log('NSMB cache unavailable: ' + str(error))
-        return _assemble(source, mode, progress)
+        return _assemble(source, mode, progress, work)
     finally:
         if store:
             store.close()
-    image = _assemble(source, mode, progress)
+    image = _assemble(source, mode, progress, work)
     return _PreparedNSMB(image, root, key) if image.size + 4096 <= _CACHE_LIMIT else image
 
 
-def _assemble(source, mode, progress=lambda n: None):
+def _assemble(source, mode, progress=lambda n: None, work=None):
     require(mode in MODES, 'unknown NSMB experiment mode')
     header = bytearray(source.read(0, 512))
     offset, entry, address, length = struct.unpack_from('<4I', header, 0x20)
@@ -285,8 +322,23 @@ def _assemble(source, mode, progress=lambda n: None):
     require(profile is not None, 'no game-code/ARM9-CRC32 hook profile')
     require([offset, entry, address, length] == profile['arm9_layout'] and
             digest(raw) == profile['arm9_sha256'], 'unexpected NSMB ARM9 code/layout')
-    require(matches_image(source, profile, progress), 'unqualified NSMB cartridge identity')
-    arm = code.MainCodeFile(raw, address)
+    # Measured preparation phases on MiSTer. The host owns the remaining
+    # bar during transfer and only completes it once the game has started.
+    def phase(first, last):
+        if work is not None and work.enabled:
+            return lambda done, total: work.update(first, last, done, total)
+        return None
+
+    if work is not None:
+        work.update(0, 250)
+
+    def verified(n):
+        progress(n)
+        if work is not None:
+            work.update(250, 2350, n, source.size)
+
+    require(matches_image(source, profile, verified), 'unqualified NSMB cartridge identity')
+    arm = code.MainCodeFile(raw, address, progress=phase(2350, 3650))
     require(arm.codeSettingsOffs == profile['code_settings'] and
             len(arm.sections) == profile['section_count'], 'unexpected NSMB autoload table')
     section = arm.sections[0]
@@ -1004,7 +1056,7 @@ def _assemble(source, mode, progress=lambda n: None):
     if 'packet_lookup' in requested and water is not None:
         from prepare import read_overlay
         base, file_id, positions, old_raw, new_raw, old_lz, new_lz, limits = water
-        lava_overlay = read_overlay(source, header, 54, base)
+        lava_overlay = read_overlay(source, header, 54, base, progress=phase(3750, 4050))
         raw, stored = lava_overlay['decoded'], lava_overlay['stored']
         require(lava_overlay['info'][6] == file_id and digest(raw) == old_raw and
                 digest(stored) == old_lz, 'NSMB lava overlay differs')
@@ -1030,7 +1082,7 @@ def _assemble(source, mode, progress=lambda n: None):
             require(0 <= pos <= len(raw)-len(patch), 'NSMB lava code position differs')
             raw[pos:pos+len(patch)] = patch
         require(digest(raw) == new_raw, 'NSMB lava routine differs')
-        lava_data = repack_cell_rows(raw, stored, limits)
+        lava_data = repack_cell_rows(raw, stored, limits, phase(4050, 4750))
         require(digest(lava_data) == new_lz, 'NSMB lava encoding differs')
     stage_overlay = None
     cell_overlay = None
@@ -1038,7 +1090,7 @@ def _assemble(source, mode, progress=lambda n: None):
     if 'packet_lookup' in requested and scroll is not None:
         from prepare import read_overlay
         base, site, instruction, original, changed, program = scroll
-        stage_overlay = read_overlay(source, header, 0, base)
+        stage_overlay = read_overlay(source, header, 0, base, progress=phase(4750, 5200))
         stage_bytes = stage_overlay['decoded']
         at = site - base
         require(stage_overlay['info'][6] == 0 and digest(stage_bytes) == original and
@@ -1294,7 +1346,7 @@ def _assemble(source, mode, progress=lambda n: None):
         draw = draw_rows.get(profile['source_sha256'])
         if draw is not None and stage_overlay is not None:
             base, site, dest, file_id, patch, original, changed, limits, old, new, program = draw
-            cell_overlay = read_overlay(source, header, 10, base)
+            cell_overlay = read_overlay(source, header, 10, base, progress=phase(5200, 6050))
             raw, stored = cell_overlay['decoded'], cell_overlay['stored']
             at = site - base
             helper = bytes.fromhex(program)
@@ -1308,7 +1360,7 @@ def _assemble(source, mode, progress=lambda n: None):
                     'NSMB drawing row layout differs')
             raw[at:at+4] = bytes.fromhex(patch)
             require(digest(raw) == changed, 'NSMB drawing helper differs')
-            repacked = repack_cell_rows(raw, stored, limits)
+            repacked = repack_cell_rows(raw, stored, limits, phase(6050, 6100))
             require(digest(repacked) == new, 'NSMB drawing overlay differs')
             data[pos:pos+len(helper)] = helper
     progress(source.size)
@@ -1353,4 +1405,7 @@ def _assemble(source, mode, progress=lambda n: None):
         image.add(fat, struct.pack('<II', overlay_offset, new_size))
         image.add(stage_overlay['row']+28, bytes(4))
     progress(source.size)
-    return image.finish()
+    image.finish()
+    if work is not None:
+        work.update(0, 6200 if stage_overlay is not None else 3850)
+    return image

@@ -1,4 +1,5 @@
-ndspy 4.2.0, unchanged subset from PyPI ndspy 4.2.0.
+Subset of ndspy 4.2.0 from PyPI.
+NDS4MiSTer, 2026-12-14: code.py and codeCompression.py accept an optional decompression progress callback.
 https://github.com/RoadrunnerWMC/ndspy
 GPL-3.0-or-later; see source headers and LICENSE.
 Only executable-code parsing, SDK autoload serialization and code compression dependencies are included.

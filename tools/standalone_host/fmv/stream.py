@@ -341,12 +341,12 @@ def main():
                 # The host normally selects this existing experiment reader
                 # before FMV dispatch. Preserve that selection in a cumulative
                 # kit, where explicit guest admission takes precedence.
-                from nsmb_runtime import MODES, assemble as assemble_nsmb
+                from nsmb_runtime import MODES, assemble_for_host
                 header = source.read(0, 32)
                 mode = os.environ.get('NDS_NSMB_PATCH', 'off')
                 if (header[12:16] in (b'A2DE', b'A2DP', b'A2DJ', b'A2DK') and
                         header[30] == 0 and mode in MODES):
-                    image = assemble_nsmb(source, mode, progress)
+                    image = assemble_for_host(source, mode, work)
                     print('NSMB_RUNTIME_APPLIED '+mode+'; original cartridge and save identity retained',
                           file=sys.stderr, flush=True)
                     guest = True
