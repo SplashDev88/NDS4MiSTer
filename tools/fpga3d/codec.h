@@ -2,7 +2,14 @@
 #pragma once
 #include "abi.h"
 namespace fpga3d {
-using PackedCommand=std::array<uint32_t,16>;
+struct PackedCommand : std::array<uint32_t,16> {
+ // Normal value initialization still clears all words. An overwrite
+ // slot is private until encode writes every word or the slot is removed.
+ struct ForOverwrite {};
+ PackedCommand() = default;
+ explicit PackedCommand(ForOverwrite) noexcept {}
+};
+static_assert(sizeof(PackedCommand)==64 && std::is_trivially_copyable_v<PackedCommand>);
 inline void rebindTexture(PackedCommand& p,uint32_t address){
  // Rebind both the immutable storage base and its lossless format flag.
  p[4]=(p[4]&~(0x1ffffu<<6))|((((address&~3u)-Textures)>>3)<<6);

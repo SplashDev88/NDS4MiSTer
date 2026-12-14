@@ -3601,7 +3601,7 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
             const bool inRow = FieldCommandsActive && !rewindRight && MapEdgesActive &&
                 FpgaFrame.recyclePublished && FpgaFrame.commandCount() < FpgaFrame.commandCapacity;
             fpga3d::PackedCommand scratch;
-            auto& direct = inRow ? FpgaFrame.packedCommands.emplace_back() : scratch;
+            auto& direct = inRow ? FpgaFrame.packedCommands.emplace_back(fpga3d::PackedCommand::ForOverwrite{}) : scratch;
             if (FieldCommandsActive && !rewindRight &&
                 FieldCommands[rp-PolygonList].encode(direct,begin,finish,xstart,xend+1-xstart,
                     wl,wr,zl,zr,spanYEdge,l_edgecov,r_edgecov,leftEnd,std::max(leftEnd,interiorEnd),
