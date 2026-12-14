@@ -235,29 +235,43 @@ def transfer_network(source, image, plan, emit, work, root=None, loader=None):
         else:
             emit(struct.pack('<Qii', source.size, 0, 0))
         # MiSTer mounts the card synchronously. Overlap cache writes with
-        # the next CIFS read, keeping at most four cartridge blocks queued.
-        # Join the worker before verifying the source or publishing the entry.
+        # CIFS reads. On 256 MiB images, compress on a separate thread.
+        # Bound that queue to 8 MiB of original data plus at most 8 MiB of
+        # packed data. Join both threads before checking the source again.
         from collections import deque
         from contextlib import ExitStack
         at = 0
+
+        def save_block(offset, data, packed):
+            writer.append(offset, data, packed.result())
+
         with ExitStack() as tasks:
+            compressor = None
             worker = None
             pending = deque()
             if writer and writer.file:
                 try:
                     from concurrent.futures import ThreadPoolExecutor
+                    if source.size == (256 << 20):
+                        from prepared_cache import pack_network_block
+                        compressor = tasks.enter_context(ThreadPoolExecutor(max_workers=1))
                     worker = tasks.enter_context(ThreadPoolExecutor(max_workers=1))
                 except (ImportError, RuntimeError, OSError):
                     writer.abort()
+            queue_depth = 32 if compressor else 4
             for block in image.blocks(0, limit):
                 if recovery:
                     emit(struct.pack('<Qii', at, len(block), 10))
                 emit(block)
                 if worker:
-                    if len(pending) == 4:
+                    if len(pending) == queue_depth:
                         pending.popleft().result()
                     try:
-                        pending.append(worker.submit(writer.append, at, block))
+                        if compressor:
+                            future = compressor.submit(pack_network_block, block)
+                            pending.append(worker.submit(save_block, at, block, future))
+                        else:
+                            pending.append(worker.submit(writer.append, at, block))
                     except (RuntimeError, OSError) as error:
                         log('network cache worker unavailable: '+str(error))
                         worker.shutdown()
