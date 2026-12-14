@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import struct
 import sys
+import zlib
 from prepare import CHUNK, ROOT, require
 from stream_load import transfer, transfer_limit
 from load_progress import LoadProgress
@@ -119,14 +120,52 @@ class Store:
         return used+required <= BUDGET and free() >= required+RESERVE
 
 
+# Only contiguous CIFS records can be compressed. The digest covers the
+# exact reconstructed bytes, including each record's stored length and flag.
+PACKED = 1 << 31
+
+
+def cache_cpu_worker():
+    # MiSTer Main typically pins the host to CPU 0. Linux pid 0 here means
+    # only the calling thread. Use the other CPU for the short-lived codec
+    # worker while reset is held, leaving the host and renderer untouched.
+    try:
+        if (os.uname().machine == 'armv7l' and os.cpu_count() == 2 and
+                os.sched_getaffinity(0) == {0}):
+            os.sched_setaffinity(0, {1})
+    except (AttributeError, OSError):
+        pass  # Single-CPU systems and restricted affinity still work.
+
+
+def pack_network_block(data):
+    try:
+        codec = zlib.compressobj(1, zlib.DEFLATED, 13, 7)
+        packed = codec.compress(data) + codec.flush()
+    except (zlib.error, MemoryError):
+        # The cache reservation always covers the uncompressed record.
+        return None
+    return packed if len(packed) < len(data) else None
+
+
+def unpack_network_block(data, size):
+    codec = zlib.decompressobj()
+    try:
+        raw = codec.decompress(data, size + 1)
+    except zlib.error as error:
+        raise ValueError('damaged packed cache record') from error
+    require(len(raw) == size and codec.eof and not codec.unused_data and not codec.unconsumed_tail,
+            'invalid packed cache record')
+    return raw
+
+
 class Writer:
-    def __init__(self, store, required=MAX_ENTRY):
+    def __init__(self, store, required=MAX_ENTRY, buffer_size=CHUNK):
         self.store, self.file = store, None
         self.max_size = required
         self.size, self.hash = 0, hashlib.sha256()
         self.temp = store.path('.tmp')
         if store.reserve(required):
-            self.file = self.temp.open('wb', buffering=CHUNK)
+            self.file = self.temp.open('wb', buffering=buffer_size)
         else:
             log('disabled for this load: insufficient free space')
 
@@ -142,16 +181,20 @@ class Writer:
         except FileNotFoundError:
             pass
 
-    def append(self, at, data):
+    def append(self, at, data, packed=None):
         if not self.file:
             return
         try:
-            header = struct.pack('<QI', at, len(data))
-            require(self.size+len(header)+len(data) <= self.max_size, 'cache exceeds size bound')
-            for b in (header, data):
-                self.file.write(b)
-                self.hash.update(b)
-                self.size += len(b)
+            payload = data if packed is None else packed
+            flag = 0 if packed is None else PACKED
+            header = struct.pack('<QI', at, flag | len(payload))
+            length = len(header) + len(payload)
+            require(self.size + length <= self.max_size, 'cache exceeds size bound')
+            self.file.write(header)
+            self.file.write(payload)
+            self.hash.update(header)
+            self.hash.update(data)
+            self.size += length
         except (OSError, ValueError) as error:
             log('write skipped: '+str(error))
             self.abort()
@@ -188,30 +231,76 @@ class Writer:
             self.abort()
 
 
-def replay(source, entry, emit, image_size=None, work=None):
-    f, meta = entry
+def _records(f, meta, image_size, contiguous):
     before = os.fstat(f.fileno())
-    image_size = source.size if image_size is None else image_size
     limit = transfer_limit(image_size)
+    expected = 0
     count, h = 0, hashlib.sha256()
     while count < meta['bytes']:
         header = f.read(12)
         require(len(header) == 12, 'short cache record')
         at, n = struct.unpack('<QI', header)
-        require(0 < n <= CHUNK and at <= limit-n and count+12+n <= meta['bytes'],
+        packed = bool(n & PACKED)
+        stored = n & ~PACKED
+        if packed:
+            require(contiguous and at == expected and at < limit, 'unexpected packed record')
+            n = min(CHUNK, limit - at)
+            require(0 < stored < n, 'invalid packed size')
+        require(0 < n <= CHUNK and at <= limit-n and count+12+stored <= meta['bytes'],
                 'invalid cache write')
-        data = f.read(n)
-        require(len(data) == n, 'short cache payload')
+        if contiguous:
+            require(at == expected and n == min(CHUNK, limit-at), 'noncontiguous network entry')
+            expected += n
+        data = f.read(stored)
+        require(len(data) == stored, 'short cache payload')
+        if packed:
+            data = unpack_network_block(data, n)
         h.update(header)
         h.update(data)
-        emit(struct.pack('<Qii', at, n, 10))
-        emit(data)
-        count += 12+n
-        emit(struct.pack('<Qii', count*image_size//meta['bytes'], 0, 7))
-        if work:
-            work.update(0, 9700, count, meta['bytes'])
+        count += 12 + stored
+        yield at, data, count
+    require(not contiguous or expected == limit, 'incomplete network entry')
     require(not f.read(1) and stat_identity(before) == stat_identity(os.fstat(f.fileno())) and
             h.hexdigest() == meta['sha256'], 'cache verification failed')
+
+
+def _read_ahead(records):
+    # The reader is the sole consumer of the file and digest. While the
+    # host copies one provisional write, prepare just the next one.
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(max_workers=1, initializer=cache_cpu_worker)
+    except (ImportError, RuntimeError, OSError):
+        yield from records
+        return
+    with pool:
+        record = next(records, None)
+        while record is not None:
+            try:
+                pending = pool.submit(next, records, None)
+            except (RuntimeError, OSError):
+                yield record
+                yield from records
+                return
+            yield record
+            record = pending.result()
+
+
+def replay(source, entry, emit, image_size=None, work=None, contiguous=False):
+    from contextlib import closing
+    f, meta = entry
+    image_size = source.size if image_size is None else image_size
+    records = _records(f, meta, image_size, contiguous)
+    if contiguous and image_size == (256 << 20):
+        records = _read_ahead(records)
+    # Join before recovery, including on a failed host write.
+    with closing(records):
+        for at, data, count in records:
+            emit(struct.pack('<Qii', at, len(data), 10))
+            emit(data)
+            emit(struct.pack('<Qii', count*image_size//meta['bytes'], 0, 7))
+            if work:
+                work.update(0, 9700, count, meta['bytes'])
     source.unchanged()
 
 

@@ -98,11 +98,12 @@ class MainCodeFile:
     codeSettingsOffs: int | None
 
 
-    def __init__(self, data: bytes, ramAddress: int, codeSettingsPointerAddress: int | None = None):
+    def __init__(self, data: bytes, ramAddress: int, codeSettingsPointerAddress: int | None = None,
+                 *, progress=None):
         self.sections = []
         self.ramAddress = ramAddress
 
-        data = codeCompression.decompress(data)
+        data = codeCompression.decompress(data, progress=progress)
 
         self.codeSettingsOffs = None
         if codeSettingsPointerAddress:

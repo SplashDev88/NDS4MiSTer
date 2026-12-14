@@ -56,7 +56,7 @@ def _detectAppendedData(data: bytes) -> int | None:
     return None
 
 
-def decompress(data: bytes) -> bytes:
+def decompress(data: bytes, *, progress=None) -> bytes:
     """
     Decompress data that was compressed using code compression. This is
     the inverse of compress().
@@ -148,11 +148,15 @@ def decompress(data: bytes) -> bytes:
     readBytes = 0
     flags = 0
     mask = 1
+    nextReport = 16384
     while currentOutSize < decompLen:
 
         # Update the mask. If all flag bits have been read, get a new
         # set.
         if mask == 1:
+            if progress is not None and currentOutSize >= nextReport:
+                progress(currentOutSize, decompLen)
+                nextReport += 16384
             if readBytes >= compressedLen:
                 raise RuntimeError('Not enough data to decompress')
 
@@ -210,6 +214,8 @@ def decompress(data: bytes) -> bytes:
             decompData[-1 - currentOutSize] = next
             currentOutSize += 1
 
+    if progress is not None and decompLen:
+        progress(decompLen, decompLen)
     return passthroughData + decompData + appendedData
 
 

@@ -2,7 +2,7 @@
   "automatic_movie_files": {
     "Kickstart.sh": "dc09953f383ab273776a05d4ec7208bd197b77265c13c71b92f2b22e22f15919",
     "NDS_Standalone.rbf": "b40d80d70ee4caf6671c443da17f7b898eaf206af7b414b519674795d05b74e2",
-    "RELEASE_NOTES.txt": "81b07c8890f91e13cd367e46cef7a8f32a2a0e1681672df540c17899ca8fa184",
+    "RELEASE_NOTES.txt": "eb4c4b881bdb792435ad3ae5806beaadc41e7858a5e5c1d68ab1fa36ffe94ebc",
     "auto_movies.py": "1a9ec2bb4d549436926684d0438bdea841490c2359ec3e10e894e6f7070cdcbd",
     "clock_control.py": "1ff17e6b13f0fa1013ef9a7e1325f27572049b5dccf4b77da081e03181aaa46f",
     "defaults/NDS_speed.cfg": "3c46da5de7566e009d75baae736e970aae9f1ff75712febd4f5fe8bbe7665f52",
@@ -42,24 +42,24 @@
     "fmv/hook_guard.py": "c7f77c0f4f1f398e8ef0e64bad17bff82a6f5f22f2e63d1da4229a9bb0b5d8cc",
     "fmv/load_progress.py": "9502ada3f53bd2e2769deb77f5b1d8fc6f954c25c6b7c7e15d9a628babbbbc2d",
     "fmv/ndspy/LICENSE": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b",
-    "fmv/ndspy/PROVENANCE.txt": "c0297983ac96ea933d05e8bbd9fd6a13ce3d5147bd362ebb1a9e5f7fba77822d",
+    "fmv/ndspy/PROVENANCE.txt": "2c4950f95548bfcda7747f664e7d6e5d2227e710d79504eed878b134577a09db",
     "fmv/ndspy/__init__.py": "c6590f5abcf63eac62339f2abb176d72d54f9ffe7e628044b548915149ca59ed",
     "fmv/ndspy/_common.py": "85a6422ae23edc38f9a6016d9c8746adee5a76735f2d518abde139b748a5e08c",
     "fmv/ndspy/_lzCommon.py": "0cf8c6f186a8fc44f0e657a5b4ca6c8f25c6ca9301b698fd7181f0782bd4b255",
-    "fmv/ndspy/code.py": "f9867fcca6a9c738b946ee4a57019dc80f3b1275c23c44e037dc16bfaba543e3",
-    "fmv/ndspy/codeCompression.py": "977513a94e20bee7d61b522764182c8e680dc48b3b4588d2fcbf5f4804d178a3",
-    "fmv/nsmb_hooks.json": "6dd7cb4275c3888aafb0c86c877aeebe8aa378ca0ac805914c1ed7d568a68bcc",
-    "fmv/nsmb_runtime.py": "29241ce6682d63bbf80ddbe6bbee7969e9d912e093740c0ff9a1162dbee03504",
-    "fmv/nsmb_stream.py": "3605e79ea3df754ceafb5457c42b06bdc3bcd85cbd1a2b116bda7a7bad13701e",
-    "fmv/prepare.py": "9501c1d18286217cf815268fffe1e28b789470dd7dc034cacf1e781badc803b6",
-    "fmv/prepared_cache.py": "4d0497e3b4a39f54d09467a17c91cfd5ddb02e3c16788e90174f3c48d44e674c",
+    "fmv/ndspy/code.py": "542274f6527a101da21c71e8178be80595044754bd3362f2aad5108fdac376e1",
+    "fmv/ndspy/codeCompression.py": "fc541ebcdd7c0eb34aba1b2e445860be31b990906ac5e6fb281d0d3bfd87ef65",
+    "fmv/nsmb_hooks.json": "db9e5ff691a452d36d644afd72ea5f8e44109ac78da7978c5149d449afa90ed8",
+    "fmv/nsmb_runtime.py": "b890332b70f3730634627b37322a4bec1992e5365d0a0c1f479803562b95e417",
+    "fmv/nsmb_stream.py": "c2d996a0e2c1b464ce5bb90695a6271100d329c726f6a7784490ceacdc7d43d1",
+    "fmv/prepare.py": "4e1be54b6a1eba097858196b5f9838798bceadbacf60ea9c1d0eb892e9559cd8",
+    "fmv/prepared_cache.py": "461aba0ca0b5000c365d9bebc6dabee99bb2475e3fce19bb931e20425b17087d",
     "fmv/profiles.json": "5e5baf0cdb0be08a321bc020690b2e265cfc0b5e0246caf490e42b4d402ffb56",
-    "fmv/stream.py": "13b42ea4d4a9d500f520e3a8337731c739d62d43c5aba781fa8692981e932c14",
+    "fmv/stream.py": "1f5caf359fe076972e1332674b46dcc8d2dee5ff2747c629daacc39cb4923310",
     "fmv/stream_load.py": "bdf3f26399aba90b9214473c62e747c9827b2058d85d8e7ebfaee3dd8e24a4d2",
     "install_layout.py": "cd1c009fdae0305ff50139a6495c4edfd76f00b34e01d2f1b9e246f2db54b4c5",
-    "nds_standalone_host": "d005cbe3d39a3059bb9a075109bd85c657fc7be910116c72a477aa9cd763efe5",
+    "nds_standalone_host": "aa516855c63f1b990eeaaa4497be30d843c5811c8c4dcddeb356f91f721bffa0",
     "packet_memory.py": "2f077c88c208aa9756fcf03f9c4f59be65f03f7269dd25ee7e4db1ed444a01f9",
-    "supervisor.py": "9de7337699bc86c329c71d558459e01e4132ac6f9fa274c5d8158e4647091210",
+    "supervisor.py": "f7c7fe5e834f6ff1514d982b9541ffc5ec9ddd49413f44ad59979657494756d1",
     "support/modules/5.15.1-MiSTer/PACKET_NC_BUILD_PROVENANCE.json": "87d3546cb12861102b8f37bd0a14dfa4691db581e86f4ed7d74122fb5ef7b58a",
     "support/modules/5.15.1-MiSTer/nds_mem_input_nc.ko": "6bf1ab1f751d1bb365b5fd15f7cc7c19bb755b7e45a808bfeecde2f2e4250eef",
     "support/modules/5.15.1-MiSTer/nds_mem_input_nc.ko.sha256": "fb79898c0b4a287312a44ba883ec8eb8764a68dce2bc3d8d8475176c00c49566",
@@ -69,8 +69,8 @@
     "support/modules/6.18.38-MiSTer/nds_mem_wc.ko": "c613e032ff795422453178d58bc89f5c282f3681ef0c5ecf303cb39807f81fe3",
     "support/modules/6.18.38-MiSTer/nds_mem_wc.ko.sha256": "bc43cd6142ed0ba3c3da07ef6349e63005db0da036320189e5f5e92b1d70e85e",
     "support/modules/nds_mem_input_nc.COPYING": "8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa",
-    "support/nds_hybrid_3d_service": "995048233fbb0b5099426c4a4a925d4b7e2f28bfe0dd0f083e168cddfd1ee4f2",
-    "support/nds_hybrid_3d_service.sha256": "41f512dfb9abf412ff4b53872d5647616f6631e5936f950a5c79075f63f10865",
+    "support/nds_hybrid_3d_service": "3494eedb70908d41aff942d8b27a6dfec74373aaf0ff611eeb5e5b89dea97369",
+    "support/nds_hybrid_3d_service.sha256": "71ae879c5d02213a4e2385d360feae1a1ee6c761cee0f01506c3b4a2c53c0d92",
     "support/nds_mem_wc.ko": "c3c67f88de36a853db7d4537ddce3202df6329a54b2600fa90b7104c803a7113",
     "support/nds_mem_wc.ko.sha256": "3aec0972f8f23d9bd04acbea238daf3e6af344c5dae46c974df5cda400b44547",
     "video_target.py": "bfead8ca386c0f4cd491d221c5e93b22fd6dd24d9aa0a70f877206c138ab18c3",
@@ -80,10 +80,10 @@
     "fmv/guest/packed_rune_kr_video_color.bin": "d172ba3dc325437b1d014e3aa22eec9ebc1a040fa6ed8739f7ada94ee2a57e5d"
   },
   "automatic_movie_scope": "28 registered movie profiles.",
-  "base_manifest_sha256": "2847c1ae40947d659af40cec5fa18aab4927663a8ba980b3c8478a2e85fc03f1",
-  "base_source_revision": "0de9d79a975dba232885809b5045135edbcf77ed",
-  "base_version": "v1.0.8",
-  "base_zip_sha256": "cca358cfe0c783d0aa0c2bee83c55cdc23eb4fd9f6f809ef50738b90e2ea693d",
+  "base_manifest_sha256": "5ddf4b0253d84d7d9164efe42d106169c9f6da56224b172e05811c36dbb7d5ed",
+  "base_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "base_version": "v1.0.9",
+  "base_zip_sha256": "b6eb5aed6e578f5e79f561186a8d4d53b7776495b920d288d5e6e517d82ba75c",
   "build_configuration_fix": "Restore packed-color, MODSN3 and VX movie decoders, release ARM definitions and retained PGO inputs; reject missing movie support before launch.",
   "compatibility": {
     "dawn_no_touch_us_r0": "Verified existing automatic policies and guarded movie patches; boss seal sequence not exercised."
@@ -313,9 +313,9 @@
     "IPKS0",
     "YF4E0"
   ],
-  "helper_sha256": "995048233fbb0b5099426c4a4a925d4b7e2f28bfe0dd0f083e168cddfd1ee4f2",
-  "host_sha256": "d005cbe3d39a3059bb9a075109bd85c657fc7be910116c72a477aa9cd763efe5",
-  "host_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "helper_sha256": "3494eedb70908d41aff942d8b27a6dfec74373aaf0ff611eeb5e5b89dea97369",
+  "host_sha256": "aa516855c63f1b990eeaaa4497be30d843c5811c8c4dcddeb356f91f721bffa0",
+  "host_source_revision": "74c955a37828570ca2bf0c9c2e736830dd5daa6d",
   "hps_clock_khz": 1000000,
   "included_changes": [
     "Portrait of Ruin and Order of Ecclesia renderer ports",
@@ -359,7 +359,19 @@
     "Cull background tiles behind opaque foreground scenery in Batman: The Brave and the Bold (USA).",
     "Skip covered 2D backgrounds when Batman: The Brave and the Bold (USA) draws an opaque 3D row.",
     "Faster indexed tile rendering in Summon Night: Twin Age (USA).",
-    "Regional renderer and opening-movie profiles for Batman, Aliens, Summon Night, Valkyrie Profile, Ni no Kuni and Rune Factory."
+    "Regional renderer and opening-movie profiles for Batman, Aliens, Summon Night, Valkyrie Profile, Ni no Kuni and Rune Factory.",
+    "Regional rendering improvements for Dragon Quest IV, V, VI and IX, Infinite Space and Nintendogs.",
+    "Faster rendering and stage tile lookup in New Super Mario Bros.",
+    "Optional second controller binding for each action in Define NDS buttons.",
+    "Batched player animation reads and improved CPU load balancing in busy New Super Mario Bros. scenes.",
+    "New Super Mario Bros. material transforms, scrolling, empty tile rows and sprite handling.",
+    "New Super Mario Bros. World 1-Tower, Castle, World 2-1 and world map improvements.",
+    "New Super Mario Bros. prepared ROM cache and World 1-Castle crash fix.",
+    "Faster repeat loads from CIFS for Dragon Quest IV, V, VI and IX, Infinite Space and Nintendogs.",
+    "Reuse unchanged textures as scenery changes on the New Super Mario Bros. world map.",
+    "Avoid clearing new command slots before the NSMB world map renderer fills them.",
+    "Compress local cache blocks for supported 256 MiB network cartridges and read ahead during verified replay.",
+    "Report NSMB preparation progress through decompression and speed up overlay repacking."
   ],
   "input_mapping_fix": "Device-local release gates and Xbox unsigned trigger startup neutral; affected Elite Series 2 user confirmed working.",
   "installation_scope": "Permanent Scripts/NDS.sh and Scripts/.NDS; standard saves/NDS",
@@ -371,7 +383,7 @@
     "Slowdowns, stutter, audio hitches and graphical glitches remain possible",
     "Perf3 new timing/map changes are USA retail rev0 only; full cup, battle/replay, audio/input and native60 remain unqualified"
   ],
-  "launcher_sha256": "97ec6f6e2c28331d3936c5048301c54c2b9648da9629778a68c80e8e9651a1ed",
+  "launcher_sha256": "d19dbb4cd938e6d5101e58347a13f54c751141a3d26e145b954da9ecd3b4aa6d",
   "mario_kart_coverage": {
     "catalog_date": "2026.11.14",
     "catalog_sha256": "6cb477b781dceb11fdef07fb5ee11ad9ff24da342271e323aeb26f7af20e85d2",
@@ -421,7 +433,7 @@
     "retail_revisions": "All four catalogued physical retail releases are revision 0. No rev1/rev2 retail image is listed in this local catalog; unknown images retain the original wait."
   },
   "mario_kart_restoration": "USA P009/P011 and Europe P013 timing/map retained; P020 exact command admission; projected shadows enabled by default",
-  "menu_version": "v1.0.9",
+  "menu_version": "v1.1.0",
   "mkds_paired_texcoords": {
     "codes": [
       "AMCE",
@@ -432,7 +444,7 @@
     "demos": false,
     "revision_values": "0-255"
   },
-  "name": "NDS4MiSTer v1.0.9",
+  "name": "NDS4MiSTer v1.1.0",
   "nino_story_variants": [
     "NINO",
     "NINO_EN10"
@@ -447,11 +459,23 @@
     {
       "region": "USA",
       "sha256": "c3c2ce91b38eb0b7eb44255c1a61a59aada1ff519d39484c5a125ada894ee8dc"
+    },
+    {
+      "region": "Europe",
+      "sha1": "6bc7c70a64f21996dcb08bf32146cc47351eacd4",
+      "crc32": "876d743f",
+      "verification": "Catalog identity with runtime layout and instruction checks"
+    },
+    {
+      "region": "Japan",
+      "sha1": "661a9dbf2d5620bac3173c2e381e64e547e4cd87",
+      "crc32": "323ffe7d",
+      "verification": "Catalog identity with runtime layout and instruction checks"
     }
   ],
-  "package_revision": 60,
-  "packager_sha256": "c83d6def2a0501944a92a3cd0f9440c505208ea6ebf9ec100be9b220ff175e66",
-  "packaging_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "package_revision": 70,
+  "packager_sha256": "181d7e75364ee4eaeb6e71b9c04b6ccf62f2ef089b9abba679d271fdbc7abd41",
+  "packaging_source_revision": "921cb2165057c6d446b7a796e3698d14c4ed3784",
   "perf1": {
     "change": "Exact constant-time culling-normal shift; no effect cuts",
     "exact_replay_images": 2092,
@@ -1038,8 +1062,8 @@
     "ACBJ1"
   ],
   "prepared_cache_budget_bytes": 2147483648,
-  "previous_private_beta": "NDS4MiSTer v1.0.9 private Beta 16",
-  "previous_private_zip_sha256": "5677f1373b0b5ab8f01c12be7e3636fae60382ff0ad0516ca9cb7b1aae027dbd",
+  "previous_private_beta": "World 334",
+  "previous_private_zip_sha256": "3f9a166c7856252dedea8bff897d68e5eb97c7afc22514c1f3581c3d7e00ccb3",
   "release_channel": "stable",
   "release_defaults": "defaults/NDS_speed.cfg; user preferences override it",
   "release_performance_preset_included": true,
@@ -1060,7 +1084,7 @@
     "fmv_video_decode": 1,
     "fmv_vx_decode": 1
   },
-  "renderer_source_revision": "037b91ec09e335c58626a2e90ec653a7994e91db",
+  "renderer_source_revision": "52025141362362642171ed24de8ea46e30e6685e",
   "required_firmware_capability": 21504,
   "required_renderer_capabilities": [
     "fmv_packed_color",
@@ -1242,7 +1266,7 @@
     "NDS4MISTER_MKDS_REGION_FIX": "1",
     "NDS4MISTER_POSITIONAL_DAMAGE_PROBE": "1"
   },
-  "runtime_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "runtime_source_revision": "921cb2165057c6d446b7a796e3698d14c4ed3784",
   "save_padding_fix": "Accept verified erased padding without truncating existing saves.",
   "settings_migration": "Automatic once from RC15, then RC14; existing .NDS files win",
   "shared_saves": true,
@@ -1253,12 +1277,12 @@
     "validation": "RESIDENT_EVIL_VALIDATION.json",
     "whole_game_fps_gain_claimed": false
   },
-  "source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
+  "source_revision": "921cb2165057c6d446b7a796e3698d14c4ed3784",
   "static_timing_clean": false,
-  "supervisor_provenance": "Beta 16 supervisor with the qualified renderer checksum.",
-  "supervisor_sha256": "9de7337699bc86c329c71d558459e01e4132ac6f9fa274c5d8158e4647091210",
-  "supervisor_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
-  "tested_runtime_source_revision": "037b91ec09e335c58626a2e90ec653a7994e91db",
+  "supervisor_provenance": "The supervisor checks the v1.1.0 renderer before launch.",
+  "supervisor_sha256": "f7c7fe5e834f6ff1514d982b9541ffc5ec9ddd49413f44ad59979657494756d1",
+  "supervisor_source_revision": "52025141362362642171ed24de8ea46e30e6685e",
+  "tested_runtime_source_revision": "921cb2165057c6d446b7a796e3698d14c4ed3784",
   "touch_rotation_fix": {
     "behavior": "Matching touch/display CW or CCW labels; v1 saved settings preserve effective movement; explicit saves write v2",
     "source_commit": "85cb969"
@@ -1398,8 +1422,8 @@
   "update_feed": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/downloader/db.json",
   "user_dumps_included": false,
   "user_settings_included": false,
-  "validation_scope": "Regional gameplay and movie qualification on the private Beta 16 runtime. Stable packaging preserves the qualified FPGA, renderer, supervisor, kernel modules and guest patches.",
-  "version": "v1.0.9",
+  "validation_scope": "Regional cartridge selection, ARM replay, controller mapping and NSMB load tests. Wii U Europe and Japan require matching executable code and full image checksums.",
+  "version": "v1.1.0",
   "video_setup": "Existing MiSTer.ini and user preferences retained; standard 720p/1080p HDMI required for grid",
   "zero_density_fog": {
     "cpu_reduction_percent": 12.927334154015725,
@@ -1904,8 +1928,8 @@
     "report": "P039_REPORT.json",
     "historical_only": true
   },
-  "corresponding_source_revision": "b4088e9c9b5b0a22105e9fb357a6c8891701a4f0",
-  "corresponding_source_url": "https://github.com/SplashDev88/NDS4MiSTer/tree/v1.0.9",
+  "corresponding_source_revision": "921cb2165057c6d446b7a796e3698d14c4ed3784",
+  "corresponding_source_url": "https://github.com/SplashDev88/NDS4MiSTer/tree/v1.1.0",
   "release107": {
     "fix": "Resynchronize held controller inputs after a dropped Linux input report."
   },
@@ -2024,6 +2048,62 @@
     "supported_packet_kernels": [
       "5.15.1-MiSTer",
       "6.18.38-MiSTer"
+    ]
+  },
+  "alternate_controls": {
+    "source_revision": "74c955a37828570ca2bf0c9c2e736830dd5daa6d",
+    "primary_committed_before_optional_pass": true,
+    "mapping_bytes": 128,
+    "default_alternative_prompt": "No",
+    "primary_low_bits": 16,
+    "alternative_high_bits": 16
+  },
+  "release110": {
+    "regional_cartridges": [
+      "YIVE0",
+      "YIVJ0",
+      "YIVP0",
+      "YV5E0",
+      "YV5J0",
+      "YV5P0",
+      "YVIE0",
+      "YVIJ0",
+      "YVIP0",
+      "YDQE0",
+      "YDQJ0",
+      "YDQP0",
+      "C6CE0",
+      "C6CJ0",
+      "C6CP0",
+      "AD2E0",
+      "AD2J0",
+      "AD2J1",
+      "AD2K0",
+      "AD2P0",
+      "AD3E0",
+      "AD3J0",
+      "AD3J1",
+      "AD3K0",
+      "AD3P0",
+      "AD5E0",
+      "AD7E0",
+      "AD7P0",
+      "ADGE0",
+      "ADGJ0",
+      "ADGJ1",
+      "ADGK0",
+      "ADGP0"
+    ],
+    "nsmb_retail": [
+      "A2DE0",
+      "A2DJ0",
+      "A2DP0",
+      "A2DK0"
+    ],
+    "nsmb_wii_u": [
+      "WUP-N-DADE",
+      "WUP-N-DADJ",
+      "WUP-N-DADP"
     ]
   }
 }
