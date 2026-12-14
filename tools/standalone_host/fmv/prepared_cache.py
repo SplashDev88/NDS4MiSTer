@@ -120,13 +120,13 @@ class Store:
 
 
 class Writer:
-    def __init__(self, store, required=MAX_ENTRY):
+    def __init__(self, store, required=MAX_ENTRY, buffer_size=CHUNK):
         self.store, self.file = store, None
         self.max_size = required
         self.size, self.hash = 0, hashlib.sha256()
         self.temp = store.path('.tmp')
         if store.reserve(required):
-            self.file = self.temp.open('wb', buffering=CHUNK)
+            self.file = self.temp.open('wb', buffering=buffer_size)
         else:
             log('disabled for this load: insufficient free space')
 
@@ -188,11 +188,12 @@ class Writer:
             self.abort()
 
 
-def replay(source, entry, emit, image_size=None, work=None):
+def replay(source, entry, emit, image_size=None, work=None, contiguous=False):
     f, meta = entry
     before = os.fstat(f.fileno())
     image_size = source.size if image_size is None else image_size
     limit = transfer_limit(image_size)
+    expected = 0
     count, h = 0, hashlib.sha256()
     while count < meta['bytes']:
         header = f.read(12)
@@ -200,6 +201,9 @@ def replay(source, entry, emit, image_size=None, work=None):
         at, n = struct.unpack('<QI', header)
         require(0 < n <= CHUNK and at <= limit-n and count+12+n <= meta['bytes'],
                 'invalid cache write')
+        if contiguous:
+            require(at == expected and n == min(CHUNK, limit-at), 'noncontiguous network entry')
+            expected += n
         data = f.read(n)
         require(len(data) == n, 'short cache payload')
         h.update(header)
@@ -210,6 +214,7 @@ def replay(source, entry, emit, image_size=None, work=None):
         emit(struct.pack('<Qii', count*image_size//meta['bytes'], 0, 7))
         if work:
             work.update(0, 9700, count, meta['bytes'])
+    require(not contiguous or expected == limit, 'incomplete network entry')
     require(not f.read(1) and stat_identity(before) == stat_identity(os.fstat(f.fileno())) and
             h.hexdigest() == meta['sha256'], 'cache verification failed')
     source.unchanged()

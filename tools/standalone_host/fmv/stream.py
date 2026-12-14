@@ -142,6 +142,146 @@ def transfer_lunar(source, plan, environment, emit, work):
     emit(struct.pack('<Qii', source.size, 0, 8))
 
 
+# These games use the original cartridge bytes. Keep a verified local
+# copy only for network loads, where reading the unmodified body dominates.
+# Revision numbers here are inclusive. Patches still have their own guards.
+_NETWORK_GAMES = {
+    b'YIVE': 0, b'YIVJ': 0, b'YIVP': 0, b'YV5E': 0, b'YV5J': 0, b'YV5P': 0,
+    b'YVIE': 0, b'YVIJ': 0, b'YVIP': 0, b'YDQE': 0, b'YDQJ': 0, b'YDQP': 0,
+    b'C6CE': 0, b'C6CJ': 0, b'C6CP': 0,
+    b'AD2E': 0, b'AD2J': 1, b'AD2K': 0, b'AD2P': 0,
+    b'AD3E': 0, b'AD3J': 1, b'AD3K': 0, b'AD3P': 0, b'AD5E': 0,
+    b'AD7E': 0, b'AD7P': 0, b'ADGE': 0, b'ADGJ': 1, b'ADGK': 0, b'ADGP': 0,
+}
+
+
+def is_cifs(source):
+    device = '%d:%d' % (os.major(source.stat.st_dev), os.minor(source.stat.st_dev))
+    try:
+        with open('/proc/self/mountinfo', 'rb') as mounts:
+            for row in mounts:
+                fields = row.split(None, 3)
+                if len(fields) == 4 and fields[2] == device.encode() and (
+                        b' - cifs ' in fields[3] or b' - smb3 ' in fields[3]):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def network_plan(source, image, environment):
+    if (environment.get('NDS_ROM_STREAM_PATCHES') != '1' or
+            environment.get('NDS_ROM_CACHE_DIR') in ('', 'off') or
+            type(image) is not VirtualRom or image.patches or image.source is not source or
+            image.size != source.size or source.size not in (32 << 20, 64 << 20, 128 << 20, 256 << 20)):
+        return None
+    header = source.read(0, 512)
+    code = header[12:16]
+    if header[30] > _NETWORK_GAMES.get(code, -1) or not is_cifs(source):
+        return None
+    return ['cifs-original-v1', hashlib.sha256(header).hexdigest()]
+
+
+def transfer_network(source, image, plan, emit, work, root=None, loader=None):
+    """Preserve the normal raw stream on a miss. Replay under reset on a hit."""
+    from prepared_cache import DEFAULT_ROOT, Store, Writer, cache_key, loader_identity, log, replay
+    from stream_load import transfer_limit
+    limit = transfer_limit(source.size)
+    required = limit + 12 * ((limit + CHUNK - 1) // CHUNK)
+    store = writer = None
+    recovery = False
+    try:
+        try:
+            root = root or os.environ.get('NDS_ROM_CACHE_DIR', str(DEFAULT_ROOT))
+            store = Store(root, cache_key(source, plan, loader or loader_identity()))
+        except OSError as error:
+            log('network cache unavailable: '+str(error))
+        if store:
+            entry = store.entry()
+            if entry:
+                with entry[0]:
+                    source.unchanged()
+                    emit(struct.pack('<Qii', source.size, 0, 9))
+                    try:
+                        replay(source, entry, emit, source.size, work, contiguous=True)
+                    except BrokenPipeError:
+                        raise
+                    except (ValueError, OSError) as error:
+                        log('invalid network entry, rebuilding: '+str(error))
+                        source.unchanged()
+                        recovery = True
+                        work.recovery()
+                    else:
+                        emit(struct.pack('<Qii', source.size, 0, 7))
+                        emit(struct.pack('<Qii', 0, 0, 11))
+                        work.update(9700, 9900)
+                        emit(struct.pack('<Qii', limit, 0, 8))
+                        try:
+                            os.utime(store.path('.json'), None)
+                        except OSError:
+                            pass
+                        log('network hit verified')
+                        return
+            try:
+                store.invalidate()
+                writer = Writer(store, required, buffer_size=4 * (CHUNK + 12))
+            except OSError as error:
+                log('network cache write disabled: '+str(error))
+        # The caller has already checked all omitted FF padding. If a
+        # provisional replay failed, overwrite every byte before completion.
+        if recovery:
+            emit(struct.pack('<Qii', source.size, 0, 7))
+            emit(struct.pack('<Qii', 0, 0, 11))
+        else:
+            emit(struct.pack('<Qii', source.size, 0, 0))
+        # MiSTer mounts the card synchronously. Overlap cache writes with
+        # the next CIFS read, keeping at most four cartridge blocks queued.
+        # Join the worker before verifying the source or publishing the entry.
+        from collections import deque
+        from contextlib import ExitStack
+        at = 0
+        with ExitStack() as tasks:
+            worker = None
+            pending = deque()
+            if writer and writer.file:
+                try:
+                    from concurrent.futures import ThreadPoolExecutor
+                    worker = tasks.enter_context(ThreadPoolExecutor(max_workers=1))
+                except (ImportError, RuntimeError, OSError):
+                    writer.abort()
+            for block in image.blocks(0, limit):
+                if recovery:
+                    emit(struct.pack('<Qii', at, len(block), 10))
+                emit(block)
+                if worker:
+                    if len(pending) == 4:
+                        pending.popleft().result()
+                    try:
+                        pending.append(worker.submit(writer.append, at, block))
+                    except (RuntimeError, OSError) as error:
+                        log('network cache worker unavailable: '+str(error))
+                        worker.shutdown()
+                        writer.abort()
+                        worker = None
+                at += len(block)
+                if recovery:
+                    work.update(0, 9700, at, limit)
+            for task in pending:
+                task.result()
+        if at != limit:
+            raise ValueError('short original cartridge')
+        source.unchanged()
+        if writer:
+            writer.commit()
+        source.unchanged()
+        emit(struct.pack('<Qii', limit, 0, 8))
+    finally:
+        if writer:
+            writer.abort()
+        if store:
+            store.close()
+
+
 def main():
     source_fd, output_fd, parent = map(int, sys.argv[1:])
     # PDEATHSIG survives exec; also close the race before Python initialized.
@@ -242,6 +382,11 @@ def main():
         done += len(block)
         progress(done)
     source.unchanged()
+    plan = network_plan(source, image, os.environ)
+    if plan is not None:
+        transfer_network(source, image, plan, lambda data: send(output_fd, data),
+                         work or LoadProgress(lambda data: send(output_fd, data)))
+        return 0
     # Keep the progress actually earned above. Unknown/unpatched cartridges
     # can skip preparation entirely; reserving 50% for that absent stage made
     # their bar jump from empty to half full before the first transfer byte.
