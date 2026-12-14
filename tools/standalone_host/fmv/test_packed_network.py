@@ -124,3 +124,31 @@ class PackedNetworkTests(unittest.TestCase):
             transfer_network(self.source, self.image, ['test'], disconnect, LoadProgress(disconnect),
                              self.cache, 'loader')
         self.load(True)
+
+
+class CacheCPUTests(unittest.TestCase):
+    def test_only_arm_worker_inheriting_cpu_zero_moves(self):
+        from prepared_cache import cache_cpu_worker
+        for arch, count, cpus, move in [
+            ('armv7l', 2, {0}, True), ('armv7l', 2, {0, 1}, False),
+            ('armv7l', 1, {0}, False), ('armv7l', 2, {1}, False),
+            ('aarch64', 2, {0}, False),
+        ]:
+            with patch('os.uname') as uname, patch('os.cpu_count', return_value=count), \
+                    patch('os.sched_getaffinity', return_value=cpus, create=True), \
+                    patch('os.sched_setaffinity', create=True) as assign:
+                uname.return_value.machine = arch
+                cache_cpu_worker()
+                if move:
+                    assign.assert_called_once_with(0, {1})
+                else:
+                    assign.assert_not_called()
+
+    def test_restricted_affinity_does_not_break_cache(self):
+        from prepared_cache import cache_cpu_worker
+        with patch('os.uname') as uname, patch('os.cpu_count', return_value=2), \
+                patch('os.sched_getaffinity', return_value={0}, create=True), \
+                patch('os.sched_setaffinity', side_effect=OSError, create=True) as assign:
+            uname.return_value.machine = 'armv7l'
+            cache_cpu_worker()
+            assign.assert_called_once_with(0, {1})

@@ -125,6 +125,18 @@ class Store:
 PACKED = 1 << 31
 
 
+def cache_cpu_worker():
+    # MiSTer Main typically pins the host to CPU 0. Linux pid 0 here means
+    # only the calling thread. Use the other CPU for the short-lived codec
+    # worker while reset is held, leaving the host and renderer untouched.
+    try:
+        if (os.uname().machine == 'armv7l' and os.cpu_count() == 2 and
+                os.sched_getaffinity(0) == {0}):
+            os.sched_setaffinity(0, {1})
+    except (AttributeError, OSError):
+        pass  # Single-CPU systems and restricted affinity still work.
+
+
 def pack_network_block(data):
     try:
         codec = zlib.compressobj(1, zlib.DEFLATED, 13, 7)
@@ -257,7 +269,7 @@ def _read_ahead(records):
     # host copies one provisional write, prepare just the next one.
     try:
         from concurrent.futures import ThreadPoolExecutor
-        pool = ThreadPoolExecutor(max_workers=1)
+        pool = ThreadPoolExecutor(max_workers=1, initializer=cache_cpu_worker)
     except (ImportError, RuntimeError, OSError):
         yield from records
         return
@@ -279,7 +291,7 @@ def replay(source, entry, emit, image_size=None, work=None, contiguous=False):
     f, meta = entry
     image_size = source.size if image_size is None else image_size
     records = _records(f, meta, image_size, contiguous)
-    if contiguous and image_size == 256 << 20:
+    if contiguous and image_size == (256 << 20):
         records = _read_ahead(records)
     # Join before recovery, including on a failed host write.
     with closing(records):

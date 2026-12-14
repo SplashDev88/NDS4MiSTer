@@ -253,8 +253,9 @@ def transfer_network(source, image, plan, emit, work, root=None, loader=None):
                 try:
                     from concurrent.futures import ThreadPoolExecutor
                     if source.size == (256 << 20):
-                        from prepared_cache import pack_network_block
-                        compressor = tasks.enter_context(ThreadPoolExecutor(max_workers=1))
+                        from prepared_cache import cache_cpu_worker, pack_network_block
+                        compressor = tasks.enter_context(ThreadPoolExecutor(
+                            max_workers=1, initializer=cache_cpu_worker))
                     worker = tasks.enter_context(ThreadPoolExecutor(max_workers=1))
                 except (ImportError, RuntimeError, OSError):
                     writer.abort()
