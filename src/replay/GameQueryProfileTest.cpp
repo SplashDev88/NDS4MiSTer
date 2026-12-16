@@ -72,41 +72,65 @@ static void check_player_matrices()
         {{{'A','2','D','E'}}, 0, 0x48ddf8a3u},
         {{{'A','2','D','E'}}, 0, 0xe4baf472u},
         {{{'A','2','D','E'}}, 0, 0x86f99384u},
+        {{{'A','2','D','E'}}, 0, 0x2e08b9b2u},
+        {{{'A','2','D','E'}}, 0, 0x48d53da7u},
+        {{{'A','2','D','E'}}, 0, 0x812fccf3u},
         {{{'A','2','D','E'}}, 0, 0xe2737826u},
         {{{'A','2','D','E'}}, 0, 0x6d4cf24bu},
         {{{'A','2','D','E'}}, 0, 0xdb8e058au},
         {{{'A','2','D','E'}}, 0, 0x77e9095bu},
         {{{'A','2','D','E'}}, 0, 0x15aa6eadu},
+        {{{'A','2','D','E'}}, 0, 0xbd5b449bu},
+        {{{'A','2','D','E'}}, 0, 0xdb86c08eu},
+        {{{'A','2','D','E'}}, 0, 0x127c31dau},
         {{{'A','2','D','P'}}, 0, 0x83ef8712u},
         {{{'A','2','D','P'}}, 0, 0x395b552au},
         {{{'A','2','D','P'}}, 0, 0xd94a0c01u},
         {{{'A','2','D','P'}}, 0, 0x6ce4016du},
         {{{'A','2','D','P'}}, 0, 0xc3aa0f0bu},
+        {{{'A','2','D','P'}}, 0, 0x0edb4d65u},
+        {{{'A','2','D','P'}}, 0, 0x4b95b75eu},
+        {{{'A','2','D','P'}}, 0, 0xe20106eau},
         {{{'A','2','D','P'}}, 0, 0x540e6ae6u},
         {{{'A','2','D','P'}}, 0, 0xeebab8deu},
         {{{'A','2','D','P'}}, 0, 0x0eabe1f5u},
         {{{'A','2','D','P'}}, 0, 0xbb05ec99u},
         {{{'A','2','D','P'}}, 0, 0x144be2ffu},
+        {{{'A','2','D','P'}}, 0, 0xd93aa091u},
+        {{{'A','2','D','P'}}, 0, 0x9c745aaau},
+        {{{'A','2','D','P'}}, 0, 0x35e0eb1eu},
         {{{'A','2','D','J'}}, 0, 0x2363dea6u},
         {{{'A','2','D','J'}}, 0, 0x11d1672fu},
         {{{'A','2','D','J'}}, 0, 0x30cdbda2u},
         {{{'A','2','D','J'}}, 0, 0xf52e7177u},
         {{{'A','2','D','J'}}, 0, 0x3d152220u},
+        {{{'A','2','D','J'}}, 0, 0xf08578beu},
+        {{{'A','2','D','J'}}, 0, 0x2f58c641u},
+        {{{'A','2','D','J'}}, 0, 0x13c7b2e8u},
         {{{'A','2','D','J'}}, 0, 0x8e69559au},
         {{{'A','2','D','J'}}, 0, 0xbcdbec13u},
         {{{'A','2','D','J'}}, 0, 0x9dc7369eu},
         {{{'A','2','D','J'}}, 0, 0x5824fa4bu},
         {{{'A','2','D','J'}}, 0, 0x901fa91cu},
+        {{{'A','2','D','J'}}, 0, 0x5d8ff382u},
+        {{{'A','2','D','J'}}, 0, 0x82524d7du},
+        {{{'A','2','D','J'}}, 0, 0xbecd39d4u},
         {{{'A','2','D','K'}}, 0, 0x2fd4ee8eu},
         {{{'A','2','D','K'}}, 0, 0x764b54acu},
         {{{'A','2','D','K'}}, 0, 0xed24fa8eu},
         {{{'A','2','D','K'}}, 0, 0x312ccbebu},
         {{{'A','2','D','K'}}, 0, 0xa63d8534u},
+        {{{'A','2','D','K'}}, 0, 0xe8d566deu},
+        {{{'A','2','D','K'}}, 0, 0x0f1c1fb2u},
+        {{{'A','2','D','K'}}, 0, 0x63e9e535u},
         {{{'A','2','D','K'}}, 0, 0xf2b5c307u},
         {{{'A','2','D','K'}}, 0, 0xab2a7925u},
         {{{'A','2','D','K'}}, 0, 0x3045d707u},
         {{{'A','2','D','K'}}, 0, 0xec4de662u},
         {{{'A','2','D','K'}}, 0, 0x7b5ca8bdu},
+        {{{'A','2','D','K'}}, 0, 0x35b44b57u},
+        {{{'A','2','D','K'}}, 0, 0xd27d323bu},
+        {{{'A','2','D','K'}}, 0, 0xbe88c8bcu},
     };
     auto verify_prepared = [](GameQueryIdentity id, bool player) {
         GameQuerySelection sel {GameQueryProfile::Fast, id, true};
@@ -873,5 +897,37 @@ int main(int argc, char** argv)
             std::cout << "MKDS_APPROX_HEADER_FIXTURES_PASS reloads=6 changed_bytes=352 torn_read=1\n";
         }
     } else check(argc == 1, "usage: test [castlevania-header nsmb-header [dawn-europe-header dawn-japan-header [mkds-header]]]");
+    // Region selection is tied to the prepared image. Test the modes
+    // without player matrices independently of the default combined mode.
+    constexpr GameQueryIdentity materialOnly[] = {
+        {{{'A','2','D','E'}}, 0, 0x6f1b4497u},
+        {{{'A','2','D','E'}}, 0, 0xfc48b9beu},
+        {{{'A','2','D','P'}}, 0, 0x76d2b643u},
+        {{{'A','2','D','P'}}, 0, 0xa1335bb7u},
+        {{{'A','2','D','J'}}, 0, 0xa0ef2ffbu},
+        {{{'A','2','D','J'}}, 0, 0x0de5a4c7u},
+        {{{'A','2','D','K'}}, 0, 0x8c7f892fu},
+        {{{'A','2','D','K'}}, 0, 0x511ea4a6u},
+    };
+    for (auto id : materialOnly) {
+        const GameQuerySelection s{GameQueryProfile::Fast, id, true};
+        check(nsmb_palette_profile(s) && nsmb_material_vector_profile(s) &&
+              !nsmb_player_matrices_profile(s), "NSMB material-only profile");
+    }
+    static_assert(sizeof(JohtoCartridges)/sizeof(GameQueryIdentity) == 16);
+    static_assert(sizeof(PlatinumFieldCartridges)/sizeof(GameQueryIdentity) == 9);
+    static_assert(sizeof(DiamondPearlFieldCartridges)/sizeof(GameQueryIdentity) == 20);
+    static_assert(sizeof(UnovaSequelCartridges)/sizeof(GameQueryIdentity) == 14);
+    for (const auto& id : UnovaSequelCartridges) {
+        GameQuerySelection s{GameQueryProfile::Fast, id, true};
+        check(matches_game_cartridge(s, UnovaSequelCartridges) &&
+              !unova_field_profile(s), "keep sequels separate from original games");
+        s.identity.header_crc32 ^= 1;
+        check(!matches_game_cartridge(s, UnovaSequelCartridges), "reject altered sequel header");
+    }
+    check(japanese_revision_one_crc({{{'A','D','A','J'}},1,0})==0xe2a6a6cfu &&
+          japanese_revision_one_crc({{{'A','P','A','J'}},1,0})==0x9f9c293du &&
+          !japanese_revision_one_crc({{{'A','P','A','J'}},0,0}) &&
+          !japanese_revision_one_crc({{{'A','D','A','E'}},1,0}), "Japanese revision guard");
     std::cout << "GAME_QUERY_PROFILE_PASS exact_identity=1 unknown_fast=1 read_fail_fast=1 torn_fast=1\n";
 }

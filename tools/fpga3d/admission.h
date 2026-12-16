@@ -18,6 +18,14 @@ struct Admission {
  unsigned cooldown=0;
  bool defer(){if(!cooldown)return false;--cooldown;return true;}
  void unsupported(){cooldown=60;}
- void reset(){cooldown=0;}
+ // A restored map may begin with one transitional palette layout.
+ // Give the next frame one immediate recheck per renderer reset.
+ // A second miss (or a different scene) keeps the full cooldown.
+ bool triedMapRecovery=false;
+ void textureLimit(bool mapCandidate){
+  if(mapCandidate && !triedMapRecovery){triedMapRecovery=true;return;}
+  unsupported();
+ }
+ void reset(){cooldown=0;triedMapRecovery=false;}
 };
 }

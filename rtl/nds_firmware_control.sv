@@ -19,6 +19,7 @@ module nds_firmware_control #(parameter bit SIMULATE = 0, parameter bit HOST_SAV
     output logic [31:0] cart_profile_code,
     output logic [3:0] cart_profile_type,
     input logic mounted, clean, cache_fault, persist_pending,
+    input logic [15:0] slot_status,
     input logic [15:0] persist_sequence,
     output logic hold_console, native_mode,
     output logic bios7_ready, bios9_ready, profile_ready, direct_profile_ready,
@@ -169,6 +170,7 @@ module nds_firmware_control #(parameter bit SIMULATE = 0, parameter bit HOST_SAV
                         endcase
                     end
                     3: io_dout<=cache_fault?16'h8001:error_code;
+                    4: io_dout<=slot_status;
                     default: io_dout<=0;
                 endcase
             end

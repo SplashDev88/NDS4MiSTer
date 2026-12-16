@@ -59,6 +59,7 @@ struct GameQuerySelection {
     GameQueryProfile profile = GameQueryProfile::Fast;
     GameQueryIdentity identity {};
     bool identified = false;
+    std::uint32_t image_crc32 = 0; // Only needed by the two Japanese rev 1 releases.
 };
 
 // Original USA revision 0 and the prepared street-position-test image.
@@ -164,6 +165,90 @@ inline constexpr GameQueryIdentity RetainPreparedCartridges[] = {
     {{{'Y','D','Q','E'}}, 0, 0x63c44e2du},
     {{{'Y','D','Q','J'}}, 0, 0x4891ace3u},
     {{{'Y','D','Q','P'}}, 0, 0x7083cd8au},
+};
+
+// These headers include both guarded Pokemon overlay patches.
+inline constexpr GameQueryIdentity JohtoCartridges[] = {
+    {{{'I','P','G','D'}}, 0, 0x3e287f10u},
+    {{{'I','P','G','E'}}, 0, 0xef708aa8u},
+    {{{'I','P','G','E'}}, 10, 0x80c44f86u},
+    {{{'I','P','G','F'}}, 0, 0xff81525fu},
+    {{{'I','P','G','I'}}, 0, 0x56f136f7u},
+    {{{'I','P','G','J'}}, 0, 0x1cba6645u},
+    {{{'I','P','G','K'}}, 0, 0xa2c272e7u},
+    {{{'I','P','G','S'}}, 0, 0x0aa05d88u},
+    {{{'I','P','K','D'}}, 0, 0x96f81cb9u},
+    {{{'I','P','K','E'}}, 0, 0xeb68de34u},
+    {{{'I','P','K','E'}}, 10, 0x84dc1b1au},
+    {{{'I','P','K','F'}}, 0, 0xca802dd8u},
+    {{{'I','P','K','I'}}, 0, 0xe9abc711u},
+    {{{'I','P','K','J'}}, 0, 0x66a3d3b7u},
+    {{{'I','P','K','K'}}, 0, 0xdba45deau},
+    {{{'I','P','K','S'}}, 0, 0x38e3f799u},
+};
+
+// Renderer settings only. Includes the English European revision.
+inline constexpr GameQueryIdentity PlatinumFieldCartridges[] = {
+    {{{'C','P','U','D'}}, 0, 0x78a9b901u},
+    {{{'C','P','U','E'}}, 0, 0x15cd7c07u},
+    {{{'C','P','U','E'}}, 1, 0x51253c1du},
+    {{{'C','P','U','E'}}, 10, 0xbf1c7f4du},
+    {{{'C','P','U','F'}}, 0, 0xc3e00b4bu},
+    {{{'C','P','U','I'}}, 0, 0xa749e7abu},
+    {{{'C','P','U','J'}}, 0, 0x9ead929au},
+    {{{'C','P','U','K'}}, 0, 0x71654649u},
+    {{{'C','P','U','S'}}, 0, 0x345b8d9bu},
+};
+
+// Diamond and Pearl use the retail header. Renderer only.
+inline constexpr GameQueryIdentity DiamondPearlFieldCartridges[] = {
+    {{{'A','D','A','D'}}, 5, 0x2ce2a0dcu},
+    {{{'A','D','A','E'}}, 13, 0xa3136420u},
+    {{{'A','D','A','E'}}, 5, 0x18863368u},
+    {{{'A','D','A','F'}}, 5, 0x76c94446u},
+    {{{'A','D','A','I'}}, 5, 0xe910b785u},
+    {{{'A','D','A','J'}}, 0, 0x521aaaafu},
+    {{{'A','D','A','J'}}, 5, 0x95f5cd67u},
+    {{{'A','D','A','J'}}, 6, 0x1dfbcd49u},
+    {{{'A','D','A','K'}}, 0, 0xbba3bb42u},
+    {{{'A','D','A','S'}}, 5, 0x6a252548u},
+    {{{'A','P','A','D'}}, 5, 0x55ebdc09u},
+    {{{'A','P','A','E'}}, 13, 0xf9051641u},
+    {{{'A','P','A','E'}}, 5, 0x42904109u},
+    {{{'A','P','A','F'}}, 5, 0xf25e9199u},
+    {{{'A','P','A','I'}}, 5, 0x74b6aca0u},
+    {{{'A','P','A','J'}}, 0, 0x88caa8a8u},
+    {{{'A','P','A','J'}}, 5, 0x4f25cf60u},
+    {{{'A','P','A','J'}}, 6, 0xcd0d1787u},
+    {{{'A','P','A','K'}}, 0, 0x8e001b13u},
+    {{{'A','P','A','S'}}, 5, 0x642c9702u},
+};
+
+// The two 128 MiB Japanese rev 1 releases have whole-image checksums
+// but no verified header fingerprints. Never route by revision alone.
+inline std::uint32_t japanese_revision_one_crc(const GameQueryIdentity& id)
+{
+    if (id.revision != 1) return 0;
+    if (id.code == std::array<std::uint8_t,4>{{'A','D','A','J'}}) return 0xe2a6a6cfu;
+    if (id.code == std::array<std::uint8_t,4>{{'A','P','A','J'}}) return 0x9f9c293du;
+    return 0;
+}
+
+inline constexpr GameQueryIdentity UnovaSequelCartridges[] = {
+    {{{'I','R','D','D'}}, 0, 0xc758dc60u},
+    {{{'I','R','D','F'}}, 0, 0xd63f3454u},
+    {{{'I','R','D','I'}}, 0, 0x7a631c0fu},
+    {{{'I','R','D','J'}}, 1, 0xd8f827adu},
+    {{{'I','R','D','K'}}, 0, 0xa64da749u},
+    {{{'I','R','D','O'}}, 0, 0xef2ee3f2u},
+    {{{'I','R','D','S'}}, 0, 0x01a41356u},
+    {{{'I','R','E','D'}}, 0, 0xff35c65du},
+    {{{'I','R','E','F'}}, 0, 0x80f4e6f0u},
+    {{{'I','R','E','I'}}, 0, 0x1d2b1604u},
+    {{{'I','R','E','J'}}, 1, 0x45a9ce05u},
+    {{{'I','R','E','K'}}, 0, 0xbf7317fbu},
+    {{{'I','R','E','O'}}, 0, 0x2042aeccu},
+    {{{'I','R','E','S'}}, 0, 0x96436ecfu},
 };
 
 inline constexpr GameQueryIdentity WordFieldCartridges[] = {
@@ -455,6 +540,15 @@ inline bool nsmb_prepared_material_only(const GameQuerySelection& selected)
         {{{'A','2','D','K'}}, 0, 0x913b58f7u},
         {{{'A','2','D','K'}}, 0, 0x4d336992u},
         {{{'A','2','D','K'}}, 0, 0xda22274du},
+        // Current map and castle patches with material batching only.
+        {{{'A','2','D','E'}}, 0, 0x6f1b4497u},
+        {{{'A','2','D','E'}}, 0, 0xfc48b9beu},
+        {{{'A','2','D','P'}}, 0, 0x76d2b643u},
+        {{{'A','2','D','P'}}, 0, 0xa1335bb7u},
+        {{{'A','2','D','J'}}, 0, 0xa0ef2ffbu},
+        {{{'A','2','D','J'}}, 0, 0x0de5a4c7u},
+        {{{'A','2','D','K'}}, 0, 0x8c7f892fu},
+        {{{'A','2','D','K'}}, 0, 0x511ea4a6u},
     };
     return matches_game_cartridge(selected, cartridges);
 }
@@ -467,41 +561,65 @@ inline bool nsmb_prepared_material_and_player(const GameQuerySelection& selected
         {{{'A','2','D','E'}}, 0, 0x48ddf8a3u},
         {{{'A','2','D','E'}}, 0, 0xe4baf472u},
         {{{'A','2','D','E'}}, 0, 0x86f99384u},
+        {{{'A','2','D','E'}}, 0, 0x2e08b9b2u},
+        {{{'A','2','D','E'}}, 0, 0x48d53da7u},
+        {{{'A','2','D','E'}}, 0, 0x812fccf3u},
         {{{'A','2','D','E'}}, 0, 0xe2737826u},
         {{{'A','2','D','E'}}, 0, 0x6d4cf24bu},
         {{{'A','2','D','E'}}, 0, 0xdb8e058au},
         {{{'A','2','D','E'}}, 0, 0x77e9095bu},
         {{{'A','2','D','E'}}, 0, 0x15aa6eadu},
+        {{{'A','2','D','E'}}, 0, 0xbd5b449bu},
+        {{{'A','2','D','E'}}, 0, 0xdb86c08eu},
+        {{{'A','2','D','E'}}, 0, 0x127c31dau},
         {{{'A','2','D','P'}}, 0, 0x83ef8712u},
         {{{'A','2','D','P'}}, 0, 0x395b552au},
         {{{'A','2','D','P'}}, 0, 0xd94a0c01u},
         {{{'A','2','D','P'}}, 0, 0x6ce4016du},
         {{{'A','2','D','P'}}, 0, 0xc3aa0f0bu},
+        {{{'A','2','D','P'}}, 0, 0x0edb4d65u},
+        {{{'A','2','D','P'}}, 0, 0x4b95b75eu},
+        {{{'A','2','D','P'}}, 0, 0xe20106eau},
         {{{'A','2','D','P'}}, 0, 0x540e6ae6u},
         {{{'A','2','D','P'}}, 0, 0xeebab8deu},
         {{{'A','2','D','P'}}, 0, 0x0eabe1f5u},
         {{{'A','2','D','P'}}, 0, 0xbb05ec99u},
         {{{'A','2','D','P'}}, 0, 0x144be2ffu},
+        {{{'A','2','D','P'}}, 0, 0xd93aa091u},
+        {{{'A','2','D','P'}}, 0, 0x9c745aaau},
+        {{{'A','2','D','P'}}, 0, 0x35e0eb1eu},
         {{{'A','2','D','J'}}, 0, 0x2363dea6u},
         {{{'A','2','D','J'}}, 0, 0x11d1672fu},
         {{{'A','2','D','J'}}, 0, 0x30cdbda2u},
         {{{'A','2','D','J'}}, 0, 0xf52e7177u},
         {{{'A','2','D','J'}}, 0, 0x3d152220u},
+        {{{'A','2','D','J'}}, 0, 0xf08578beu},
+        {{{'A','2','D','J'}}, 0, 0x2f58c641u},
+        {{{'A','2','D','J'}}, 0, 0x13c7b2e8u},
         {{{'A','2','D','J'}}, 0, 0x8e69559au},
         {{{'A','2','D','J'}}, 0, 0xbcdbec13u},
         {{{'A','2','D','J'}}, 0, 0x9dc7369eu},
         {{{'A','2','D','J'}}, 0, 0x5824fa4bu},
         {{{'A','2','D','J'}}, 0, 0x901fa91cu},
+        {{{'A','2','D','J'}}, 0, 0x5d8ff382u},
+        {{{'A','2','D','J'}}, 0, 0x82524d7du},
+        {{{'A','2','D','J'}}, 0, 0xbecd39d4u},
         {{{'A','2','D','K'}}, 0, 0x2fd4ee8eu},
         {{{'A','2','D','K'}}, 0, 0x764b54acu},
         {{{'A','2','D','K'}}, 0, 0xed24fa8eu},
         {{{'A','2','D','K'}}, 0, 0x312ccbebu},
         {{{'A','2','D','K'}}, 0, 0xa63d8534u},
+        {{{'A','2','D','K'}}, 0, 0xe8d566deu},
+        {{{'A','2','D','K'}}, 0, 0x0f1c1fb2u},
+        {{{'A','2','D','K'}}, 0, 0x63e9e535u},
         {{{'A','2','D','K'}}, 0, 0xf2b5c307u},
         {{{'A','2','D','K'}}, 0, 0xab2a7925u},
         {{{'A','2','D','K'}}, 0, 0x3045d707u},
         {{{'A','2','D','K'}}, 0, 0xec4de662u},
         {{{'A','2','D','K'}}, 0, 0x7b5ca8bdu},
+        {{{'A','2','D','K'}}, 0, 0x35b44b57u},
+        {{{'A','2','D','K'}}, 0, 0xd27d323bu},
+        {{{'A','2','D','K'}}, 0, 0xbe88c8bcu},
     };
     return matches_game_cartridge(selected, cartridges);
 }
@@ -587,6 +705,15 @@ inline bool dawn_renderer_port_profile(const GameQuerySelection& selected)
     return gta_retail_render_profile(selected) || nsmb_player_matrices_profile(selected) ||
            nsmb_prepared_material_only(selected) ||
            matches_game_cartridge(selected, cartridges);
+}
+
+// Black and White share the renderer's verified cartridge table.
+// Keep sequels and unknown revisions on their existing paths.
+inline bool unova_field_profile(const GameQuerySelection& selected)
+{
+    const auto& code = selected.identity.code;
+    return code[0] == 'I' && code[1] == 'R' && (code[2] == 'A' || code[2] == 'B') &&
+           dawn_renderer_port_profile(selected);
 }
 
 // Reuse the validated cartridge and launcher header list, including

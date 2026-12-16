@@ -44,6 +44,7 @@ module tb_nds_host_save_control #(parameter bit RAM_SIMULATE=1, parameter bit NA
     logic [31:0] ram7[0:4095],ram9[0:1023];
     integer writes7=0,writes9=0,flushes=0,commits=0;
     reg [15:0] last_commit=0;
+    wire [15:0] slot_status = 16'hb2aa;
     nds_firmware_control #(.SIMULATE(RAM_SIMULATE),.HOST_SAVE_PROFILE(1),.NAND_SAVES(NAND_SAVES),.CART_464(CART_464),.CART_SDRAM(CART_SDRAM)) dut(.*);
 
     // Match the generated SPI RAM's registered config-write stage.

@@ -152,6 +152,25 @@ struct Frame {
    if(texture)rebindTexture(packedCommands.back(),texture);
   }
  }
+ // Move a complete palette+indices or packed payload to its fresh
+ // address on a panning map. The loader certifies the old bytes only
+ // until the next decoded cache mutation. Otherwise encode normally.
+ bool importMapTexture(const TextureUse& u,uint64_t revision) {
+  const auto& saved=preparedTextures;
+  if(active || !u.pixels || !u.count || u.count>TextureBytes || (u.count&63) ||
+     !saved.certified(u.pixels,u.count,revision))return false;
+  const auto addr=saved.bindings.find(u.pixels);
+  const unsigned type=allowIndexed?1u:2u;
+  if((type==2 && !packedTexturesEnabled) || addr==saved.bindings.end() ||
+     (addr->second&3u)!=type || addr->second<Textures)return false;
+  const size_t pos=(addr->second-Textures)>>2;
+  const size_t words=type==1?256+u.count/4:u.count/2;
+  if(pos>saved.staged.size() || words>saved.staged.size()-pos ||
+     textures.size()+words>TextureBytes/4 || (textures.size()&15))return false;
+  if(!textureOffsets.emplace(u.pixels,(Textures+uint32_t(textures.size()*4))|type).second)return false;
+  textures.insert(textures.end(),saved.staged.begin()+pos,saved.staged.begin()+pos+words);
+  return true;
+ }
  // On a map layout miss the previous staging buffer is still immutable.
  // Reuse only complete, bit-exact RGB555A1 payloads. Allocate a fresh
  // binding in current draw order and keep the normal raw/alpha fallback.

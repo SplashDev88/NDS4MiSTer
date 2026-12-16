@@ -67,6 +67,8 @@ entity nds_nitro_console_wrap is
       rtc_datetime     : out std_logic_vector(55 downto 0);
       rtc_date_written : out std_logic;
       -- keys (active high)
+      slot_command     : in std_logic_vector(3 downto 0) := x"0";
+      slot_status      : out std_logic_vector(15 downto 0) := x"0000";
       KeyA             : in  std_logic;
       KeyB             : in  std_logic;
       KeySelect        : in  std_logic;
@@ -415,6 +417,7 @@ begin
       rtc_datetime     => rtc_datetime,
       rtc_date_written => rtc_date_written,
 
+      slot_command => slot_command, slot_status => slot_status,
       KeyA             => KeyA,
       KeyB             => KeyB,
       KeySelect        => KeySelect,

@@ -36,7 +36,7 @@ module tb_nds_cart_fio;
     wire [15:0] ram_data;
     reg ram_ready=0;
     wire full=download && index==16'hf03;
-    nds_cart_sdram_tail #(.TAIL_BYTES(256)) tail(
+    nds_cart_sdram_tail #(.TAIL_BYTES(256)) tail(.slot_enable(1'b0),.io_enable(1'b0),.io_strobe(1'b0),.io_din(16'd0),.slot_selected(),.slot_data(),
         .clk,.mem_clk,.reset,.cart_download(download),.full_download(full),
         .ioctl_wr(wr),.ioctl_addr(address),.ioctl_data(payload),.ioctl_wait(wait_io),
         .loaded,.fault,.read_req(1'b0),.read_addr(26'd0),.read_ready(),.read_data(),

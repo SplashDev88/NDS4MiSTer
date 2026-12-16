@@ -43,6 +43,7 @@ module tb_nds_firmware_control #(parameter bit RAM_SIMULATE=1);
     logic [31:0] ram7[0:4095],ram9[0:1023];
     integer writes7=0,writes9=0,flushes=0,commits=0;
     reg [15:0] last_commit=0;
+    wire [15:0] slot_status = 16'hb2aa;
     nds_firmware_control #(.SIMULATE(RAM_SIMULATE)) dut(.cart_extra_ready(1'b1),.*);
 
     // Match the generated SPI RAM's registered config-write stage.
@@ -117,6 +118,10 @@ module tb_nds_firmware_control #(parameter bit RAM_SIMULATE=1);
         word_io(arg,reply);
         if(reply!==persist_sequence) $fatal(1,"persist sequence response timing");
         word_io(0,err);
+        if (op == 0) begin
+            word_io(0,reply);
+            if (reply !== slot_status) $fatal(1,"checkpoint reply unavailable");
+        end
         @(negedge clk);io_enable=0;
         @(posedge clk);#1;
         if(io_override || io_dout!==0) $fatal(1,"SPI response leaked after command end");

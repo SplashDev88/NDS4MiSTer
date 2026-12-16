@@ -39,6 +39,8 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
+#include <csignal>
 #if defined(NDS4MISTER_FMV_DIAGNOSTIC) || defined(NDS4MISTER_EXPERIMENTAL_FMV_PACKED_COLOR)
 #include <fstream>
 #endif
@@ -650,26 +652,67 @@ SharedPhase inspect_shared_phase(Header& header)
     return SharedPhase::RestartRequired;
 }
 
+// Read only aligned words from the little-endian cartridge mapping.
+static std::uint32_t retail_image_crc(const volatile std::uint32_t* words, std::size_t count)
+{
+    static constexpr auto table = [] {
+        std::array<std::uint32_t, 256> entries{};
+        for (unsigned n = 0; n < entries.size(); ++n) {
+            auto v = n;
+            for (unsigned bit = 0; bit < 8; ++bit)
+                v = (v >> 1) ^ ((v & 1u) ? 0xedb88320u : 0u);
+            entries[n] = v;
+        }
+        return entries;
+    }();
+    std::uint32_t crc = 0xffffffffu;
+    for (std::size_t i = 0; i < count; ++i) {
+        crc ^= words[i];
+        for (unsigned byte = 0; byte < 4; ++byte)
+            crc = table[crc & 255] ^ (crc >> 8);
+    }
+    return ~crc;
+}
+
 nds4mister::replay::GameQuerySelection read_cartridge_query_profile(
     const std::string& memory_path)
 {
     // The standalone host copies the cartridge to this existing DDR aperture.
     // FPGA cart verification precedes FreshSession; no ROM bytes are changed.
-    // Use two bounded reads once per fresh session, never on the render path.
+    // Check for a stable header once per fresh session.
     const int fd = ::open(memory_path.c_str(), O_RDONLY | O_SYNC | O_CLOEXEC);
     if (fd < 0) return {};
     void* mapped = ::mmap(nullptr, 4096, PROT_READ, MAP_SHARED, fd, 0x30000000);
-    ::close(fd);
-    if (mapped == MAP_FAILED) return {};
+    if (mapped == MAP_FAILED) { ::close(fd); return {}; }
     const auto* bytes = static_cast<volatile const std::uint8_t*>(mapped);
-    const auto selected = nds4mister::replay::read_game_query_profile(
-        [bytes](nds4mister::replay::GameQueryHeader& out) {
+    using namespace nds4mister::replay;
+    GameQueryHeader previous{};
+    auto selected = read_game_query_profile(
+        [&](GameQueryHeader& out) {
             nds4mister::h3d::device_barrier();
             for (std::size_t i = 0; i < out.size(); ++i) out[i] = bytes[i];
             nds4mister::h3d::device_barrier();
+            previous = out;
             return true;
         });
     ::munmap(mapped, 4096);
+    if (selected.identified) {
+        const auto& id = selected.identity;
+        // Japanese Diamond/Pearl rev 1 lack indexed header fingerprints.
+        // Only those two retail-size images use a whole-cartridge check.
+        // This part of the cartridge is contiguous in the host DDR aperture.
+        const auto expected = japanese_revision_one_crc(id);
+        if (expected && previous[0x14] == 10 && previous[16] == '0' && previous[17] == '1') {
+            constexpr std::size_t length = 128u << 20;
+            void* image = ::mmap(nullptr, length, PROT_READ, MAP_SHARED, fd, 0x30000000);
+            if (image != MAP_FAILED) {
+                selected.image_crc32 = retail_image_crc(
+                    static_cast<const volatile std::uint32_t*>(image), length / 4);
+                ::munmap(image, length);
+            }
+        }
+    }
+    ::close(fd);
     return selected;
 }
 
@@ -793,7 +836,293 @@ public:
     }
 };
 
+// Black and White submit short readback runs when walking between houses.
+// After a settled short reply, check immediately for the next packet.
+// Each attempt returns through the regular session and capacity gates.
+class FieldReplyPoll {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point deadline_{};
+    unsigned remaining_ = 0;
+public:
+    void disarm() noexcept { remaining_ = 0; }
+    void reply(std::size_t records, Clock::time_point now) noexcept {
+        remaining_ = records >= 16 && records <= 22 ? 24u : 0u;
+        deadline_ = now + std::chrono::microseconds(72);
+    }
+    bool retry(Clock::time_point now) noexcept {
+        if (!remaining_ || now >= deadline_) { disarm(); return false; }
+        --remaining_;
+        return true;
+    }
+};
+
+// Private snapshot readback for BLDY. This register is write-only on the
+// DS. At VBlank the replay worker already knows both effective coefficients.
+// Publish one coherent sample per frame. No per-frame file I/O or locking.
+class SlotFadeMirror {
+    static constexpr const char* path = "/tmp/nds-standalone/slot-effects";
+    std::uint32_t* page = nullptr;
+public:
+    // The final word belongs to the host. A checkpoint copies VRAM while
+    // both guest CPUs are in their interrupt handlers. Continue replay and
+    // rendering normally, but present neither plane from a mixed picture.
+    std::uint32_t first_line = 0;
+    std::uint32_t last_seen = 0;
+    bool rebuild_3d = false;
+    bool reject_pair = false;
+    std::uint32_t display_token() const noexcept {
+        if (!page) return 0;
+        const auto token = __atomic_load_n(page + 12, __ATOMIC_ACQUIRE);
+        if (!(token & 1u)) return token;
+        // A dead host must never leave the output held indefinitely.
+        const auto owner = static_cast<pid_t>(token >> 3);
+        if (owner <= 1 || (::kill(owner, 0) != 0 && errno == ESRCH)) return 0;
+        return token;
+    }
+    void first_scanline() noexcept {
+        first_line = display_token();
+        if (first_line != last_seen) {
+            // The first complete post-load picture can still contain the
+            // preceding 3D buffer. Its swap supplies the next picture.
+            rebuild_3d = (first_line & 3u) == 2u;
+            last_seen = first_line;
+        }
+        reject_pair = (first_line & 1u) || rebuild_3d;
+    }
+    bool hide_pair() noexcept {
+        const auto final_line = display_token();
+        if (final_line != first_line) {
+            last_seen = final_line;
+            rebuild_3d = (final_line & 3u) == 2u;
+            return true;
+        }
+        rebuild_3d = false;
+        return reject_pair;
+    }
+    SlotFadeMirror() {
+        char tmp[] = "/tmp/nds-standalone/slot-effects.XXXXXX";
+        const int fd = ::mkstemp(tmp);
+        if (fd < 0) return;
+        if (::ftruncate(fd, 52) == 0) {
+            void* m = ::mmap(nullptr, 52, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (m != MAP_FAILED) {
+                page = static_cast<std::uint32_t*>(m);
+                page[1] = static_cast<std::uint32_t>(::getpid());
+                if (::rename(tmp, path) != 0) {
+                    ::munmap(page,52);
+                    page = nullptr;
+                }
+            }
+        }
+        ::close(fd);
+        if (!page) ::unlink(tmp);
+    }
+    SlotFadeMirror(const SlotFadeMirror&) = delete;
+    SlotFadeMirror& operator=(const SlotFadeMirror&) = delete;
+    ~SlotFadeMirror() {
+        if (page) {
+            __atomic_store_n(page,0u,__ATOMIC_RELAXED);
+            ::munmap(page,52);
+            ::unlink(path);
+        }
+    }
+    template<class Engine> void publish(const Engine& a,const Engine& b) {
+        if (!page) return;
+        // The reader checks the sequence before and after the sample.
+        // Invalidate the leading word while updating and release it last.
+        const std::uint32_t sequence = page[11] + 1;
+        __atomic_store_n(page,0u,__ATOMIC_SEQ_CST);
+        page[2] = 0x53450000u | (b.EVY << 8) | a.EVY;
+        for(unsigned i=0;i<4;i++) {
+            page[3+i] = a.BGXPos[i] | (std::uint32_t(a.BGYPos[i]) << 16);
+            page[7+i] = b.BGXPos[i] | (std::uint32_t(b.BGYPos[i]) << 16);
+        }
+        page[11] = sequence;
+        __atomic_store_n(page,sequence,__ATOMIC_RELEASE);
+    }
+};
+// Isolated, cartridge-specific display list replay. The loader materializes
+// the original normalized words in verified unused space of the virtual ROM.
+class FieldLists {
+    using Record = frame_packet::Record;
+    using Kind = frame_packet::RecordKind;
+    // One verified cartridge layout per renderer session. The Johto
+    // table fits inside the same storage and uses its own payload CRC.
+    static constexpr unsigned JohtoCount = 41;
+    unsigned table_bytes_ = 107140, count_ = 97, crc_ = 422285718u;
+    static constexpr unsigned Count = 97;
+    static constexpr unsigned MaxExpanded = 16384;
+    static constexpr unsigned Magic = 0x314c4755;
+    static constexpr unsigned Tag = 0xd549a500;
+    std::array<std::vector<Record>,Count> lists_;
+    std::vector<Record> work_;
+    struct Slice { unsigned start, size, events, model = Count; };
+    std::vector<Slice> slices_;
+    std::array<unsigned,Count> prefix_events_{};
+    unsigned hits_ = 0;
+    bool ready_ = false;
+
+    static bool token(unsigned cmd, unsigned arg) {
+        return cmd==0x20 && (arg & 0xffffff00u)==Tag;
+    }
+    static bool hasRef(const Record& r) {
+        if (frame_packet::record_kind(r)==Kind::GxCommand)
+            return r.metadata==0x2001u && !r.address_or_aux && !(r.data>>32) && token(0x20,static_cast<unsigned>(r.data));
+        if (frame_packet::record_kind(r)!=Kind::GxPacked) return false;
+        for (unsigned j=0;j<3;++j)
+            if (token(frame_packet::packed_gx_tag(r,j),frame_packet::packed_gx_data(r,j))) return true;
+        return false;
+    }
+public:
+    // A complete field shape has no matrix operations. BEGIN latches the
+    // current polygon attributes. No query can observe its internal vertices.
+    // Check command grammar once before using the shorter prefix path.
+    static unsigned prefix_events(const std::vector<Record>& list) {
+        bool inside=false, pair=false;
+        unsigned events=0, starts=0;
+        for (const auto& r:list) {
+            const bool packed=frame_packet::record_kind(r)==Kind::GxPacked;
+            if (!packed && (frame_packet::record_kind(r)!=Kind::GxCommand ||
+                r.address_or_aux || (r.data>>32) || (r.metadata>>16))) return 0;
+            for (unsigned i=0;i<(packed?3u:1u);++i) {
+                const unsigned c=packed ? frame_packet::packed_gx_tag(r,i) : frame_packet::record_tag(r);
+                ++events;
+                if (pair && c!=0x23) return 0;
+                if (!c) continue;
+                if (c==0x40 && !inside) {inside=true;++starts;}
+                else if (c==0x41 && inside) inside=false;
+                else if (inside && c>=0x21 && c<=0x28) pair^=c==0x23;
+                else return 0;
+            }
+        }
+        return starts && !inside && !pair ? events : 0;
+    }
+    bool active() const { return ready_; }
+    bool johto() const { return ready_ && count_==JohtoCount; }
+    std::size_t next_slice(unsigned i) const {
+        return i<slices_.size() ? slices_[i].start : std::size_t(-1);
+    }
+    const Slice& slice(unsigned i) const { return slices_[i]; }
+    bool install(const std::uint8_t* bytes, std::size_t size) {
+        ready_=false;
+        if (size!=table_bytes_) return false;
+        auto word=[&](std::size_t pos) {
+            std::uint32_t n;
+            std::memcpy(&n,bytes+pos,4);
+            return n;
+        };
+        if (word(0)!=Magic || word(4)!=count_ || word(8)!=table_bytes_-16 ||
+            word(12)!=crc_ || nds4mister::replay::game_query_crc32(bytes+16,size-16)!=word(12))
+            return false;
+        std::size_t pos=16;
+        for (unsigned i=0;i<count_;++i) {
+            auto& list=lists_[i];
+            if (pos+4>size) return false;
+            const unsigned n=word(pos);pos+=4;
+            if (!n || n>512 || size-pos<n*sizeof(Record)) return false;
+            list.resize(n);
+            std::memcpy(list.data(),bytes+pos,n*sizeof(Record));pos+=n*sizeof(Record);
+            prefix_events_[i]=prefix_events(list);
+        }
+        return ready_=(pos==size);
+    }
+    // The English table is at 288 MiB, other White 2 releases at
+    // 384 MiB. Both map into the segment above the TATE reservation.
+    void configure(bool johto, bool center) {
+        ready_=false;
+        count_=center ? 27u : johto ? JohtoCount : Count;
+        table_bytes_=center ? 47324u : johto ? 53236u : 107140u;
+        crc_=center ? 3264129928u : johto ? 3387360326u : 422285718u;
+    }
+    bool load(const std::string& path, bool johto=false, bool center=false, bool regional_center=false) {
+        if (johto && center) return false;
+        configure(johto,center);
+        const int fd=::open(path.c_str(),O_RDONLY | O_SYNC | O_CLOEXEC);
+        if (fd<0) return false;
+        void* base=::mmap(nullptr,table_bytes_,PROT_READ,MAP_SHARED,fd,center ? (regional_center ? 0x2b000000 : 0x25000000) : johto ? 0x37f00000 : 0x3d000000);
+        ::close(fd);
+        if (base==MAP_FAILED) return false;
+        auto* ptr=static_cast<volatile const std::uint32_t*>(base);
+        nds4mister::h3d::device_barrier();
+        const auto marker=ptr[0];
+        std::vector<std::uint32_t> data;
+        if (marker==Magic) {
+            data.resize(table_bytes_/4);
+            for (unsigned i=0;i<data.size();++i) data[i]=ptr[i];
+        }
+        nds4mister::h3d::device_barrier();
+        ::munmap(base,table_bytes_);
+        if (marker!=Magic) return true; // ordinary game image
+        if (!install(reinterpret_cast<const std::uint8_t*>(data.data()),table_bytes_)) return false;
+        std::fprintf(stderr,"FIELD_LISTS ready=%u\n",count_);
+        return true;
+    }
+    // The replay worker owns each published set of links. Only the
+    // read-only model table is shared with intake for the session.
+    static constexpr unsigned NoModel = Count;
+    struct Link { unsigned position, id; };
+    using Links = std::vector<Link>;
+    const std::vector<Record>& model(unsigned id) const { return lists_[id]; }
+    unsigned model_events(unsigned id) const { return prefix_events_[id]; }
+    bool expand(std::vector<Record>& packet, Links* links=nullptr) {
+        if (links) links->clear();
+        std::size_t omitted = 0;
+        slices_.clear();
+        if (!ready_) return true;
+        std::size_t first=0;
+        while (first<packet.size() && !hasRef(packet[first])) ++first;
+        if (first==packet.size()) return true;
+        if (packet.size()>MaxExpanded) return false;
+        work_.clear();
+        work_.insert(work_.end(),packet.begin(),packet.begin()+first);
+        for (auto it=packet.begin()+first;it!=packet.end();++it) {
+            const auto& r=*it;
+            if (!hasRef(r)) {
+                if (!links) {
+                    if (work_.size()+omitted>=MaxExpanded) return false;
+                    work_.push_back(r);
+                    continue;
+                }
+                // Small field references are interspersed with ordinary
+                // matrix/texture traffic. Copy each ordinary span in one go.
+                auto end=it+1;
+                while (end!=packet.end() && !hasRef(*end)) ++end;
+                if (std::size_t(end-it)>MaxExpanded-work_.size()-omitted) return false;
+                work_.insert(work_.end(),it,end);
+                it=end-1;
+                continue;
+            }
+            const bool packed=frame_packet::record_kind(r)==Kind::GxPacked;
+            for (unsigned i=0;i<(packed?3u:1u);++i) {
+                const auto q=packed?frame_packet::unpack_gx_command(r,i):r;
+                if (!hasRef(q)) {
+                    if (work_.size()+omitted>=MaxExpanded) return false;
+                    work_.push_back(q);
+                    continue;
+                }
+                const auto id=unsigned(q.data)&255;
+                // Keep the original expansion bound even for references.
+                if (id>=count_ || lists_[id].size()>MaxExpanded-work_.size()-omitted) return false;
+                if ((hits_++ & 8191)==0) std::fprintf(stderr,"FIELD_LISTS references=%u\n",hits_);
+                if (links && prefix_events_[id]) {
+                    links->push_back({unsigned(work_.size()),id});
+                    slices_.push_back({unsigned(work_.size()),1,prefix_events_[id],id});
+                    work_.push_back(q);
+                    omitted += lists_[id].size()-1;
+                    continue;
+                }
+                if (prefix_events_[id])
+                    slices_.push_back({unsigned(work_.size()),unsigned(lists_[id].size()),prefix_events_[id]});
+                work_.insert(work_.end(),lists_[id].begin(),lists_[id].end());
+            }
+        }
+        packet.swap(work_);
+        return true;
+    }
+};
+
 class Hybrid3DService {
+    SlotFadeMirror slot_fades_;
 public:
     static constexpr std::uint32_t HeartbeatPollInterval = 256;
     static constexpr std::size_t MaxTextureTraceRecords = 65536;
@@ -940,6 +1269,14 @@ public:
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_lunar_knights(bool enabled) { lunar_knights_ = enabled; }
     void configure_fixed_w_clip_reject(bool enabled) { fixed_w_clip_reject_ = enabled; }
+    bool configure_field_lists(const std::string& path, bool johto, bool center, bool regional_center) {
+        return field_lists_.load(path, johto, center, regional_center);
+    }
+    void configure_field_vertices(bool enabled, bool soulsilver, bool link_models) {
+        field_vertices_ = enabled;
+        linked_field_models_ = link_models;
+        soulsilver_ = soulsilver;
+    }
     void configure_colored_quads(bool enabled) { colored_quads_ = enabled; }
     void configure_summon_hud(bool enabled) { summon_hud_ = enabled; }
     void configure_linear_color_spans(bool enabled) { linear_color_spans_ = enabled; }
@@ -1300,7 +1637,12 @@ public:
         return ffiii_display_ || lunar_knights_ ||
             (bg_palette_ && nsmb_replies_.earlyPoll());
     }
+    void configure_field_poll(bool short_queries, bool prefer_pending) {
+        short_field_poll_ = short_queries && field_lists_.active() && !field_lists_.johto();
+        white_pending_ = short_field_poll_ && prefer_pending;
+    }
     bool retry_matrix_burst() {
+        if (short_field_poll_) return field_reply_.retry(std::chrono::steady_clock::now());
         return bg_palette_ && nsmb_replies_.retry(std::chrono::steady_clock::now());
     }
     bool fast_matrix_replies_active() const
@@ -1402,12 +1744,15 @@ private:
     friend struct EffectiveRenderWriteTest;
 
     struct ReplayPacket {
+        FieldLists::Links field_links;
         frame_packet::PacketHeader header {};
         std::vector<frame_packet::Record> records;
         // Diagnostic only: distinguish time behind earlier replay/render work
         // from the cost of calculating and publishing the matrix itself.
         std::chrono::steady_clock::time_point readback_received {};
         gx_readback::Snapshot prefix_snapshot {};
+        std::uint32_t swap_lcd = 0;
+        bool visible_swap = false;
         bool prefix_published = false;
     };
 
@@ -1738,6 +2083,20 @@ private:
         return replay_state_.count();
     }
 
+    bool queued_field_swap(std::uint32_t frame, unsigned count) const noexcept
+    {
+        // The worker owns the current slot. count() acquired the following
+        // immutable slots. Only inspect those already published, never wait.
+        if (count < 13u || count > 16u) return false;
+        auto index = replay_read_index_;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto& p = replay_queue_[index];
+            if (p.visible_swap) return p.swap_lcd == frame;
+            if (++index == ReplayArenaCapacity) index = 0;
+        }
+        return false;
+    }
+
     bool replay_queue_has_capacity()
     {
         const auto snapshot = replay_state_.consumer_snapshot();
@@ -1782,6 +2141,7 @@ private:
         if (!replay_queue_has_capacity()) {
             nsmb_replies_.disarm();
             nsmb_replies_.endEarlyPoll();
+            field_reply_.disarm();
             return PollResult::Empty;
         }
 
@@ -1801,6 +2161,17 @@ private:
             return fail_result(
                 FaultBadSession,
                 "H3D1 changed while acquiring a frame packet");
+        // Keep diagnostics on the expanded stream. The queue can reference a
+        // model only with a checked cartridge table and complete shape grammar.
+        packet.field_links.clear();
+        const bool link_models = linked_field_models_ && field_lists_.active() &&
+            matrix_prefix_mode_ && !gx_capture_ && !pipeline_profile_enabled_ &&
+            texture_trace_path_.empty();
+        // An installed model table must be expanded even in games that
+        // do not use the original field vertex and scheduling shortcuts.
+        if (field_lists_.active() && !field_lists_.expand(packet.records,
+                link_models ? &packet.field_links : nullptr))
+            return fail_result(FaultBadEvent, "Invalid field reference");
         if (timeline_) {
             const auto query = !packet.records.empty() &&
                 frame_packet::record_kind(packet.records.back()) ==
@@ -1849,6 +2220,8 @@ private:
                     frame_packet::RecordKind::GxReadbackFence ?
                 input_started : std::chrono::steady_clock::time_point {};
         bool saw_swap = false;
+        unsigned slice_index=0;
+        auto next_slice=field_vertices_ ? field_lists_.next_slice(0) : std::size_t(-1);
         for (std::size_t index = 0; index < packet.records.size(); ++index) {
             // Do not let an unusually expensive prefix retain extra priority
             // indefinitely. Check every64 records; a single record (including
@@ -1861,15 +2234,41 @@ private:
                     FaultBadFrame,
                     "record followed SWAP_BUFFERS in one frame packet");
             const auto kind = frame_packet::record_kind(record);
-            if (timeline_ && kind == frame_packet::RecordKind::HBlank) {
+            if (kind == frame_packet::RecordKind::HBlank && (timeline_ || field_lists_.active())) {
                 timeline_input_lcd_ = static_cast<std::uint32_t>(record.data);
                 timeline_input_line_ = record.address_or_aux;
-                if (record.address_or_aux == 0 || record.address_or_aux == 192)
+                if (timeline_ && (record.address_or_aux == 0 || record.address_or_aux == 192))
                     trace(TimelineLane::Intake, TimelineKind::InputLcd,
                         packet_header_.packet_sequence, timeline_input_lcd_,
                         timeline_input_line_, packet_header_.frame);
             }
-            if ((colored_quads_ || bg_palette_) && frame_packet::packed_vertex_words(record)) {
+            if (index==next_slice) {
+                const auto& block=field_lists_.slice(slice_index);
+                next_slice=field_lists_.next_slice(++slice_index);
+                // Busy, swapped and partial commands follow the original path.
+                // Replay still consumes every vertex in its original order.
+                if (matrix_prefix_mode_ && !(matrix_prefix_.status() & 0x08000000u)) {
+                    query_priority.checkpoint();
+                    matrix_prefix_.command(0x40,0);
+                    events_applied_+=block.events;
+                    index+=block.size-1;
+                    heartbeat();
+                    continue;
+                }
+                // A partial or busy prefix needs the individual commands even
+                // when the replay packet stores only the model reference.
+                if (block.model != FieldLists::NoModel) {
+                    std::size_t n=0;
+                    for (const auto& command : field_lists_.model(block.model)) {
+                        if ((n++ & 63u)==0) query_priority.checkpoint();
+                        if (!apply_matrix_prefix(command,packet)) return PollResult::Fault;
+                    }
+                    events_applied_+=block.events;
+                    heartbeat();
+                    continue;
+                }
+            }
+            if ((colored_quads_ || bg_palette_ || field_vertices_) && frame_packet::packed_vertex_words(record)) {
                 // These words accept any 32-bit payload. The matrix prefix is
                 // their only intake-side consumer; the renderer still replays all three.
                 if (matrix_prefix_mode_) {
@@ -1961,6 +2360,7 @@ private:
         // Let the existing owner retire busy/partial work; keep the prefix
         // eligible so the next settled query can still reply immediately.
         nsmb_replies_.disarm();
+        field_reply_.disarm();
         std::uint64_t replyStamp = 0;
         if (matrix_prefix_mode_ == 2 && packet.prefix_snapshot[0] &&
             !(packet.prefix_snapshot[gx_readback::StatusWord] & 0x08000001u)) {
@@ -1976,6 +2376,8 @@ private:
             if (!publish_prefix_snapshot(four ? packet_copy : packet.prefix_snapshot))
                 return PollResult::Fault;
             packet.prefix_published = true;
+            if (short_field_poll_)
+                field_reply_.reply(packet.records.size(), std::chrono::steady_clock::now());
             if (bg_palette_)
                 nsmb_replies_.reply(packet_header_.frame, std::chrono::steady_clock::now(), four);
             if (bg_palette_ && timeline_)
@@ -2036,6 +2438,9 @@ private:
         else
             replay_slot_reuses_.fetch_add(1, std::memory_order_relaxed);
 
+        // Store this with the published packet, never on a shared live cursor.
+        packet.visible_swap = saw_swap && timeline_input_line_ < 192u;
+        packet.swap_lcd = timeline_input_lcd_;
         if (saw_swap)
             trace(TimelineLane::Intake, TimelineKind::InputSwap,
                 packet_header_.packet_sequence, timeline_input_lcd_,
@@ -2225,7 +2630,7 @@ private:
         return true;
     }
 
-    // In the NSMB overworld the two LCDs use no display capture. At
+    // The selected NSMB and field frames use no display capture. At
     // visible line zero, Start3DRendering has latched a read-only bank.
     // While the raster worker owns that bank, replay may populate the
     // other one without waiting for the first pixel. Keep every 2D phase
@@ -2234,6 +2639,53 @@ private:
     struct PendingMapRows {
         std::uint32_t frame = 0;
         unsigned count = 0;
+        static bool johtoScene(unsigned display, unsigned control, unsigned polygons,
+                               unsigned flags) noexcept {
+            // A new 3D scene owns the latched bank. Only its first
+            // display frame has a long next list to overlap with raster.
+            return (display & 8u) && (control & 0x4fefu) == 0x29u &&
+                   polygons >= 200u && polygons <= 600u && (flags & 21u) == 4u;
+        }
+        // White 2 can submit another large model list while the renderer
+        // owns the latched bank. Accept only a fresh draw in the verified
+        // indoor display modes. The usual capture and mutation fences apply.
+        static bool centerScene(bool white2, unsigned display, unsigned bottom,
+                                unsigned control, unsigned polygons, unsigned flags) noexcept {
+            return white2 && display == 0x111718u && bottom == 0x11710u &&
+                control == 0x39u && polygons >= 900u && polygons <= 1400u &&
+                (flags == 4u || flags == 5u);
+        }
+        // A split list is still current when the head and the active
+        // packet belong to the same logical frame. Allow one extra packet
+        // only for the repeated submission of a scene we have yet to draw.
+        static bool centerRetry(unsigned limit, unsigned queued, unsigned skipped,
+                                unsigned active, unsigned latest, bool changed,
+                                bool repeat, unsigned display, unsigned bottom,
+                                unsigned control, unsigned polygons) noexcept {
+            return limit == 16u && queued == 17u && skipped && active == latest &&
+                changed && repeat && display == 0x111718u && bottom == 0x11710u &&
+                control == 0x39u && polygons >= 900u && polygons <= 1400u;
+        }
+        static bool fieldScene(bool johto, unsigned display, unsigned control,
+                               unsigned polygons, unsigned flags, unsigned retryQueue) noexcept {
+            if (johto) return johtoScene(display, control, polygons, flags);
+            if (display != 0x111718u || control != 0x39u || polygons > 420u) return false;
+            // A heavy field list can be admitted on its second refresh.
+            // The 3D bank is unchanged but the last displayed revision is
+            // older (flags 5). Only overlap when still above the ordinary
+            // queue limit. Keep the normal row order and mutation fences.
+            return johtoScene(display, control, polygons, flags) ||
+                   (retryQueue > 16u && retryQueue <= 24u && flags == 5u && polygons >= 200u);
+        }
+        static bool sameUnovaControl(std::uint32_t addr, std::uint64_t val,
+                                     unsigned width, std::uint32_t current) noexcept {
+            // Repeat writes of the active DISP3DCNT value have no effect
+            // on the pending LCD rows. Keep the ordered register write.
+            return addr == 0x04000060u &&
+                   ((width == 1u && (val & 0xffffu) == 0x39u) ||
+                    (width == 2u && val == 0x39u)) &&
+                   (current & 0x4fffu) == 0x39u;
+        }
         static bool sameControl(std::uint32_t addr, std::uint64_t val, unsigned width,
                                 std::uint32_t current) noexcept {
             // GXSTAT updates matrix stack flags and FIFO IRQ selection only.
@@ -2259,6 +2711,7 @@ private:
     } map_rows_;
 
     bool draw_pending_map_rows() {
+        if (field_lists_.active()) matched_3d_trace_flags_ |= map_rows_.count << 8;
         return map_rows_.drain(
             [this](unsigned line, std::uint32_t frame) {
                 return nds_->GPU.ApplyExternalRendererPhase(
@@ -2288,7 +2741,25 @@ private:
         replay_packet_frame_ = packet.header.frame;
         packet_saw_swap_ = false;
         std::size_t index = 0;
+        std::size_t link = 0;
+        auto limit = [&]() -> std::size_t {
+            return link < packet.field_links.size() ?
+                packet.field_links[link].position : packet.records.size();
+        };
+        std::size_t next_link = limit();
         while (index != packet.records.size()) {
+            if (index == next_link) {
+                // Do not flush at a model boundary. The existing 256-command
+                // batch and timestamps span all adjacent geometry runs.
+                const auto id = packet.field_links[link++].id;
+                const auto& model = field_lists_.model(id);
+                if (!apply_replay_geometry_run(model.data(), model.size(),
+                                               field_lists_.model_events(id)))
+                    return false;
+                ++index;
+                next_link = limit();
+                continue;
+            }
             const auto kind = frame_packet::record_kind(packet.records[index]);
             if (map_rows_.count && !geometry_record_kind(kind) &&
                 kind != frame_packet::RecordKind::HBlank &&
@@ -2302,7 +2773,7 @@ private:
             if (geometry_record_kind(kind)) {
                 geometry_command_count =
                     kind == frame_packet::RecordKind::GxPacked ? 3 : 1;
-                while (run_end != packet.records.size()) {
+                while (run_end != next_link) {
                     const auto run_kind = frame_packet::record_kind(
                         packet.records[run_end]);
                     if (!geometry_record_kind(run_kind)) break;
@@ -2317,7 +2788,7 @@ private:
                     ++run_end;
                 }
             } else {
-                while (run_end != packet.records.size() &&
+                while (run_end != next_link &&
                        frame_packet::record_kind(packet.records[run_end]) ==
                            kind)
                     ++run_end;
@@ -3805,6 +4276,7 @@ private:
         const auto display_frame = static_cast<std::uint32_t>(record.data);
         timeline_replay_lcd_ = display_frame;
         timeline_replay_line_ = line;
+        unsigned field_retry_queue = 0;
         // Admission may occur midway through a display frame. Wait for the
         // first complete line-0 epoch instead of publishing a partial shadow.
         if (!arm_video_phase_started_ && line != 0) return true;
@@ -3830,6 +4302,7 @@ private:
             return false;
 
         if (line == 0) {
+            slot_fades_.first_scanline();
             if (golden_sun_display_) {
                 restore_golden_sun_backdrop();
                 select_golden_sun_capture_output(display_frame);
@@ -3916,8 +4389,32 @@ private:
                     !(nds_->GPU.CaptureCnt & (1u << 31));
                 const bool fresh_scene = (ffiii_scene || golden_field || fresh_ship) && new_geometry && queued < 48 &&
                     std::uint32_t(latest - replay_packet_frame_) <= 2;
+                // On the walking field the same camera is submitted twice.
+                // Give an already queued new view priority over one old-view
+                // refresh. Preserve every command, capture and LCD phase.
+                const bool old_field_view = !new_geometry && g3d.RenderFrameIdentical &&
+                    field_lists_.active() && !field_lists_.johto() && field_vertices_ &&
+                    matched_full_rate_ && matched_reuse_3d_ && !matched_recovery_skip_enabled_ &&
+                    arm_video_frame_ready_ &&
+                    arm_video_render_shadow_ && !arm_video_engine_b_only_ && !late_blank_hold_ &&
+                    !pipeline_profile_enabled_ && !black_event_trace_enabled_ && !golden_sun_display_ &&
+                    !gpu.CaptureEnable && !(capture & (1u<<31)) && main_display == 0x111718u &&
+                    g3d.RenderDispCnt == 0x39u && g3d.RenderNumPolygons >= 200u &&
+                    g3d.RenderNumPolygons <= 420u && matched_packet_limit_ == 16u &&
+                    near_head &&
+                    ((!arm_video_skipped_frames_ &&
+                      std::uint32_t(display_frame - arm_video_frame_) == 1u &&
+                      queued_field_swap(display_frame, queued)) ||
+                     // A swap after line 192 already belongs to the next
+                     // VBlank. On White's field only, do not rasterize the
+                     // old camera a second time in front of that pending view.
+                     // Replay still consumes both lists and all LCD events.
+                     (white_pending_ && arm_video_skipped_frames_ == 1u &&
+                      std::uint32_t(display_frame - arm_video_frame_) == 2u &&
+                      queued <= 1u && g3d.FlushRequest == 1u &&
+                      g3d.NumPolygons >= 200u && g3d.NumPolygons <= 420u));
                 const bool repeat_geometry = !new_geometry &&
-                    (((ffiii_scene || golden_field) && arm_video_skipped_frames_ < 4) ||
+                    (old_field_view || ((ffiii_scene || golden_field) && arm_video_skipped_frames_ < 4) ||
                      (fresh_ship && g3d.RenderFrameIdentical && arm_video_skipped_frames_ == 0));
                 const bool landscape_due = !golden_sun_valid_[1] ||
                     display_frame - golden_sun_last_capture_[1] >= 6;
@@ -3930,8 +4427,86 @@ private:
                     (landscape_due || logo_due);
                 const bool menu_capture = golden_sun_display_ && golden_sun_backdrop_capture() &&
                     (nds_->GPU.CaptureCnt & (1u << 31));
+                // In the NSMB map, a large scene can narrowly miss the age
+                // check twice in succession. Give just the second picture one
+                // extra frame of latitude within the existing packet budget.
+                // The next decision always uses the ordinary age limit.
+                const bool map_due = !near_head && bg_palette_ && matched_full_rate_ &&
+                    !matched_recovery_skip_enabled_ && arm_video_frame_ready_ &&
+                    arm_video_skipped_frames_ == 1u && new_geometry &&
+                    std::uint32_t(latest - replay_packet_frame_) == 2u &&
+                    queued <= matched_packet_limit_ && queued <= 16u &&
+                    !arm_video_engine_b_only_ && !late_blank_hold_ &&
+                    !nds_->GPU.CaptureEnable && !(nds_->GPU.CaptureCnt & (1u << 31)) &&
+                    main_display == 0xc821113du && nds_->GPU.GPU2D_B.DispCnt == 0x11f10u &&
+                    g3d.RenderNumPolygons >= 500 && g3d.RenderNumPolygons <= 1024;
+                // A single outdoor picture can contain more than 16 short
+                // query packets. When still on the newest input frame and
+                // the previous picture was omitted, allow that scene to draw.
+                // No history extension, extra waits, or change to captures.
+                // Johto normally submits once every two refreshes. The second
+                // opportunity can arrive with the next frame's short queries
+                // already queued. Keep the normal one-frame age limit, and
+                // accept this last copy only if we missed the first draw.
+                const bool johto_second = field_lists_.johto() &&
+                    arm_video_skipped_frames_ == 1u && g3d.RenderFrameIdentical &&
+                    std::uint32_t(latest - replay_packet_frame_) == 1u;
+                // Only accelerate the first opportunity for new geometry.
+                // SoulSilver uses the current input frame and shorter queue.
+                // HeartGold has headroom for a longer queue on small scenes.
+                // Leave the second opportunity and other field rules intact.
+                const bool johto_first = field_lists_.johto() &&
+                    !arm_video_skipped_frames_ && !g3d.RenderFrameIdentical &&
+                    (soulsilver_ ? latest == replay_packet_frame_ :
+                        (g3d.RenderNumPolygons <= 300u &&
+                         std::uint32_t(latest - replay_packet_frame_) <= 1u));
+                // With pending LCD rows, fresh large outdoor scenes can
+                // replay the next geometry bank while the raster is busy.
+                // Do not admit a late repeat or extend the one-frame limit.
+                const bool johto_overlap = field_lists_.johto() && matched_reuse_3d_ &&
+                    !arm_video_skipped_frames_ && !g3d.RenderFrameIdentical &&
+                    arm_video_render_shadow_ && !pipeline_profile_enabled_ &&
+                    !black_event_trace_enabled_ && !golden_sun_display_ &&
+                    g3d.RenderNumPolygons > 360u && (g3d.RenderDispCnt & 0x4fefu) == 0x29u &&
+                    (std::uint32_t(latest - replay_packet_frame_) == 1u ||
+                     // HeartGold can also overlap a split list in the current
+                     // frame. Use the shorter bound for this first chance.
+                     (!soulsilver_ && latest == replay_packet_frame_ && queued <= 24u));
+                // A fresh Unova outdoor list can overlap the next field
+                // packet burst. Keep the normal age and recovery bounds.
+                const bool unova_first = field_lists_.active() && !field_lists_.johto() &&
+                    matched_reuse_3d_ && arm_video_render_shadow_ &&
+                    !pipeline_profile_enabled_ && !black_event_trace_enabled_ && !golden_sun_display_ &&
+                    !arm_video_skipped_frames_ && !g3d.RenderFrameIdentical &&
+                    std::uint32_t(latest - replay_packet_frame_) == 1u &&
+                    main_display == 0x111718u && g3d.RenderDispCnt == 0x39u &&
+                    g3d.RenderNumPolygons <= 420u;
+                const bool field_due = !near_head && field_vertices_ && field_lists_.active() &&
+                    matched_full_rate_ && !matched_recovery_skip_enabled_ && arm_video_frame_ready_ &&
+                    new_geometry && (johto_first || johto_overlap || unova_first || (arm_video_skipped_frames_ &&
+                        (latest == replay_packet_frame_ || johto_second))) &&
+                    // When HeartGold missed the first opportunity, allow
+                    // two more packets only on the adjacent repeated list.
+                    matched_packet_limit_ == 16 &&
+                    queued <= (johto_overlap ? 30u : johto_first && !soulsilver_ ? 32u :
+                               johto_second && !soulsilver_ ? 26u : 24u) &&
+                    !arm_video_engine_b_only_ && !late_blank_hold_ &&
+                    !gpu.CaptureEnable && !(capture & (1u<<31)) && (main_display & 8u) &&
+                    g3d.RenderNumPolygons>=200 && g3d.RenderNumPolygons<=600;
+                if (field_due && !field_lists_.johto() && arm_video_skipped_frames_ == 1u &&
+                    latest == replay_packet_frame_ && g3d.RenderFrameIdentical)
+                    field_retry_queue = queued;
+                const bool center_retry = fpga3d::white2Rows && field_lists_.active() &&
+                    !near_head && matched_full_rate_ && !matched_recovery_skip_enabled_ &&
+                    arm_video_frame_ready_ && matched_reuse_3d_ && arm_video_render_shadow_ &&
+                    !arm_video_engine_b_only_ && !late_blank_hold_ && !pipeline_profile_enabled_ &&
+                    !black_event_trace_enabled_ && !golden_sun_display_ &&
+                    !gpu.CaptureEnable && !(capture & (1u << 31)) &&
+                    PendingMapRows::centerRetry(matched_packet_limit_, queued, arm_video_skipped_frames_,
+                        replay_packet_frame_, latest, new_geometry, g3d.RenderFrameIdentical,
+                        main_display, gpu.GPU2D_B.DispCnt, g3d.RenderDispCnt, g3d.RenderNumPolygons);
                 const bool allowed = golden_title ? capture_camera : menu_capture || prologue_camera ||
-                    !repeat_geometry && (late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
+                    !repeat_geometry && (center_retry || field_due || map_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
                         matched_recovery_pacer_.can_draw(near_head) : near_head));
                 if (allowed && field_capture) last_field_capture_[bank] = display_frame;
                 if (cabin_views_) {
@@ -3995,6 +4570,8 @@ private:
         const auto vblank = line >= 192 && line < 262 ? 1u : 0u;
         if (matched_display_test_ && full_video_stats_enabled_ && line == 215)
             nds_->GPU.GetRenderer().Record3DPalettePhase215();
+        if (line == 192)
+            slot_fades_.publish(nds_->GPU.GPU2D_A, nds_->GPU.GPU2D_B);
         if (line == 192)
             trace(TimelineLane::Replay, TimelineKind::VBlankBegin,
                 timeline_replay_sequence_, display_frame);
@@ -4077,15 +4654,22 @@ private:
             arm_video_render_in_flight_ = true;
         if (line == 0 && arm_video_render_this_frame_)
             arm_video_renderer_started_ = true;
-        if (line == 0 && renderer_resync && bg_palette_ && matched_display_test_ &&
+        if (line == 0 && renderer_resync && matched_display_test_ &&
             arm_video_render_shadow_ && asynchronous_arm_video_replay_ &&
             !arm_video_engine_b_only_ && !pipeline_profile_enabled_ &&
             !black_event_trace_enabled_ && !golden_sun_display_ && !late_blank_hold_ &&
             !nds_->GPU.CaptureEnable && !(nds_->GPU.CaptureCnt & (1u << 31)) &&
-            nds_->GPU.GPU2D_A.DispCnt == 0xc821113du &&
-            nds_->GPU.GPU2D_B.DispCnt == 0x11f10u &&
-            nds_->GPU.GPU3D.RenderNumPolygons >= 500 &&
-            nds_->GPU.GPU3D.RenderNumPolygons <= 1024) {
+            ((bg_palette_ && nds_->GPU.GPU2D_A.DispCnt == 0xc821113du &&
+              nds_->GPU.GPU2D_B.DispCnt == 0x11f10u &&
+              nds_->GPU.GPU3D.RenderNumPolygons >= 500 &&
+              nds_->GPU.GPU3D.RenderNumPolygons <= 1024) ||
+             (field_lists_.active() && PendingMapRows::centerScene(fpga3d::white2Rows,
+                nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU2D_B.DispCnt,
+                nds_->GPU.GPU3D.RenderDispCnt, nds_->GPU.GPU3D.RenderNumPolygons,
+                matched_3d_trace_flags_)) ||
+             (field_lists_.active() && PendingMapRows::fieldScene(field_lists_.johto(),
+                nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU3D.RenderDispCnt,
+                nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_, field_retry_queue)))) {
             map_rows_.frame = display_frame;
             map_rows_.count = 1;
             return true;
@@ -4268,6 +4852,15 @@ private:
                     arm_video_frames_[destination_index][1].data(),
                     nds_->GPU.GetRenderer().GetExternalRendererStageProfile(),
                     nds_->GPU.GPU3D.RenderNumPolygons);
+                if (slot_fades_.hide_pair()) {
+                    // Both planes are detached. Release our private producer
+                    // buffer without changing the last scanout or its fences.
+                    if (asynchronous_plane_publication_) {
+                        std::lock_guard<std::mutex> lock(publication_mutex_);
+                        publication_filling_index_ = -1;
+                    } else publication_filling_index_ = -1;
+                    return true;
+                }
                 arm_video_frame_ = display_frame;
                 arm_video_frame_ready_ = true;
                 arm_video_completed_index_ = destination_index;
@@ -4398,6 +4991,9 @@ private:
             // Check every write, even consecutive records of the same kind.
             // The normal I/O path below still applies the write in order.
             if (map_rows_.count &&
+                !(field_lists_.active() && !field_lists_.johto() &&
+                  PendingMapRows::sameUnovaControl(record.address_or_aux, record.data,
+                    static_cast<unsigned>(packet_width(record)), nds_->GPU.GPU3D.DispCnt)) &&
                 !PendingMapRows::sameControl(record.address_or_aux, record.data,
                     static_cast<unsigned>(packet_width(record)), nds_->GPU.GPU3D.DispCnt) &&
                 !draw_pending_map_rows()) return false;
@@ -6596,12 +7192,19 @@ private:
     bool player_four_ = false;
     bool bg_palette_ = false;
     MatrixReplyBurst nsmb_replies_;
+    FieldReplyPoll field_reply_;
+    bool short_field_poll_ = false;
+    bool white_pending_ = false;
     std::uint32_t last_upper_polygons_ = 0;
     bool direct_field_cache_ = false;
     bool vector_w_depth_ = false;
     bool occluded_spans_ = false;
     bool linear_color_spans_ = false;
     bool summon_hud_ = false;
+    FieldLists field_lists_;
+    bool field_vertices_ = false;
+    bool linked_field_models_ = false;
+    bool soulsilver_ = false;
     bool colored_quads_ = false;
     bool fixed_w_clip_reject_ = false;
     bool lunar_knights_ = false;
@@ -10689,8 +11292,28 @@ void run_self_test()
     // Catch-up may discard only the derived polygon list for an obsolete
     // frame. Compare it with a full melonDS oracle across a subsequent visible
     // frame: persistent matrices, lighting/texture inputs, primitive state,
-    // and the selected frame's vertex RAM must converge byte-for-byte.
+    // and the selected frame's vertex attributes must all match.
     {
+        // Vertex has padding after Clipped. Clipping produces new vertices,
+        // and those bytes need not be copied or initialized by the compiler.
+        // Compare every attribute of each visible vertex in draw order.
+        const auto same_vertices = [](const auto& a, const auto& b) {
+            const auto same = [](const auto& x, const auto& y) {
+                return std::equal(std::begin(x), std::end(x), std::begin(y));
+            };
+            if (a.NumVertices != b.NumVertices) return false;
+            for (unsigned i = 0; i < a.NumVertices; ++i) {
+                const auto& x = a.CurVertexRAM[i];
+                const auto& y = b.CurVertexRAM[i];
+                if (!same(x.Position, y.Position) || !same(x.Color, y.Color) ||
+                    !same(x.TexCoords, y.TexCoords) || x.Clipped != y.Clipped ||
+                    !same(x.FinalPosition, y.FinalPosition) ||
+                    !same(x.FinalColor, y.FinalColor) ||
+                    !same(x.HiresPosition, y.HiresPosition))
+                    return false;
+            }
+            return true;
+        };
         auto make_geometry_nds = [] {
             melonDS::NDSArgs args;
             args.JIT = std::nullopt;
@@ -10766,7 +11389,6 @@ void run_self_test()
         const auto& oracle_gpu = oracle->GPU.GPU3D;
         const auto& discard_gpu = discard->GPU.GPU3D;
         if (oracle_gpu.NumVertices == 0 || oracle_gpu.NumPolygons == 0 ||
-            oracle_gpu.NumVertices != discard_gpu.NumVertices ||
             oracle_gpu.NumPolygons != discard_gpu.NumPolygons ||
             oracle_gpu.CurRAMBank != discard_gpu.CurRAMBank ||
             std::memcmp(
@@ -10781,10 +11403,7 @@ void run_self_test()
             std::memcmp(
                 oracle_gpu.RawTexCoords, discard_gpu.RawTexCoords,
                 sizeof(oracle_gpu.RawTexCoords)) != 0 ||
-            std::memcmp(
-                oracle_gpu.CurVertexRAM, discard_gpu.CurVertexRAM,
-                oracle_gpu.NumVertices *
-                    sizeof(oracle_gpu.CurVertexRAM[0])) != 0)
+            !same_vertices(oracle_gpu, discard_gpu))
             self_test_fail(
                 "visible geometry diverged after obsolete-frame discard");
 
@@ -10859,14 +11478,9 @@ void run_self_test()
         const auto& split_discard_gpu = split_discard->GPU.GPU3D;
         if (split_oracle_gpu.NumVertices == 0 ||
             split_oracle_gpu.NumPolygons == 0 ||
-            split_oracle_gpu.NumVertices != split_discard_gpu.NumVertices ||
             split_oracle_gpu.NumPolygons != split_discard_gpu.NumPolygons ||
             split_oracle_gpu.CurRAMBank != split_discard_gpu.CurRAMBank ||
-            std::memcmp(
-                split_oracle_gpu.CurVertexRAM,
-                split_discard_gpu.CurVertexRAM,
-                split_oracle_gpu.NumVertices *
-                    sizeof(split_oracle_gpu.CurVertexRAM[0])) != 0)
+            !same_vertices(split_oracle_gpu, split_discard_gpu))
             self_test_fail(
                 "visible geometry diverged after tainted-buffer discard");
     }
@@ -12938,6 +13552,18 @@ try {
             bool player_four = false;
             bool bg_palette = false;
             bool two_query_groups = false;
+            bool johto = false;
+            bool soulsilver = false;
+            bool platinum_field = false;
+            bool diamond_pearl_field = false;
+            bool johto_lists = false;
+            bool field_lists = false;
+            bool linked_field_models = false;
+            bool white_pending = false;
+            bool unova_field = false;
+            bool sequel_field = false;
+            bool white2_rows = false;
+            bool regional_center = false;
             bool field_words = false;
             bool field_packed = false;
             bool cabin_views = false;
@@ -13048,12 +13674,43 @@ try {
                 material_vector = bg_palette && nds4mister::replay::nsmb_material_vector_profile(selected);
                 player_four = bg_palette &&
                     nds4mister::replay::nsmb_player_matrices_profile(selected);
-                retain_staged = nds4mister::replay::matches_game_cartridge(
+                johto = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::JohtoCartridges);
+                platinum_field = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::PlatinumFieldCartridges);
+                diamond_pearl_field = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::DiamondPearlFieldCartridges) ||
+                    (selected.identified && selected.image_crc32 != 0 &&
+                     selected.image_crc32 == nds4mister::replay::japanese_revision_one_crc(selected.identity));
+                unova_field = nds4mister::replay::unova_field_profile(selected);
+                // Every prepared Johto identity now has a verified model
+                // layout. Unpatched images have no table and cannot expand
+                // references. The image loader checks the full ROM digest.
+                johto_lists = johto;
+                // Check the full cartridge identity before selecting a version.
+                soulsilver = johto && selected.identity.code[2] == 'G';
+                // The loader constructs a table only after verifying the full
+                // cartridge, all shape records and the table checksum.
+                field_lists = unova_field;
+                // Keep expanded packets for White and SoulSilver. Both had
+                // cheaper queries but skipped steps in outdoor walks.
+                linked_field_models = (johto_lists && !soulsilver) ||
+                    (field_lists && selected.identity.code[2] == 'B');
+                white_pending = field_lists && selected.identity.code[2] == 'A';
+                // Black 2 and White 2 use the same depth, palette and
+                // texture validation paths. Keep the original games' field
+                // models, guest patches and packet scheduling separate.
+                sequel_field = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::UnovaSequelCartridges);
+                white2_rows = sequel_field && selected.identity.code[2] == 'D';
+                regional_center = white2_rows && selected.identity.code[3] != 'O';
+                const bool depth_field = johto || platinum_field || diamond_pearl_field || unova_field || sequel_field;
+                retain_staged = depth_field || nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::RetainPreparedCartridges);
                 inactive_blend = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::InactiveBlendCartridges);
                 cabin_views = nds4mister::replay::matches_game_cartridge(selected, nds4mister::replay::CabinViewCartridges);
-                direct_field_cache = nds4mister::replay::matches_game_cartridge(
+                direct_field_cache = depth_field || nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::DirectFieldCartridges);
                 // Large 8-bit textures reuse a converted 256-color palette per decode.
                 // The cache still validates VRAM and the palette at every invalidation.
@@ -13061,7 +13718,7 @@ try {
                 vector_w_depth = infinite_space;
                 field_words = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::WordFieldCartridges);
-                field_packed = nds4mister::replay::matches_game_cartridge(
+                field_packed = depth_field || nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PackedFieldCartridges);
                 occluded_spans = infinite_space || golden_sun_display || strange_journey_profile ||
                     colored_quads || linear_color_spans;
@@ -13121,6 +13778,16 @@ try {
                     << " background_span_reuse=" << background_row_reuse
                     << " golden_sun_display=" << golden_sun_display
                     << " draw_position_reuse=" << draw_position_reuse
+                    << " johto=" << johto
+                    << " platinum_field=" << platinum_field
+                    << " diamond_pearl_field=" << diamond_pearl_field
+                    << " unova_field=" << unova_field
+                    << " linked_field_models=" << linked_field_models
+                    << " white_pending=" << white_pending
+                    << " short_field_poll=" << field_lists
+                    << " sequel_field=" << sequel_field
+                    << " white2_rows=" << white2_rows
+                    << " unovaTextureReuse=" << (unova_field || sequel_field)
                     << " quest_field_captures=" << quest_field_captures
                     << " ffiii_display=" << ffiii_display
                     << " filter_unchanged_texture_blocks=" << (cop_street_renderer || lighting_result_reuse)
@@ -13201,8 +13868,14 @@ try {
             fpga3d::ffiiiIndexedTextures = ffiii_display;
             fpga3d::fieldPackedChannels = field_packed;
             fpga3d::prepareFieldWords = field_words;
+            fpga3d::prepareDepthWords = johto || platinum_field || diamond_pearl_field || unova_field || sequel_field;
+            fpga3d::unovaTextureReuse = unova_field || sequel_field;
+            fpga3d::white2Rows = white2_rows;
             fpga3d::fieldSpanBytes = field_packed;
-            if (quest_field_captures) fpga3d::segmentedCommandsEnabled = true;
+            // A moving camera in Twinleaf can exceed the single command buffer.
+            // The transport checks both write combining and FPGA support.
+            if (quest_field_captures || platinum_field || diamond_pearl_field || unova_field || sequel_field)
+                fpga3d::segmentedCommandsEnabled = true;
             fpga3d::antliaIndexedTextures = strange_journey_profile || quest_field_captures || direct_field_cache;
             fpga3d::retainPreparedBuffers = retain_staged;
             if (ffiii_display || strange_journey_profile || quest_field_captures || direct_field_cache) fpga3d::preparedTexturesEnabled = true;
@@ -13215,7 +13888,8 @@ try {
             candidate->configure_window_row_reuse(window_row_reuse);
             candidate->configure_field_hash(field_hash);
             candidate->configure_column_runs(column_runs);
-            candidate->configure_short_reply_limit(retain_staged ? (two_query_groups ? 128u : 64u) : 0u);
+            candidate->configure_short_reply_limit(
+                soulsilver ? 256u : (retain_staged ? (two_query_groups ? 128u : 64u) : 0u));
             candidate->configure_inactive_blend(inactive_blend);
             candidate->configure_cabin_views(cabin_views);
             candidate->configure_direct_field_cache(direct_field_cache);
@@ -13224,6 +13898,11 @@ try {
             candidate->configure_linear_color_spans(linear_color_spans);
             candidate->configure_summon_hud(summon_hud);
             candidate->configure_fixed_w_clip_reject(fixed_w_clip_reject);
+            candidate->configure_field_vertices(unova_field || johto_lists, soulsilver, linked_field_models);
+            if ((field_lists || johto_lists || white2_rows) &&
+                !candidate->configure_field_lists(memory_path, johto_lists, white2_rows, regional_center))
+                throw std::runtime_error("Invalid field table");
+            candidate->configure_field_poll(field_lists, white_pending);
             candidate->configure_colored_quads(colored_quads);
             candidate->configure_lunar_knights(lunar_knights);
             candidate->configure_row_depth_rectangles(row_depth_rectangles);

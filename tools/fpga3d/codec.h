@@ -34,10 +34,10 @@ inline uint32_t signed16(uint32_t x){return uint32_t(int32_t(x<<16)>>16);}
 // This state belongs to one renderer and is rebuilt after texture binding.
 struct FieldWords {
  uint32_t flags, binding, attributes, blend;
- static FieldWords prepare(const Span& s) {
+ static FieldWords prepare(const Span& s, bool allowDepth=false) {
   const uint32_t addr=s.texture&~3u, fmt=s.texture&3u;
   const uint32_t attr=s.polyAttr|((s.flags&Back)?16u:0u);
-  if ((s.flags&(Linear|WBuffer))!=WBuffer || s.flags>63 || s.alphaRef>31 ||
+  if ((s.flags&Linear) || (!(s.flags&WBuffer) && !allowDepth) || s.flags>63 || s.alphaRef>31 ||
       s.polyAlpha>31 || s.mode>4 || (attr&~0x3f008010u) ||
       s.shiftS<3 || s.shiftS>10 || s.shiftT<3 || s.shiftT>10 ||
       s.wrap>15 || addr<Textures || addr>=Textures+TextureBytes ||
@@ -63,6 +63,21 @@ struct FieldWords {
   auto cov=[](uint32_t c){return (c&1023)|(((c>>12)&1023)<<10)|((c>>31)<<20);};
   auto pair=[](int l,int r){return uint16_t(l)|(uint32_t(r)<<16);};
   uint32_t dx=uint32_t(first-x),left=cov(lc),right=cov(rc);
+  // Perspective spans in Z mode carry the initial depth, a signed
+  // 24-bit step and two 13-bit remainders, exactly as in spanRegular.
+  // Keep the lower endpoint as the origin for negative gradients.
+  uint32_t fraction=0;
+  if (!(flags & (WBuffer<<3))) {
+   const bool rising=zl<zr;
+   const uint64_t dz=uint64_t(std::abs(zr-zl)>>9)*depthReciprocals[width];
+   const uint64_t initial=dz*(rising?dx:uint32_t(width)-dx);
+   const uint64_t step=rising?dz:0-dz;
+   const uint32_t slope=width==1?0:uint32_t(step>>13);
+   if (signed24(slope)!=slope) return false;
+   zl=std::min(zl,zr)+int(initial>>13);
+   zr=int(slope&0xffffffu);
+   fraction=(uint32_t(initial)&8191u)|((uint32_t(step)&8191u)<<13);
+  }
   p[0]=2|(uint32_t(first)<<3)|((uint32_t(end)&255)<<11)|((uint32_t(width)&255)<<19)|(dx<<27);
   p[1]=(dx>>5)|flags|(yEdge<<18)|(uint32_t(zl)<<22);
   p[2]=(uint32_t(zl)>>10)|(uint32_t(zr)<<14);
@@ -77,12 +92,16 @@ struct FieldWords {
   p[10]=(c>>27)|(d<<5);
   p[11]=(d>>27)|(e<<5);
   p[12]=e>>27;
-  p[13]=p[14]=0;
-  p[15]=blend;
+  p[13]=0;
+  p[14]=fraction<<21;
+  p[15]=blend|(fraction>>11);
   return true;
  }
 };
 inline bool prepareFieldWords=false;
+inline bool prepareDepthWords=false;
+inline bool unovaTextureReuse=false;
+inline bool white2Rows=false;
 
 inline bool fieldSpanBytes=false;
 inline PackedCommand packField(const Command& c){

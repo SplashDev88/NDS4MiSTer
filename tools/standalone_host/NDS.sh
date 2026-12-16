@@ -1,5 +1,5 @@
 #!/bin/sh
-# NDS4MiSTer v1.1.0. Independent performance choices are bisectable.
+# NDS4MiSTer v1.1.1. Independent performance choices are bisectable.
 region=${NDS4MISTER_MKDS_REGION_FIX:-1}
 # Preserve projected shadows by default, per the user's quality requirement.
 shadows=${NDS4MISTER_MKDS_DROP_SHADOWS:-0}
@@ -9,15 +9,15 @@ case "${NDS4MISTER_MKDS_FRAME_WAIT:-1}" in
   1)
     if [ "$region" = 1 ]; then
       export NDS_GUEST_PATCH_MANIFEST=/media/fat/Scripts/.NDS/fmv/guest_catalog.json
-      export NDS_GUEST_PATCH_SHA256=989a3028cb1deb3f8517473077f2991a51f3a4cab21adc7e8a3ca11260191797
+      export NDS_GUEST_PATCH_SHA256=70bfc3a308294faae03e711409b8339a32a9ac8d7d2cd810cd4a1f1403e4c62c
     else
       export NDS_GUEST_PATCH_MANIFEST=/media/fat/Scripts/.NDS/fmv/guest_catalog_perf3.json
-      export NDS_GUEST_PATCH_SHA256=093fe06450630e4bdaf155776911fb68c9e39a6a57911f462ccde62822e87007
+      export NDS_GUEST_PATCH_SHA256=6968db3066d3bc4509c67645444aa42bd258f3761a6e62903ccc5724451f2e18
     fi
     ;;
   0)
     export NDS_GUEST_PATCH_MANIFEST=/media/fat/Scripts/.NDS/fmv/guest_catalog_perf1.json
-    export NDS_GUEST_PATCH_SHA256=cd429415b0fd5c2fadc983e4dd50699ce7fd727d2a38fe3e141ca85bdfdfed91
+    export NDS_GUEST_PATCH_SHA256=01dfaee73b3b3310d746bef897ec2a8abddd7028eeb73c73490477025f8103fa
     ;;
   *) echo "Invalid NDS4MISTER_MKDS_FRAME_WAIT (expected 0 or 1)" >&2; exit 2 ;;
 esac

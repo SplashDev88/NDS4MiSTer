@@ -80,6 +80,8 @@ entity nds_membus7 is
       -- main RAM (nds_mainram mem7 port)
       mr_ena         : out std_logic := '0';
       mr_rnw         : out std_logic := '1';
+      slot_enable    : in std_logic := '0';
+      mr_slot        : out std_logic_vector(1 downto 0) := "00";
       mr_addr        : out std_logic_vector(21 downto 2) := (others => '0');
       mr_be          : out std_logic_vector(3 downto 0) := (others => '0');
       mr_writedata   : out std_logic_vector(31 downto 0) := (others => '0');
@@ -389,6 +391,12 @@ begin
                   dec_target <= T_BIOS;
                end if;
             when x"2" => dec_target <= T_MAIN;
+            -- A private FreeBIOS checkpoint uses the bottom 8 MiB of 0D.
+            -- Leave the standard cartridge map alone outside a request.
+            when x"D" =>
+               if slot_enable = '1' and cpu_adr(23) = '0' then
+                  dec_target <= T_MAIN;
+               end if;
             when x"3" =>
                if (cpu_adr(23) = '1' or wsh_mapped = '0') then
                   dec_target <= T_WRAM7;
@@ -510,6 +518,7 @@ begin
                      when T_MAIN =>
                         mr_ena       <= '1';
                         mr_rnw       <= cpu_rnw;
+                        mr_slot      <= cpu_adr(27) & (cpu_adr(27) and cpu_adr(22));
                         mr_addr      <= cpu_adr(21 downto 2);
                         mr_be        <= be;
                         mr_writedata <= wdata;

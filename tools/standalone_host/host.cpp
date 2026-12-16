@@ -13,6 +13,7 @@
 #include "font.h"
 #include "framebuffer_metadata.h"
 #include "freebios_media.h"
+#include "test_slot/images.h"
 #include "menu_model.h"
 #include "menu_presentation.h"
 #include "osd_frame.h"
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <future>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +58,7 @@
 #include <unistd.h>
 #include <vector>
 namespace fs = std::filesystem;
+#include "test_slot/storage.h"
 static_assert(sizeof(std::time_t) >= 8, "Game clock needs 64-bit host time");
 using Clock = std::chrono::steady_clock;
 static volatile sig_atomic_t running = 1;
@@ -138,9 +141,13 @@ public:
     if (fd >= 0)
       close(fd);
   }
-  uint16_t word(uint16_t v) {
+  uint16_t word(uint16_t v) { return transfer(v,false); }
+  uint16_t slotRead() { return transfer(0,true); }
+  uint16_t transfer(uint16_t v,bool reading_slot) {
     uint32_t low = (g & ~(65535u | STROBE)) | v;
-    wr(low);
+    // After the first dummy read the bus is already holding zero with
+    // STROBE low. Both edges and both ACK waits are still mandatory.
+    if (!reading_slot || g!=low) wr(low);
     wr(low | STROBE);
     auto wait = [&](bool high) {
       unsigned spins = 0;
@@ -212,6 +219,7 @@ public:
     }
     return 0;
   }
+  uint16_t slotRead() { return word(0); }
   uint16_t word(uint16_t value) {
     history.back().words.push_back(value);
     if (response) return response(history.back().select, history.back().command, history.back().words.size(), value);
@@ -357,7 +365,18 @@ class Host {
                        DISPLAY_CURSOR = 15, TOUCH_RANGE_CURSOR = 16,
                        AA_CURSOR = 17, RESOLUTION_CURSOR = 18,
                        TOUCHPAD_SENSITIVITY_CURSOR = 19,
-                       PIXEL_GRID_CURSOR = 20, LAST_MAIN_CURSOR = PIXEL_GRID_CURSOR;
+                       PIXEL_GRID_CURSOR = 20, SAVE_STATE_CURSOR = 21,
+                       LOAD_STATE_CURSOR = 22, SAVE_SD_CURSOR = 23,
+                       LAST_MAIN_CURSOR = SAVE_SD_CURSOR;
+  enum class SDPolicy : unsigned { Off, OnOpen, Immediately };
+  SDPolicy sd_policy = SDPolicy::Immediately;
+  bool stateMenu() const {
+    return independent_outputs_supported && !display_menu && !game.empty() && !native_firmware;
+  }
+  bool stateSelectable(int item) const {
+    return stateMenu() && !lid_closed && !slot_cmd && !storage_job &&
+           (item == SAVE_STATE_CURSOR || (item == LOAD_STATE_CURSOR && (slot_owned || slot_disk)));
+  }
   int mainMenuRow(int item) const {
     // Stable option identities keep status bits and saved settings unchanged.
     // Only the visible rows differ between the main and Display options pages.
@@ -369,14 +388,19 @@ class Host {
         0, 1, 9, 3, 4, 5, 6, 7, 8, 12, 13, 15, -1, 11, -1, -1, 2, -1, -1, 10, -1};
     static constexpr std::array<int, LAST_MAIN_CURSOR + 1> independent{
         0, 1, 3, -1, -1, -1, -1, -1, -1, 9, 11, 15, -1, 4, -1, 5, 7, -1, -1, 8, -1};
+    static constexpr std::array<int, LAST_MAIN_CURSOR + 1> in_game{
+        0, 1, 7, -1, -1, -1, -1, -1, -1, 12, 14, 15, -1, 8, -1, 9, 10, -1, -1, 11, -1, 3, 4, 5};
     static constexpr std::array<int, LAST_MAIN_CURSOR + 1> display{
         -1, -1, -1, 1, 2, 3, 4, 5, -1, -1, -1, 15, -1, -1, 7, -1, -1, 9, 10, -1, 11};
     if (item < 0 || item > LAST_MAIN_CURSOR) return -1;
+    if (item == SAVE_SD_CURSOR) return stateMenu() ? in_game[item] : -1;
+    if (item == SAVE_STATE_CURSOR || item == LOAD_STATE_CURSOR)
+      return stateSelectable(item) ? in_game[item] : -1;
     if (item == DV_TARGET_CURSOR && !(video_flags & (1u << 10))) return -1;
     if (item == PIXEL_GRID_CURSOR && !pixel_grid_available) return -1;
     if (independent_outputs_supported) {
       if (item == ANALOG_CURSOR && (video_flags & (1u << 2))) return -1;
-      const int row = (display_menu ? display : independent)[item];
+      const int row = (display_menu ? display : stateMenu() ? in_game : independent)[item];
       // Collapse the hidden Direct Video group, leaving one blank row after FPS.
       if (display_menu && !(video_flags & (1u << 10)) &&
           (item == AA_CURSOR || item == RESOLUTION_CURSOR || item == PIXEL_GRID_CURSOR))
@@ -555,6 +579,9 @@ class Host {
     const std::string touch_config = "NDS-TouchRotation-v2\n" +
         std::string(TOUCH_ROTATION_NAMES[unsigned(touch_rotation)]) + "\n";
     atomicFile(fs::path(kit) / "NDS_touch.cfg", touch_config.data(), touch_config.size());
+    const std::string state_config = "NDS-SaveState-v1\n" +
+        std::to_string(unsigned(sd_policy)) + "\n";
+    atomicFile(fs::path(kit) / "NDS_state.cfg", state_config.data(), state_config.size());
     const std::string stick_config = "NDS-StickRange-v1\n" +
         std::to_string(TOUCH_RANGE_PERCENT[touch_range]) + "\n";
     atomicFile(fs::path(kit) / "NDS_stick.cfg", stick_config.data(), stick_config.size());
@@ -1400,7 +1427,10 @@ class Host {
         yc_target_sent = nds_video::setCrtYcTarget(spi, target) ? target : -1;
     }
   }
+  #include "test_slot/host.inc"
   void joy(uint32_t j) {
+    j &= ~(15u<<16);
+    if (slot_cmd) j=uint32_t(slot_cmd)<<16;
     if (lid_closed) j |= LID_MASK;
     if (j != lastjoy) {
       spi.cmd(Spi::IO, 2, {uint16_t(j), uint16_t(j >> 16)});
@@ -1424,6 +1454,8 @@ class Host {
     neutralInput();
   }
   void reset() {
+    slot_cache.reset();
+    slot_pending=slot_on_open=slot_owned=false;
     requireHostSaveProfile();
     firmwareControl(1);
     clearConsoleInputs();
@@ -1439,9 +1471,11 @@ class Host {
     firmwareControl(native_firmware ? 2 : 3);
     waitFirmware(native_firmware ? 0x43 : 3, native_firmware ? 0x42 : 0,
                  3000, "reset release");
+    slotCheckFile();
+    if (!native_firmware) slotStartCache();
     log("reset");
   }
-  void osd(bool en, bool message_window = false) {
+  void osd(bool en, bool message_window = false, bool save_badge = false) {
     video_osd_visible = en;
     if (!en) osd_row_valid.fill(false); // disable also clears FPGA highres
     if (!en) {
@@ -1461,9 +1495,13 @@ class Host {
     const uint16_t native_rotation = native_dv1 ? hdmi_rotation : 0;
     for (const auto &output : {std::pair{Spi::OSD_HDMI, hdmi_rotation},
                               std::pair{Spi::OSD_ANALOG, native_rotation}}) {
-      spi.begin(output.first, message_window ? 0x49 : 0x41);
-      for (int i = 0; i < 4; i++)
-        spi.word(0);
+      spi.begin(output.first, save_badge ? 0x45 : message_window ? 0x49 : 0x41);
+      if (save_badge) {
+        // MiSTer info overlay. Position in pixels, size in 8-pixel cells.
+        spi.word(4); spi.word(17); spi.word(10); spi.word(1);
+      } else {
+        for (int i = 0; i < 4; i++) spi.word(0);
+      }
       spi.word(output.second);
       spi.end();
     }
@@ -1649,6 +1687,14 @@ class Host {
       if (!display_menu) {
         rows[0] = " " + std::string(LOAD_LABEL);
         rows[1] = " Boot DS firmware";
+        if (stateMenu()) {
+          rows[3] = stateSelectable(SAVE_STATE_CURSOR) ?
+              " Save state (Alt-F1)" : "\v Save state (Alt-F1)";
+          rows[5] = optionLabel(uint16_t(sd_policy),
+              {0, 2, 3, "Save to SDCard", {"Off", "On Open OSD", "Immediately"}});
+          rows[4] = stateSelectable(LOAD_STATE_CURSOR) ?
+              " Load state (F1)" : "\v Load state (F1)";
+        }
       }
       for (size_t i = 0; i < CORE_OPTIONS.size(); i++) {
         if (mainMenuRow(optionCursor(i)) < 0) continue;
@@ -1698,7 +1744,9 @@ class Host {
         rows[mainMenuRow(LID_CURSOR)] = lid_closed ? " Lid: Closed (Open)" : " Lid: Open (Close)";
       if (mainMenuRow(RESET_CURSOR) >= 0)
         rows[mainMenuRow(RESET_CURSOR)] = " Reset";
-      rows[14] = message;
+      // In game, leave row 6 blank below the state controls. Reset now
+      // occupies row 14, so show notices just above the state controls.
+      rows[stateMenu() ? 2 : 14] = message;
       rows[15] = (display_menu) ? "            back" : "            exit";
       selected = mainMenuRow(cursor);
       if (independent_outputs_supported && !display_menu)
@@ -1760,6 +1808,9 @@ class Host {
   void togglemenu() {
     neutralInput();
     menu = !menu;
+    // Queue the write on the edge. Do not re-enter inputs() from key().
+    if (menu && !slot_exporting && slot_pending && sd_policy==SDPolicy::OnOpen)
+      slot_on_open=true;
     syncScreenPeek();
     if (core_browser) closeBrowser();
     browser = system_menu = display_menu = reset_confirm = false;
@@ -1845,6 +1896,8 @@ class Host {
           full_status.fill(0);
           touch_rotation = TouchRotation::Normal;
           touch_range = 0;
+          sd_policy = SDPolicy::Immediately;
+          slot_pending = slot_on_open = false;
           touchpad_sensitivity = nds_touchpad::DEFAULT_SENSITIVITY;
           speed_hacks = speed_hacks_available ?
               readSpeedHacks(fs::path(kit) / "defaults/NDS_speed.cfg") : 0;
@@ -1975,6 +2028,11 @@ class Host {
         cursor = 0;
       } else if (independent_outputs_supported && mainMenuRow(cursor) < 0) {
         return;
+      } else if (cursor == SAVE_SD_CURSOR && (a == 2 || a == 7 || a == 8)) {
+        sd_policy = SDPolicy((unsigned(sd_policy)+(a==7 ? 2 : 1))%3);
+        slot_pending = slot_on_open = false;
+        message.clear();
+        log("slot policy "+std::to_string(unsigned(sd_policy)));
       } else if (cursor == TOUCHPAD_SENSITIVITY_CURSOR && (a == 2 || a == 7 || a == 8)) {
         touchpad_sensitivity = (touchpad_sensitivity + nds_touchpad::SENSITIVITY_PERCENT.size() +
                                (a == 7 ? -1 : 1)) % nds_touchpad::SENSITIVITY_PERCENT.size();
@@ -2047,6 +2105,11 @@ class Host {
           break;
         case LID_CURSOR:
           toggleLid();
+          break;
+        case SAVE_STATE_CURSOR:
+        case LOAD_STATE_CURSOR:
+          if (stateSelectable(cursor))
+            slotBegin(cursor == SAVE_STATE_CURSOR ? 1 : 2, true);
           break;
         case RESET_CURSOR:
           try { reset(); togglemenu(); }
@@ -2210,8 +2273,9 @@ class Host {
     const auto personal = firmware ? nds_firmware::projectPersonalImage(firmware->image())
                                    : nds_firmware::readGamePersonalProfile(firmwarePath());
     if (!personal.warning.empty()) log(personal.warning);
-    uploadAsset(4, nds_firmware::freebios7);
-    uploadAsset(5, nds_firmware::freebios9);
+    slot_pending=slot_on_open=slot_owned=false;
+    uploadAsset(4, nds_test_slot::image7);
+    uploadAsset(5, nds_test_slot::image9);
     uploadAsset(7, personal.pages);
     // Bit9 is the new exact512-byte direct upload's completion acknowledgement.
     // An older core cannot release with an ignored upload/stale native profile.
@@ -2356,6 +2420,7 @@ class Host {
         std::to_string(date[6])+" offset_seconds="+std::to_string(offset.seconds));
   }
   void bootFirmware() {
+    slot_cache.reset();
     ensureFirmware(); // All native source/storage validation precedes CPU hold.
     requireHostSaveProfile();
     firmwareControl(1);
@@ -2507,6 +2572,16 @@ class Host {
       ssize_t n = pwrite(save, b.data(), 512, (off_t)lba * 512);
       require(n == 512, "save write");
       writes++;
+      if (slot_owned || slot_disk) {
+        slot_cache.reset();
+        slot_pending=slot_on_open=false;
+        slot_owned=slot_imported=slot_disk=false;
+        if (menu && !browser && !system_menu && stateMenu()) {
+          if (cursor == LOAD_STATE_CURSOR) cursor = SAVE_STATE_CURSOR;
+          dirty = true;
+        }
+        log("slot invalidated by cartridge write");
+      }
     } else if (op == 1) {
       ssize_t n = pread(save, b.data(), 512, (off_t)lba * 512);
       require(n >= 0, "save read");
@@ -2919,6 +2994,21 @@ class Host {
     const uint32_t oldmenu = p.menujoy;
     const unsigned oldcombo = p.combo;
     rebuildButtons(p);
+    if (slot_cmd || slot_exporting || slot_on_open) return;
+    // Decide only on the F1 press, using the same keyboard's modifiers.
+    // Alt release and typematic repeats must never turn a save into a load.
+    if (down && code == KEY_F1) {
+      if (p.pressed[KEY_LEFTCTRL] || p.pressed[KEY_RIGHTCTRL] ||
+          p.pressed[KEY_LEFTMETA] || p.pressed[KEY_RIGHTMETA] ||
+          p.pressed[KEY_LEFTSHIFT] || p.pressed[KEY_RIGHTSHIFT]) return;
+      const bool capture = p.pressed[KEY_LEFTALT] || p.pressed[KEY_RIGHTALT];
+      if (!menu) slotBegin(capture ? 1 : 2);
+      else if (!browser && !system_menu && !storage_choices && !mapping_alternate_prompt &&
+               !reset_confirm && !recent_clear_confirm && !firmware_error_dialog &&
+               stateSelectable(capture ? SAVE_STATE_CURSOR : LOAD_STATE_CURSOR))
+        slotBegin(capture ? 1 : 2, true);
+      return;
+    }
     if (down && (code == KEY_F12 || code == BTN_MODE ||
                  (p.combo == 3 && oldcombo != 3))) {
       action(4);
@@ -2992,8 +3082,14 @@ class Host {
       navigate(0);
     else if (code == KEY_DOWN || ((p.menujoy & 4) && !(oldmenu & 4)))
       navigate(1);
-    else if (code == KEY_ENTER || (unsigned)code == confirm)
+    else if (code == KEY_ENTER || (unsigned)code == confirm) {
       action(2);
+      // Do not turn a held menu confirmation into a DS button on resume.
+      if (slot_cmd) {
+        p.pressed[code] = false;
+        rebuildButtons(p);
+      }
+    }
     else if (code == KEY_ESC || (unsigned)code == back)
       action(3);
     else if (code == KEY_LEFT || ((p.menujoy & 2) && !(oldmenu & 2)))
@@ -3286,6 +3382,11 @@ public:
     for (unsigned i = 0; i < TOUCH_RANGE_PERCENT.size(); ++i)
       if (stick_contents == "NDS-StickRange-v1\n" + std::to_string(TOUCH_RANGE_PERCENT[i]) + "\n")
         touch_range = i;
+    std::ifstream state_config(fs::path(kit) / "NDS_state.cfg", std::ios::binary);
+    const std::string state_contents((std::istreambuf_iterator<char>(state_config)), {});
+    for (unsigned i=0;i<3;++i)
+      if (state_contents == "NDS-SaveState-v1\n" + std::to_string(i) + "\n")
+        sd_policy = SDPolicy(i);
     std::ifstream touchpad_config(fs::path(kit) / "NDS_touchpad.cfg");
     const std::string touchpad_contents((std::istreambuf_iterator<char>(touchpad_config)), {});
     for (unsigned i = 0; i < nds_touchpad::SENSITIVITY_PERCENT.size(); ++i)
@@ -3313,6 +3414,7 @@ public:
     log(std::string(CORE_VERSION) + " standalone host ready status=" + std::to_string(status));
   }
   ~Host() {
+    closeSlot();
     if (input_watch >= 0) close(input_watch);
     for (auto &p : pads)
       close(p.fd);
@@ -3333,6 +3435,7 @@ public:
     scan(dir);
   }
   void load(const std::string &path) {
+    slot_cache.reset();
     log("loading " + path);
     require(!live_main(), "another MiSTer process started");
     beginLoading(fs::path(path).filename().string());
@@ -3378,6 +3481,13 @@ public:
     if (RomLayout::extended(file_size) && !(firmwareControl().flags & 0x4000))
       throw std::runtime_error("Large ROM requires the matching 464 MiB cartridge-capable FPGA core");
     RomMapping mapping(file_size);
+    // Fingerprint prepared bytes as they arrive in order. A later patch or
+    // out-of-order stream still requires a pass over the final mapping.
+    bool sequential=!reader.framed();
+    XXH64_state_t state_ddr;
+    XXH64_reset(&state_ddr,0);
+    XXH64_state_t state_tail;
+    XXH64_reset(&state_tail,0);
     firmwareControl(1);
     flushFirmware();
     uploadDirectGameAssets();
@@ -3418,9 +3528,13 @@ public:
       updateLoading(9900, 10000);
       log("ROM streamed verification and preparation completed");
     } else {
+    slot_sd::Bytes staging(262144);
     while (off < ddr_transfer_size) {
       const auto chunk = mapping.at(off);
-      off += reader.read(chunk.data, std::min<size_t>(262144, std::min<uint64_t>(chunk.size, ddr_transfer_size - off)), service);
+      const size_t n=reader.read(staging.data(), std::min<size_t>(staging.size(), std::min<uint64_t>(chunk.size, ddr_transfer_size - off)), service);
+      XXH64_update(&state_ddr,staging.data(),n);
+      memcpy(chunk.data,staging.data(),n);
+      off+=n;
       updateLoading(transfer_start + (9800 - transfer_start) * uint64_t(off) / progress_size, 10000);
     }
     if (reader.fullCartridge()) {
@@ -3434,6 +3548,7 @@ public:
         size_t got = 0;
         while (got < count) got += reader.read(tail.data()+got, count-got, service);
         service();
+        XXH64_update(&state_tail,tail.data(),tail.size());
         spi.begin(Spi::FIO, 0x54);
         try {
           for (size_t i=0; i<tail.size(); i+=2)
@@ -3464,6 +3579,7 @@ public:
     if (movie_fast && std::strcmp(movie_fast,"1") == 0) {
       const auto staged = mapping.at(0);
       const bool applied = nds_fmv::apply(static_cast<uint8_t*>(staged.data), staged.size, file_size);
+      if (applied) sequential=false;
       log(applied ? "FMV decoder fast paths applied to qualified staged Castlevania revision" :
                     "FMV decoder fast paths skipped: ROM identity or code differs");
       __sync_synchronize();
@@ -3471,6 +3587,8 @@ public:
     const auto *header = static_cast<const uint8_t *>(mapping.at(0).data);
     const uint32_t game_code = uint32_t(header[12]) | uint32_t(header[13]) << 8 |
                                uint32_t(header[14]) << 16 | uint32_t(header[15]) << 24;
+    slotIdentify(header,file_size,XXH64_digest(&state_tail),path);
+    if(sequential) slot_rom=XXH64_digest(&state_ddr);
     const uint64_t nand_base = (uint64_t(header[0x96]) | uint64_t(header[0x97]) << 8) << 17;
     mapping.reset();
     const uint8_t save_type = nds_save_profile::lookup(game_code);
@@ -3487,6 +3605,7 @@ public:
       require((firmwareControl().flags & 0x2000) != 0, "Cartridge SDRAM upload incomplete; game remains held");
     }
     mount(path, save_type);
+    slotStartCache();
     if (!reader.fullCartridge()) spi.cmd(Spi::FIO, 0x53, {0});
     uploadSaveProfile(game_code);
     firmwareControl(3);
@@ -3504,6 +3623,7 @@ public:
     log("ROM started " + path);
   }
   void run(unsigned seconds) {
+    openSlot();
     uint64_t end = seconds ? ms() + seconds * 1000ull : ~0ull;
     unsigned loops = 0;
     while (running && ms() < end) {
@@ -3528,7 +3648,9 @@ public:
             throw std::runtime_error("Firmware controller error " + std::to_string(state.error));
         } catch (const std::exception &e) { firmwareStorageFailure(e); }
       }
-      boardButtons(spi.buttons());
+      if (slot_cmd) serviceSlot();
+      else boardButtons(spi.buttons());
+      if (slot_on_open) slotFlushOnOpen();
       if (menu && repeat_action >= 0 && ms() >= next_repeat) {
         action(repeat_action);
         next_repeat = ms() + 90;
@@ -3541,9 +3663,14 @@ public:
       std::vector<pollfd> fds;
       for (auto &p : pads)
         fds.push_back({p.fd, POLLIN, 0});
+      const auto si=fds.size();
+      fds.push_back({slot_fd, POLLIN, 0});
       fds.push_back({input_watch, POLLIN, 0});
-      if (poll(fds.data(), fds.size(), 2) > 0 && (fds.back().revents & POLLIN))
-        scanChangedInputs();
+      const bool caching=slot_cache && slotCacheStep();
+      if (poll(fds.data(), fds.size(), caching?0:2) > 0) {
+        if (fds.back().revents & POLLIN) scanChangedInputs();
+        if (fds[si].revents & POLLIN) slotInput();
+      }
     }
     // Neutral input first; service delayed dirty-sector requests before handing
     // off.

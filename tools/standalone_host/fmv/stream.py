@@ -44,6 +44,322 @@ def send_original(output_fd, image, size):
         send(output_fd, block)
 
 
+def field_plan(source, env):
+    """Only the normal release catalog can select this transfer path."""
+    if env.get('NDS_ROM_STREAM_PATCHES') != '1' or env.get('NDS_GUEST_PATCH_IDS') != '@catalog':
+        return None
+    head = source.read(0, 512)
+    game = head[12:15]
+    mib = source.size >> 20
+    if source.size != mib << 20:
+        return None
+    plain = game in (b'ADA', b'APA', b'IRE')
+    if plain:
+        if not ((game == b'IRE' and mib == 512) or
+                (game in (b'ADA', b'APA') and mib in (64, 128))):
+            return None
+        if env.get('NDS_GUEST_PATCH_FALLBACK_FMV') != '1':
+            return None
+        manifest, ids, digest = None, [], ''
+    else:
+        if game not in (b'IPG', b'IPK', b'CPU', b'IRA', b'IRB', b'IRD'):
+            return None
+        from guest_byte_patch import select_environment, center_identity
+        try:
+            manifest, ids, digest, catalog = select_environment(source, env)
+            delivery = manifest.get('delivery')
+            if not catalog or not (
+                    (game in (b'IPG', b'IPK') and mib == 128 and
+                     delivery == 'append-decoded-overlays-v1' and 'johto_models' in manifest) or
+                    (game == b'CPU' and mib == 128 and delivery is None) or
+                    (game in (b'IRA', b'IRB') and mib == 256 and delivery == 'unova_shapes_v1') or
+                    (game == b'IRD' and mib == 512 and center_identity(manifest, ids))):
+                return None
+        except (ValueError, KeyError, TypeError, IndexError, struct.error, OSError):
+            return None
+
+    # Johto appends decoded overlays. Derive the expected size from bounded
+    # table reads. Only use it to look up an already verified cache entry.
+    size = source.size
+    if game in (b'IPG', b'IPK'):
+        table, length = struct.unpack_from('<II', head, 0x50)
+        if not 512 <= table < table + length <= source.size:
+            return None
+        for index in sorted({p['overlay'] for p in manifest['patches']}):
+            if not 0 <= index < length // 32:
+                return None
+            ident, _, n = struct.unpack('<III', source.read(table + 32 * index, 12))
+            if ident != index or not 0 < n <= CHUNK:
+                return None
+            size += (n + 511) & ~511
+    return manifest, ids, digest, size, hashlib.sha256(head).hexdigest()
+
+
+def field_blocks(source, stop, mask=None):
+    # Keep only one read ahead. Most reads return one complete immutable
+    # block, avoiding the extra bytearray copy in the generic range reader.
+    try:
+        os.posix_fadvise(source.fd, 0, stop, os.POSIX_FADV_SEQUENTIAL)
+    except (AttributeError, OSError):
+        pass
+    erased = b"\xff" * CHUNK
+    for at in range(0, stop, CHUNK):
+        n = min(CHUNK, stop - at)
+        if mask is not None and not mask[at // CHUNK]:
+            yield at, erased[:n]
+            continue
+        block = os.pread(source.fd, n, at)
+        if len(block) != n:
+            block = source.read(at, n)
+        yield at, block
+
+
+class FieldSource:
+    """Keep small model reads and the ARM header out of a second CIFS pass."""
+
+    def __init__(self, source, manifest):
+        self.source = source
+        self.size = source.size
+        self.first = bytearray()
+        self.wanted = {}
+        self.pieces = {}
+        if manifest:
+            spec = manifest.get('johto_models') or manifest['patches'][0]
+            # The pinned catalog is bounded and carries offsets, never bytes.
+            for size, _, spans in spec.get('shapes', ()):
+                for header, data in spans:
+                    for at, length in ((header, 16), (data, size)):
+                        if 0 < length <= 8192 and at % CHUNK + length <= CHUNK:
+                            self.wanted.setdefault(at // CHUNK, set()).add((at, length))
+
+    def observe(self, at, block):
+        if at < 2 * 1024**2:
+            self.first.extend(block)
+        for start, size in self.wanted.get(at // CHUNK, ()):
+            self.pieces[start, size] = block[start-at:start-at+size]
+
+    def read(self, at, size):
+        if at >= 0 and size >= 0 and at + size <= len(self.first):
+            return bytes(self.first[at:at+size])
+        data = self.pieces.get((at, size))
+        return data if data is not None else self.source.read(at, size)
+
+    def unchanged(self):
+        self.source.unchanged()
+
+    def sha256(self, progress=lambda n: None):
+        return self.source.sha256(progress)
+
+
+def field_window(records):
+    # CIFS can deliver several MiB in a burst and then block on the next
+    # request. Let a single reader fetch up to 4 MiB ahead while SHA and
+    # host transfers run. Never materialize a cartridge in process memory.
+    from collections import deque
+    from prepared_cache import cache_cpu_worker
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        reader = ThreadPoolExecutor(max_workers=1, initializer=cache_cpu_worker)
+    except (ImportError, OSError, RuntimeError):
+        yield from records
+        return
+    pending = deque()
+    with reader:
+        try:
+            while True:
+                try:
+                    while len(pending) < 16:
+                        pending.append(reader.submit(next, records, None))
+                except (OSError, RuntimeError):
+                    for future in pending:
+                        block = future.result()
+                        if block is not None:
+                            yield block
+                    yield from records
+                    return
+                block = pending.popleft().result()
+                if block is None:
+                    return
+                yield block
+        finally:
+            for future in pending:
+                future.cancel()
+
+
+def field_entry(store, size, count, manifest):
+    """Verify the complete small entry before issuing any transfer commands."""
+    from prepared_cache import _records, log
+    entry = store.entry()
+    if not entry:
+        return None
+    f, meta = entry
+    try:
+        with f:
+            if meta['bytes'] > 1024**2:
+                raise ValueError('oversized field cache')
+            records = []
+            for at, data, _ in _records(f, meta, size, False):
+                if len(records) > 4096:
+                    raise ValueError('too many field records')
+                records.append((at, data))
+        at, data = records[0]
+        mask = data[32:]
+        if at or len(mask) != count or not mask[0] or any(b > 1 for b in mask):
+            raise ValueError('invalid field block map')
+        if bool(manifest) != (len(records) > 1):
+            raise ValueError('unexpected field edits')
+        return mask, data[:32], records[1:]
+    except (ValueError, OSError, IndexError) as error:
+        log('invalid field cache, rebuilding: '+str(error))
+        return None
+
+
+def save_field(store, mask, identity, edits):
+    # A synchronous MiSTer SD mount makes a second copy of the game an
+    # expensive first load. Only persist the verified layout and edits.
+    from prepared_cache import Writer, log
+    writer = None
+    try:
+        store.invalidate()
+        writer = Writer(store, 1024**2, buffer_size=512*1024)
+        writer.append(0, identity+mask)
+        for at, data in edits:
+            writer.append(at, data)
+        writer.commit()
+    except (ValueError, OSError) as error:
+        log('field cache write skipped: '+str(error))
+    finally:
+        if writer:
+            writer.abort()
+
+
+def transfer_field(source, plan, env, emit, work):
+    """Upload each fixed-size image while checking it, under host reset."""
+    from contextlib import closing
+    from guest_byte_patch import assemble as assemble_guest
+    from prepared_cache import DEFAULT_ROOT, Store, _read_ahead, cache_key, loader_identity, log
+    from stream_load import transfer_limit
+    manifest, ids, digest, size, header = plan
+    limit = transfer_limit(size)
+    to_read = min(source.size, limit)
+    count = (to_read + CHUNK - 1) // CHUNK
+    store = None
+    root = env.get('NDS_ROM_CACHE_DIR', str(DEFAULT_ROOT))
+    if root not in ('', 'off') and is_cifs(source):
+        try:
+            key = cache_key(source, ['field-v2', header, size, digest, ids], loader_identity())
+            store = Store(root, key)
+        except (OSError, ValueError) as error:
+            log('field cache unavailable: '+str(error))
+    if not store and (not manifest or size != source.size):
+        return False
+
+    def frame(at, n, op):
+        emit(struct.pack('<Qii', at, n, op))
+
+    def write(at, data):
+        if not 0 < len(data) <= CHUNK or not 0 <= at <= limit-len(data):
+            raise ValueError('Field block outside cartridge memory')
+        frame(at, len(data), 10)
+        emit(data)
+
+    try:
+        entry = field_entry(store, size, count, manifest) if store else None
+        ff = b'\xff' * CHUNK
+        source.unchanged()
+        if not entry:
+            # Check the entire unmapped tail before choosing the protocol.
+            # A non-erased tail needs the original SDRAM-capable reader.
+            for at in range(limit, source.size, CHUNK):
+                if source.read(at, CHUNK) != ff:
+                    return False
+                frame(at + CHUNK - limit, 0, 7)
+                work.update(0, 600, at + CHUNK - limit, source.size-limit)
+            source.unchanged()
+
+        # The host pre-fills with FF and holds the DS in reset until op 8.
+        # The first Johto load must authenticate the appended image before
+        # announcing its size. Fixed-size games can stream in one pass.
+        defer = not entry and size != source.size
+        if not defer:
+            frame(size, 0, 9)
+        view = FieldSource(source, manifest) if manifest and not entry else None
+        start = 600 if not entry and source.size > limit else 0
+        end = 7600 if defer else 9300
+        checksum = hashlib.sha256()
+        identity = bytes(32)
+        mask = entry[0] if entry else bytearray(count)
+        stop = min(to_read, (mask.rfind(b'\x01')+1)*CHUNK) if entry else to_read
+        # Raw games have no SHA or model work to overlap.
+        ahead = field_window if manifest and store else _read_ahead
+        with closing(ahead(field_blocks(source, stop, mask if entry else None))) as blocks:
+            for at, block in blocks:
+                if view:
+                    view.observe(at, block)
+                if manifest:
+                    checksum.update(block)
+                if block != ff:
+                    if not entry:
+                        mask[at // CHUNK] = 1
+                        if manifest:
+                            identity = checksum.digest()
+                    if not defer:
+                        write(at, block)
+                done = at + len(block)
+                frame(done, 0, 7)
+                work.update(start, end, done, stop)
+        source.unchanged()
+        if entry:
+            # Only FF ranges proved on the first load are omitted. Recheck
+            # the entire populated prefix before applying cached edits.
+            if manifest and checksum.digest() != entry[1]:
+                store.invalidate()
+                raise ValueError('Cartridge changed since field preparation')
+            edits = entry[2]
+            log('field hit verified')
+        else:
+            image = VirtualRom(source, source.size).finish()
+            verified = True
+            if manifest:
+                for _ in range(to_read, source.size, CHUNK):
+                    checksum.update(ff)
+                source._sha256 = checksum.hexdigest()
+                image, report = assemble_guest(view, manifest, ids)
+                verified = report['state'] == 'applied_to_virtual_image'
+                report.update(catalog_version=1, manifest_sha256=digest,
+                              selected_identity={k: manifest[k] for k in ('game_code', 'revision', 'header_sha1')})
+                print('GUEST_PATCH_RESULT '+json.dumps(report, sort_keys=True), file=sys.stderr, flush=True)
+            if image.size != size:
+                if defer:
+                    return False
+                raise ValueError('Prepared cartridge size differs')
+            edits = image.patches
+            if store and verified:
+                source.unchanged()
+                save_field(store, mask, identity, edits)
+            if defer:
+                frame(size, 0, 9)
+                at = 0
+                for data in image.blocks(0, limit):
+                    write(at, data)
+                    at += len(data)
+                    work.update(end, 9700, at, limit)
+                if at != limit:
+                    raise ValueError('Short field cartridge')
+        if not defer:
+            for at, data in edits:
+                write(at, data)
+        source.unchanged()
+        frame(size, 0, 7)
+        frame(0, 0, 11)
+        work.update(9700, 9900)
+        frame(limit, 0, 8)
+        return True
+    finally:
+        if store:
+            store.close()
+
+
 def lunar_cache_plan(source, environment):
     if (environment.get('NDS_ROM_STREAM_PATCHES') != '1' or
             environment.get('NDS_ROM_CACHE_DIR') in ('', 'off') or
@@ -323,6 +639,14 @@ def main():
             # accounts for the preparation half of the bar; avoid the old
             # artificial 30% -> 50% step after that check finishes.
             verification_end = 5000
+            plan = field_plan(source, os.environ)
+            if plan is not None:
+                try:
+                    if transfer_field(source, plan, os.environ, lambda data: send(output_fd, data), work):
+                        return 0
+                except Exception as error:
+                    print('GUEST_STREAM_READ_FAILED '+str(error), file=sys.stderr, flush=True)
+                    return 1
             plan = lunar_cache_plan(source, os.environ)
             if plan is not None:
                 # Once transfer begins, an error must close the worker while

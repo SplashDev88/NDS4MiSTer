@@ -140,6 +140,8 @@ entity nds_membus9 is
       -- main RAM (nds_mainram mem9 port)
       mr_ena         : out std_logic := '0';
       mr_rnw         : out std_logic := '1';
+      slot_enable    : in std_logic := '0';
+      mr_slot        : out std_logic_vector(1 downto 0) := "00";
       mr_addr        : out std_logic_vector(21 downto 2) := (others => '0');
       mr_be          : out std_logic_vector(3 downto 0) := (others => '0');
       mr_writedata   : out std_logic_vector(31 downto 0) := (others => '0');
@@ -330,7 +332,7 @@ begin
       resp_rdata    => cresp_rdata,
       mem_ena       => mr_ena,
       mem_rnw       => mr_rnw,
-      mem_addr      => mr_addr,
+      mem_addr      => mr_addr, mem_slot => mr_slot,
       mem_be        => mr_be,
       mem_wdata     => mr_writedata,
       mem_done      => mr_done,
@@ -553,6 +555,12 @@ begin
       elsif (cpu_adr(31 downto 28) = x"0") then
          case cpu_adr(27 downto 24) is
             when x"2" => dec_target <= T_MAIN;
+            -- A private FreeBIOS checkpoint uses the bottom 8 MiB of 0D.
+            -- Leave the standard cartridge map alone outside a request.
+            when x"D" =>
+               if slot_enable = '1' and cpu_adr(23) = '0' then
+                  dec_target <= T_MAIN;
+               end if;
             when x"3" =>
                if (wsh_mapped = '1') then
                   dec_target <= T_WRAMSH; -- unmapped shared WRAM: ARM9 sees open bus
@@ -711,7 +719,7 @@ begin
                      when T_MAIN =>
                         creq_rnw   <= cpu_rnw;
                         creq_code  <= cpu_code;
-                        creq_bufferable <= bus_bufferable_d and not dma_bus and not cpu_code and not native_mainram_uncached;
+                        creq_bufferable <= not cpu_adr(27) and bus_bufferable_d and not dma_bus and not cpu_code and not native_mainram_uncached;
                         -- Associate the lock with this accepted CPU data access,
                         -- not with a later cache fill or maintenance writeback.
                         creq_lock  <= cpu_lock and not cpu_code and
@@ -747,7 +755,7 @@ begin
                         -- Only external main RAM bypasses allocation/posting.
                         -- Keep TCM, IO, permissions and real CP15 maintenance
                         -- unchanged. Direct sessions retain their original policy.
-                        if (dma_bus = '1' or (native_mainram_uncached = '1' and cpu_code = '0')) then
+                        if (cpu_adr(27) = '1' or dma_bus = '1' or (native_mainram_uncached = '1' and cpu_code = '0')) then
                            creq_cacheable <= '0';
                         elsif (cpu_code = '1') then
                            creq_cacheable <= bus_cacheable_i;

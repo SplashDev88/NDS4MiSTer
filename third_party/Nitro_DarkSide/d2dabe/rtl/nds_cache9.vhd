@@ -74,6 +74,7 @@ entity nds_cache9 is
       -- memory side (nds_mainram mem9 port)
       mem_ena       : out std_logic := '0';
       mem_rnw       : out std_logic := '1';
+      mem_slot      : out std_logic_vector(1 downto 0) := "00";
       mem_addr      : out std_logic_vector(21 downto 2) := (others => '0');
       mem_be        : out std_logic_vector(3 downto 0) := (others => '0');
       mem_wdata     : out std_logic_vector(31 downto 0) := (others => '0');
@@ -861,6 +862,7 @@ begin
                   mem_pair  <= '0';
                   mem_lock  <= r_lock;
                   mem_rnw   <= r_rnw;
+                  mem_slot  <= r_addr(27) & (r_addr(27) and r_addr(22));
                   mem_addr  <= r_addr(21 downto 2);
                   mem_be    <= r_be;
                   mem_wdata <= r_wdata;
@@ -893,6 +895,7 @@ begin
                   -- broke the first attempt at this.
                   mem_pair  <= '0';
                   mem_rnw   <= '0';
+                  mem_slot <= "00";
                   mem_addr  <= wb_addrbase & std_logic_vector(beat);
                   mem_be    <= "1111";
                   mem_wdata <= dd_q(wb_way);
@@ -933,6 +936,7 @@ begin
                   else mem_line <= '0'; end if;
                   mem_lock <= '0';
                   mem_rnw  <= '1';
+                  mem_slot <= "00";
                   mem_addr <= r_addr(21 downto 5) & std_logic_vector(beat);
                   mem_be   <= "1111";
                   state    <= FILL_WAIT;

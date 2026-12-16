@@ -14,7 +14,7 @@ module tb_nds_cart_sdram_tail;
     wire [15:0] ram_data;
     reg ram_ready=0;
     reg [63:0] ram_result=0;
-    nds_cart_sdram_tail #(.TAIL_BYTES(256)) dut(.*);
+    nds_cart_sdram_tail #(.TAIL_BYTES(256)) dut(.slot_enable(1'b0),.io_enable(1'b0),.io_strobe(1'b0),.io_din(16'd0),.slot_selected(),.slot_data(),.*);
     reg [15:0] memory[0:127];
     integer delay_left=0,commands=0,reads=0,writes=0,extra_delay=0;
     reg saved_read;

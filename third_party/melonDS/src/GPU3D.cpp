@@ -1105,6 +1105,26 @@ int ClipAgainstPlane(const GPU3D& gpu, Vertex* vertices, int nverts, int clipsta
     return c;
 }
 
+// This is called only after the full-inside test failed. Skip the
+// unchanged prefix of Z, Y, X. Later axes always see the actual
+// intersections produced by earlier ones. Require normalized colors
+// even on shared strip vertices, just like ClipAgainstPlane.
+static inline int FirstMapClipAxis(const Vertex* vertices, int nverts, int clipstart)
+{
+    bool crossY = false;
+    for (int i=0; i<nverts; ++i)
+    {
+        const auto& v = vertices[i];
+        if ((v.Color[0] & v.Color[1] & v.Color[2] & 4095) != 4095) return 2;
+        if (i < clipstart) continue;
+        const auto* p = v.Position;
+        const u32 w = u32(p[3]);
+        if (p[3] < 0 || u32(p[2])+w > 2*w) return 2;
+        crossY |= u32(p[1])+w > 2*w;
+    }
+    return crossY ? 1 : 0;
+}
+
 template<bool attribs>
 int ClipPolygon(GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
 {
@@ -1130,11 +1150,13 @@ int ClipPolygon(GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
             return nverts;
     }
 
-    // Z clipping
-    nverts = ClipAgainstPlane<2, attribs>(gpu, vertices, nverts, clipstart);
-
-    // Y clipping
-    nverts = ClipAgainstPlane<1, attribs>(gpu, vertices, nverts, clipstart);
+    const int first = attribs && gpu.FixedWProjectionEnabled() &&
+                      gpu.NarrowOverlaySpansEnabled()
+        ? FirstMapClipAxis(vertices,nverts,clipstart) : 2;
+    if (first >= 2)
+        nverts = ClipAgainstPlane<2, attribs>(gpu, vertices, nverts, clipstart);
+    if (first >= 1)
+        nverts = ClipAgainstPlane<1, attribs>(gpu, vertices, nverts, clipstart);
 
     // X clipping
     nverts = ClipAgainstPlane<0, attribs>(gpu, vertices, nverts, clipstart);
@@ -1172,20 +1194,45 @@ bool GPU3D::OutsideFixedWViewport(int nverts) const noexcept
     return false;
 }
 
-// The overworld submits long rows of scenery beyond the camera. Reject
-// only a common strict X half-space. Require Z and Y to be inside for
-// every vertex, since clipping those axes first can move an endpoint.
+// A corner of the map can be outside X and also cross a Y plane.
+// With Z wholly inside, an intersection on each of the two Y planes
+// can round X and W by less than one unit each. A strict X margin
+// greater than four therefore survives both clips. Keep borderline
+// or unbounded coordinates on the ordinary clipper.
+static bool OutsideMapCorner(const Vertex* v, bool quad) noexcept
+{
+    const auto* a = v[0].Position;
+    const bool right = a[0] > 0, top = a[1] > 0;
+    bool beyondX = true, beyondY = true;
+    for (int i=0; i<(quad ? 4 : 3); ++i)
+    {
+        const auto* p = v[i].Position;
+        const s32 w = p[3];
+        if (w < 1 || w > 0xffffff || u32(p[2]) + u32(w) > 2u*u32(w) ||
+            u32(p[0]) + 0x1ffffffu > 0x3fffffeu ||
+            u32(p[1]) + 0x1ffffffu > 0x3fffffeu)
+            return false;
+        beyondY &= top ? p[1] > w : p[1] < -w;
+        beyondX &= right ? p[0] > w+4 : p[0] < -w-4;
+        if (!beyondX && !beyondY) return false;
+    }
+    return true;
+}
+
+// Preserve the inexpensive strict X reject when Y and Z are inside.
 static inline bool OutsideMapSide(const Vertex* v, bool quad) noexcept
 {
     const s32 x = v[0].Position[0], w = v[0].Position[3];
-    if (w < 0 || u32(x) + u32(w) <= 2u * u32(w)) return false;
+    if (w < 0) return false;
+    if (u32(x) + u32(w) <= 2u * u32(w))
+        return u32(v[0].Position[1]) + u32(w) > 2u*u32(w) && OutsideMapCorner(v,quad);
     const auto insideZY = [](const Vertex& point) {
         const auto* p = point.Position;
         const u32 d = u32(p[3]);
         return p[3] >= 0 && u32(p[1]) + d <= d*2u && u32(p[2]) + d <= d*2u;
     };
     if (!insideZY(v[0]) || !insideZY(v[1]) || !insideZY(v[2]) ||
-        (quad && !insideZY(v[3]))) return false;
+        (quad && !insideZY(v[3]))) return OutsideMapCorner(v,quad);
     if (x > w)
         return v[1].Position[0] > v[1].Position[3] &&
                v[2].Position[0] > v[2].Position[3] &&

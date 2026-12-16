@@ -162,6 +162,8 @@ entity nds_nitro_console_top is
       rtc_datetime     : out std_logic_vector(55 downto 0);
       rtc_date_written : out std_logic;
       -- keys (active high) — X/Y/lid are NDS additions routed via ARM7 side
+      slot_command     : in std_logic_vector(3 downto 0) := x"0";
+      slot_status      : out std_logic_vector(15 downto 0) := x"0000";
       KeyA             : in  std_logic;
       KeyB             : in  std_logic;
       KeySelect        : in  std_logic;
@@ -794,6 +796,11 @@ architecture arch of nds_nitro_console_top is
    signal pal_addr_lo, oam_addr_lo : integer range 0 to 255;
 
    signal mr9_ena, mr9_rnw, mr9_done : std_logic;
+   signal slot_active : std_logic;
+   signal checkpoint : std_logic_vector(15 downto 0);
+   signal mr9_slot, mr7_slot, mem9_slot : std_logic_vector(1 downto 0);
+   signal slot_bios9 : unsigned(14 downto 2);
+   signal slot_bios7 : unsigned(13 downto 2);
    signal mr9_addr : std_logic_vector(21 downto 2);
    signal mr9_be   : std_logic_vector(3 downto 0);
    signal mr9_writedata, mr9_readdata : std_logic_vector(31 downto 0);
@@ -2032,6 +2039,15 @@ begin
    -- Nintendo BIOS data. It is not a claim of full retail-BIOS equivalence.
    -- Full-size M10K RAM retains the exact one-cycle ROM read contract and can
    -- receive a private BIOS under reset. Host reloads FreeBIOS for direct boot.
+   -- Redirect only the vector fetch on explicit requests. The word at
+   -- 818 is a branch assembled for address 18, uploaded with FreeBIOS.
+   slot_active <= '1' when slot_command /= x"0" else '0';
+   slot_status <= checkpoint;
+   slot_bios9 <= to_unsigned(16#818#/4,13) when slot_active = '1' and
+      checkpoint(7 downto 4) = x"0" and brom_addr = 6 else brom_addr;
+   slot_bios7 <= to_unsigned(16#818#/4,12) when slot_active = '1' and
+      checkpoint(3 downto 0) = x"0" and bios_addr = 6 else bios_addr;
+   mem9_slot <= "00" when ld_busy = '1' or dbg_pk_sel = '1' or dma_mr_sel = '1' else mr9_slot;
    ibios9 : entity work.nds_nitro_bootbios9
    generic map (is_simu => is_simu)
    port map
@@ -2040,7 +2056,7 @@ begin
       -- consumes the registered word on the following clk2x cycle. This keeps
       -- the same one-cycle read contract as the previous registered BIOS RAM.
       clk       => clk2x,
-      brom_addr => brom_addr,
+      brom_addr => slot_bios9,
       brom_data => brom_data,
       reset => reset,
       load_addr => bios9_load_addr, load_data => bios9_load_data,
@@ -2159,7 +2175,7 @@ begin
       pal_readdata => pal_read_data,
       oam_we => i9_oam_we, oam_addr => oam_addr, oam_din => oam_din, oam_be => oam_be,
       oam_readdata => oam_read_data,
-      mr_ena => i9_mr_ena, mr_rnw => mr9_rnw, mr_addr => mr9_addr, mr_be => mr9_be,
+      mr_ena => i9_mr_ena, mr_rnw => mr9_rnw, mr_addr => mr9_addr, mr_slot => mr9_slot, slot_enable => slot_active, mr_be => mr9_be,
       mr_writedata => mr9_writedata, mr_done => i9_mr_done, mr_readdata => mr9_readdata,
       mr_pair => mr9_pair, mr_readdata_hi => mr9_readdata_hi,
       mr_line => mr9_line,
@@ -2384,7 +2400,7 @@ begin
    port map
    (
       clk       => clk1x,
-      bios_addr => bios_addr,
+      bios_addr => slot_bios7,
       bios_data => bios7_data,
       reset => reset,
       load_addr => bios7_load_addr, load_data => bios7_load_data,
@@ -2454,7 +2470,7 @@ begin
       wsh_din => wsh7_din, wsh_dout => wsh7_dout, wsh_done => wsh7_done, wsh_mapped => wsh7_mapped,
       vram_ena => vram7_ena, vram_rnw => vram7_rnw, vram_addr => vram7_addr, vram_be => vram7_be,
       vram_din => vram7_din, vram_dout => vram7_dout, vram_done => vram7_done,
-      mr_ena => mr7_ena, mr_rnw => mr7_rnw, mr_addr => mr7_addr, mr_be => mr7_be,
+      mr_ena => mr7_ena, mr_rnw => mr7_rnw, mr_addr => mr7_addr, mr_slot => mr7_slot, slot_enable => slot_active, mr_be => mr7_be,
       mr_writedata => mr7_writedata, mr_done => mr7_done, mr_readdata => mr7_readdata,
       io_ce_next => '1',
       io_bus => io_bus7, io_wired_out => io_wired_out7, io_wired_done => io_wired_done7
@@ -2802,6 +2818,8 @@ begin
       arm7_priority => exmem_prio7,
       mem9_ena => mem9_ena,
       mem9_lock => mr9_lock and not dma_bus_on and not ld_busy,
+      slot_command => slot_command, slot_status => checkpoint,
+      mem9_slot => mem9_slot, mem7_slot => mr7_slot,
       mem9_rnw => mem9_rnw, mem9_addr => mem9_addr, mem9_be => mem9_be,
       mem9_writedata => mem9_writedata, mem9_done => mem9_done, mem9_readdata => mem9_readdata,
       mem7_ena => mr7_ena,

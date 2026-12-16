@@ -2936,11 +2936,12 @@ private:
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
         u16* finalPassMinX, u16* finalPassMaxX);
-    template<bool EmitFpga>
+    template<bool EmitFpga, bool Grouped = false>
     void RenderPolygonScanlineImpl(
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
-        u16* finalPassMinX, u16* finalPassMaxX);
+        u16* finalPassMinX, u16* finalPassMaxX,
+        std::vector<fpga3d::PackedCommand>* stripRow = nullptr);
     bool DirectRasterOrder = false;
     bool SoftwareScheduleCulled = false;
     u32 BuildScanlinePolygonLists(int npolys, bool omitCoveredTiles = false);
@@ -3019,7 +3020,7 @@ private:
         std::array<u8,128> slots{};
         // Keep one small index per textured polygon. Resolve it only after
         // the final upload layout, including format flags, has been chosen.
-        std::array<u8,1024> use;
+        std::array<u8,MaxRendererPolygons> use;
         std::array<u32,64> address;
         bool resolve(const std::vector<fpga3d::Frame::TextureUse>& uses,
                      const std::map<const u32*,u32>& bindings)
@@ -3034,6 +3035,25 @@ private:
             return true;
         }
         u32 bound(int i) const { return address[use[i]]; }
+
+        // Collect bindings during feature validation. Adjacent polygons
+        // often share a texture. Accumulate their clipped row counts
+        // directly and probe the small table only when the pointer changes.
+        // Slots and the last-use index only live for one submission.
+        bool addRun(std::vector<fpga3d::Frame::TextureUse>& uses, int i,
+                    const u32* pixels, size_t count, unsigned rows)
+        {
+            if (!uses.empty() && uses[lastUse].pixels == pixels)
+            {
+                uses[lastUse].rows += rows;
+                use[i] = lastUse;
+                return true;
+            }
+            if (!add(uses, pixels, count, rows, &lastUse)) return false;
+            use[i] = lastUse;
+            return true;
+        }
+        u8 lastUse=0;
         size_t bytes=0;
         bool add(std::vector<fpga3d::Frame::TextureUse>& uses,
                  const u32* pixels, size_t count, unsigned rows, u8* out=nullptr)
@@ -3063,6 +3083,10 @@ private:
     bool MapEdgesActive=false;
     std::array<u8,192> FieldFilledRows{};
     fpga3d::Frame FpgaFrame;
+    static constexpr int StripHeight = 8;
+    std::array<std::vector<fpga3d::PackedCommand>, StripHeight> StripRows;
+    void EmitPolygonStrip(int first);
+    int EmitInteriorRows(RendererPolygon*, int y, int limit, int first);
     fpga3d::CompactProducer FpgaCompact;
     fpga3d::Admission FpgaAdmission;
     fpga3d::Profile FpgaProfile;

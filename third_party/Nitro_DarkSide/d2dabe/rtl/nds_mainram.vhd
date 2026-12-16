@@ -34,6 +34,10 @@ entity nds_mainram is
       arm7_priority    : in  std_logic;   -- '1': ARM7 wins simultaneous pendings
 
       -- ARM9 port (dword address inside the 4 MB)
+      slot_command     : in std_logic_vector(3 downto 0) := x"0";
+      slot_status      : out std_logic_vector(15 downto 0) := x"0000";
+      mem9_slot        : in std_logic_vector(1 downto 0) := "00";
+      mem7_slot        : in std_logic_vector(1 downto 0) := "00";
       mem9_ena         : in  std_logic;
       mem9_lock        : in  std_logic := '0'; -- SWP read/write pair
       mem9_rnw         : in  std_logic;
@@ -113,6 +117,22 @@ architecture arch of nds_mainram is
    signal lock_pair     : std_logic := '0';
    signal lock_second   : std_logic := '0';
 
+   signal req9_slot, req7_slot : std_logic_vector(1 downto 0) := "00";
+   signal slot9, slot7 : std_logic_vector(3 downto 0) := x"0";
+   signal state_valid : std_logic := '0';
+   signal checkpoint : std_logic_vector(15 downto 0);
+   -- Leave the display, main RAM and large cartridge tail allocations alone.
+   -- Private lower 4 MiB lives at 12 MiB, the upper half at 4 MiB.
+   function bank_addr(a : std_logic_vector(21 downto 2);
+                      bank : std_logic_vector(1 downto 0)) return std_logic_vector is
+      variable b : std_logic_vector(26 downto 0);
+   begin
+      b := std_logic_vector(to_unsigned(Softmap_NDS_MAINRAM_ADDR, 27) + (unsigned(a) & "00"));
+      if bank(1) = '1' then
+         b(26 downto 22) := "000" & not bank(0) & '1';
+      end if;
+      return b;
+   end function;
    signal req9_pending  : std_logic := '0';
    signal req9_pair     : std_logic := '0';
    signal req9_line_left : unsigned(1 downto 0) := (others => '0');
@@ -170,6 +190,36 @@ begin
    req7_addr_timed <= req7_addr(21 downto 3) & hold_req7_addr2(1);
    req9_addr_timed <= req9_addr(21 downto 18) & hold_req9_addr17(1) & req9_addr(16 downto 8) & hold_req9_addr7(1) & req9_addr(6 downto 2);
 
+   -- D7FFFFC. Each CPU owns its nibble. The host must hold the request
+   -- until both finish. Reset clears validity even if external RAM survived.
+   checkpoint <= "101" & state_valid & slot_command & slot9 & slot7;
+   slot_status <= checkpoint;
+   process(clk1x)
+   begin
+      if rising_edge(clk1x) then
+         if reset = '1' then
+            slot7 <= x"0"; slot9 <= x"0"; state_valid <= '0';
+         elsif slot_command = x"0" then
+            slot7 <= x"0"; slot9 <= x"0";
+         else
+            if mem9_ena = '1' and mem9_slot = "11" and mem9_addr = x"FFFFF" and
+               mem9_rnw = '0' and mem9_be = "1111" then
+               slot9 <= mem9_writedata(3 downto 0);
+            end if;
+            if mem7_ena = '1' and mem7_slot = "11" and mem7_addr = x"FFFFF" and
+               mem7_rnw = '0' and mem7_be = "1111" then
+               slot7 <= mem7_writedata(3 downto 0);
+            end if;
+            if slot_command = x"1" then
+               if slot9 = x"A" and slot7 = x"A" then
+                  state_valid <= '1';
+               elsif slot9 = x"2" or slot7 = x"2" then
+                  state_valid <= '0';
+               end if;
+            end if;
+         end if;
+      end if;
+   end process;
    mainram_active <= req9_pending or req9_line_next or req7_pending or lock_pair;
    mainram_busy   <= '1' when (state /= MR_IDLE) else '0';
 
@@ -200,6 +250,7 @@ begin
                req9_lock    <= mem9_lock;
                req9_rnw     <= mem9_rnw;
                req9_addr    <= mem9_addr;
+               req9_slot    <= mem9_slot;
                req9_be      <= mem9_be;
                req9_din     <= mem9_writedata;
                req9_pair    <= mem9_pair and mem9_rnw;   -- reads only
@@ -213,7 +264,11 @@ begin
             elsif (req9_pending = '1' and done9_6x = '1') then
                req9_pending  <= '0';
                mem9_done     <= '1';
-               mem9_readdata <= readdata_6x;
+               if req9_slot = "11" and req9_addr = x"FFFFF" then
+                  mem9_readdata <= x"534C" & checkpoint;
+               else
+                  mem9_readdata <= readdata_6x;
+               end if;
                -- always retired, ignored by a non-pair caller
                mem9_readdata_hi <= readdata_hi_6x;
                if (req9_line_left /= 0) then
@@ -234,12 +289,17 @@ begin
                req7_lock    <= mem7_lock;
                req7_rnw     <= mem7_rnw;
                req7_addr    <= mem7_addr;
+               req7_slot    <= mem7_slot;
                req7_be      <= mem7_be;
                req7_din     <= mem7_writedata;
             elsif (req7_pending = '1' and done7_6x = '1') then
                req7_pending  <= '0';
                mem7_done     <= '1';
-               mem7_readdata <= readdata_6x;
+               if req7_slot = "11" and req7_addr = x"FFFFF" then
+                  mem7_readdata <= x"534C" & checkpoint;
+               else
+                  mem7_readdata <= readdata_6x;
+               end if;
             end if;
 
          end if;
@@ -284,12 +344,12 @@ begin
                   mr_sdram_ena <= '1';
                   if (pick7 = '1') then
                      mr_sdram_rnw <= req7_rnw;
-                     mr_sdram_Adr <= std_logic_vector(to_unsigned(Softmap_NDS_MAINRAM_ADDR, 27) + (unsigned(req7_addr_timed) & "00"));
+                     mr_sdram_Adr <= bank_addr(req7_addr_timed, req7_slot);
                      mr_sdram_Din <= req7_din;
                      mr_sdram_be  <= req7_be;
                   else
                      mr_sdram_rnw <= req9_rnw;
-                     mr_sdram_Adr <= std_logic_vector(to_unsigned(Softmap_NDS_MAINRAM_ADDR, 27) + (unsigned(req9_addr_timed) & "00"));
+                     mr_sdram_Adr <= bank_addr(req9_addr_timed, req9_slot);
                      mr_sdram_Din <= req9_din_timed;
                      mr_sdram_be  <= req9_be;
                   end if;
@@ -310,12 +370,12 @@ begin
                   mr_sdram_ena <= '1';
                   if (serving7 = '1') then
                      mr_sdram_rnw <= req7_rnw;
-                     mr_sdram_Adr <= std_logic_vector(to_unsigned(Softmap_NDS_MAINRAM_ADDR, 27) + (unsigned(req7_addr_timed) & "00"));
+                     mr_sdram_Adr <= bank_addr(req7_addr_timed, req7_slot);
                      mr_sdram_Din <= req7_din;
                      mr_sdram_be  <= req7_be;
                   else
                      mr_sdram_rnw <= req9_rnw;
-                     mr_sdram_Adr <= std_logic_vector(to_unsigned(Softmap_NDS_MAINRAM_ADDR, 27) + (unsigned(req9_addr_timed) & "00"));
+                     mr_sdram_Adr <= bank_addr(req9_addr_timed, req9_slot);
                      mr_sdram_Din <= req9_din_timed;
                      mr_sdram_be  <= req9_be;
                   end if;

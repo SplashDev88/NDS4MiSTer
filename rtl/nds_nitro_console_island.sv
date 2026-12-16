@@ -189,8 +189,10 @@ wire [3:0] host_save_type;
 wire [55:0] rtc_datetime;
 wire rtc_date_written, rtc_io_override, lifecycle_io_override;
 wire [15:0] rtc_io_dout, lifecycle_io_dout;
-assign firmware_io_override = rtc_io_override | lifecycle_io_override;
-assign firmware_io_dout = rtc_io_override ? rtc_io_dout : lifecycle_io_dout;
+wire slot_io;
+wire [15:0] slot_io_data;
+assign firmware_io_override = slot_io | rtc_io_override | lifecycle_io_override;
+assign firmware_io_dout = slot_io ? slot_io_data : rtc_io_override ? rtc_io_dout : lifecycle_io_dout;
 nds_rtc_host_bridge rtc_host_bridge (
     .clk(ddr_clk), .rtc_clk(clk1x), .rtc_datetime, .rtc_date_written,
     .io_enable(firmware_io_enable), .io_strobe(firmware_io_strobe),
@@ -200,6 +202,12 @@ nds_rtc_host_bridge rtc_host_bridge (
 always_ff @(posedge clk1x) host_save_ready_sync <= {host_save_ready_sync[1:0],host_save_ready};
 // The bundled code/type are immutable from profile commit until the next ROM
 // download, with CPUs held through both edges and a three-clock valid delay.
+wire [15:0] slot_state;
+(* async_reg="true" *) logic [15:0] slot_meta=0,slot_sync=0;
+always_ff @(posedge ddr_clk) begin
+    slot_meta<=slot_state;
+    slot_sync<=slot_meta;
+end
 nds_firmware_control #(
     .CART_464(1), .CART_SDRAM(1),
 `ifdef NDS_ARM_AREA
@@ -208,6 +216,7 @@ nds_firmware_control #(
     .HOST_SAVE_PROFILE(0)
 `endif
 ) firmware_control (
+    .slot_status(slot_sync),
     .clk(ddr_clk),.clk7(clk1x),.clk9(clk2x),.reset(media_reset),
     .cart_download(cart_download_raw),.cart_profile_ready(host_save_ready),
     .cart_extra_ready(cart_tail_loaded),
@@ -918,6 +927,10 @@ wire [15:0] tail_ram_data;
 wire tail_ram_req, tail_ram_rnw, tail_ram_ready;
 wire [63:0] tail_ram_result;
 nds_cart_sdram_tail cartridge_tail (
+    .slot_enable(!firmware_native && !ioctl_download && !media_reset &&
+        (slot_sync==16'ha000 || slot_sync==16'hb000)),
+    .io_enable(firmware_io_enable),.io_strobe(firmware_io_strobe),.io_din(firmware_io_din),
+    .slot_selected(slot_io),.slot_data(slot_io_data),
     .clk(ddr_clk), .mem_clk(clk_mem), .reset(~island_locked),
     .cart_download(cart_download_raw),
     .full_download(cart_download_raw && ioctl_index[5:0]==6'h03 && (&ioctl_index[11:8])),
@@ -2278,6 +2291,7 @@ nds_nitro_console_wrap #(
     .profile_fw_checksums(firmware_profile_checksums),
     .rtc_seed(host_rtc[55:0]),.rtc_seed_toggle(host_rtc[64]),
     .rtc_datetime(rtc_datetime),.rtc_date_written(rtc_date_written),
+    .slot_command(firmware_native ? 4'd0 : joystick_sync[19:16]),.slot_status(slot_state),
     .KeyA(joystick_sync[4]),.KeyB(joystick_sync[5]),
     .KeySelect(joystick_sync[10]),.KeyStart(joystick_sync[11]),
     .KeyRight(joystick_sync[0]),.KeyLeft(joystick_sync[1]),
