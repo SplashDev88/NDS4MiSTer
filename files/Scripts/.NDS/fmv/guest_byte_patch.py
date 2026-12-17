@@ -110,6 +110,24 @@ def append_decoded_overlays(source, header, manifest, requested, report):
         report['overlays'].append(dict(id=overlay_id, file_id=info[6], ram=info[1], bytes=len(output),
             cartridge_offset=first, original_sha256=hashlib.sha256(loaded['decoded']).hexdigest(),
             output_sha256=hashlib.sha256(output).hexdigest(), delivery='appended decoded overlay; normal file loading'))
+    # Optional display lists use verified padding below the existing appended overlays.
+    # Skip them on partial patch selection and on every other cartridge.
+    if 'johto_models' in manifest and requested == set(manifest['johto_models']['patch_ids']):
+        # The requested patches and full image digest are already verified.
+        # Check the header again before processing the per-release offsets.
+        code = header[12:16].decode('ascii')
+        revision = header[30]
+        require(code == manifest['game_code'] and revision == manifest['revision'] and
+                code[:3] in ('IPG','IPK') and
+                ((revision == 0 and code[3] in 'DEFIJKS') or
+                 (revision == 10 and code[3] == 'E')), 'Unknown Johto model cartridge')
+        spec = manifest['johto_models']
+        table, edits = make_field_table(source, spec, True)
+        require(hashlib.sha256(table).hexdigest() == spec['table_sha256'], 'Johto model table mismatch')
+        image.add(0x07f00000, table)
+        for address, replacement in edits:
+            image.add(address, replacement)
+        report['johto_lists'] = len(spec['shapes'])
     image.finish()
     # Verify the stream retains all original ARM9/ARM7 bytes, including their
     # stored compression format. Metadata collisions must fail atomically.
@@ -496,6 +514,125 @@ def extend_itcm(source, header, raw, recipe):
     return image.finish()
 
 
+# A translated release can move the model archives. Never share raw addresses
+# between editions. Each pinned entry supplies its own table and placements.
+CENTER_REVISIONS = {'IRDD': 0, 'IRDF': 0, 'IRDI': 0, 'IRDJ': 1, 'IRDK': 0, 'IRDO': 0, 'IRDS': 0}
+OUTDOOR_REVISIONS = {prefix + k[-1]: rev for prefix in ('IRD', 'IRE')
+                     for k, rev in CENTER_REVISIONS.items()}
+OUTDOOR_IDS = frozenset(code.lower() + '-outdoor-v1' for code in OUTDOOR_REVISIONS)
+UNOVA_CODES = frozenset(prefix + region for prefix in ('IRA', 'IRB') for region in 'DFIJKOS')
+
+
+def center_identity(manifest, ids):
+    game = manifest.get('game_code')
+    if manifest.get('delivery') == 'aspertia_outdoor_v1':
+        return (game in OUTDOOR_REVISIONS and manifest['revision'] == OUTDOOR_REVISIONS[game] and
+                set(ids) == {game.lower() + '-outdoor-v1'})
+    return (game in CENTER_REVISIONS and manifest['revision'] == CENTER_REVISIONS[game] and
+            set(ids) == {game.lower() + '-center-v1'} and manifest.get('delivery') == 'aspertia_shapes_v1')
+
+
+def center_table_address(spec):
+    # Keep the English cartridge layout. Some other editions have live files
+    # at 288 MiB. Use a verified empty range inside the 464 MiB aperture.
+    return 0x12000000 if spec['id'] in ('irdo-center-v1', 'ireo-outdoor-v1', 'irdo-outdoor-v1') else 0x18000000
+
+
+def make_field_table(source, spec, johto=False, center=False):
+    # Build packed replay records only from this user's verified virtual cartridge.
+    # Shape offsets and sizes are the only model information in the catalog.
+    records = []
+    edits = []
+    rows = spec['shapes']
+    outdoor = center and spec.get('id') in OUTDOOR_IDS
+    if outdoor:
+        # One entry per distinct static shape. Locations, payloads and the
+        # packed table are independently checked before publishing any edits.
+        require(not johto and 1 <= len(rows) <= 192 and source.size == 512*1024*1024,
+                'Unexpected outdoor model set')
+        used = struct.unpack('<I', source.read(0x80, 4))[0]
+        require(used == spec['used_size'] and 0x00400000 < used <= center_table_address(spec),
+                'Outdoor cartridge layout')
+        lo, hi, limit, count = 0x00400000, used, 12288, spec['edit_count']
+        require(0 < count <= 4096, 'Too many model edits')
+    elif center:
+        require(not johto and len(rows) == 27 and source.size == 512*1024*1024, 'Unexpected Center model set')
+        used = struct.unpack('<I', source.read(0x80, 4))[0]
+        require(used == spec.get('used_size', 0x117dd400) and 0x00400000 < used <= center_table_address(spec),
+                'Center cartridge layout')
+        lo, hi, limit, count = 0x00400000, used, 8192, 54
+    elif johto:
+        require(len(rows) == 41 and source.size == 128*1024*1024, 'Unexpected Johto model set')
+        lo, hi, limit, count = 0x00e60000, 0x07000000, 8000, 162
+    else:
+        require(len(rows) == 97 and source.size == 256*1024*1024, 'Unexpected model set')
+        lo, hi, limit, count = 0x04000000, 0x0c400000, 4608, 884
+    for index, (size, digest, spans) in enumerate(rows):
+        require(256 <= size <= limit and not size % 4 and 0 < len(spans) <= 160, 'Shape length')
+        original = source.read(spans[0][1], size)
+        require(hashlib.sha256(original).hexdigest() == digest, 'Unknown shape data')
+        for shape, addr in spans:
+            require(lo <= shape < addr and addr + size < hi and (shape | addr) & 3 == 0, 'Invalid model area')
+            info = source.read(shape, 16)
+            require(struct.unpack_from('<HH', info) == (0, 16) and
+                    struct.unpack_from('<II', info, 8) == (addr-shape, size) and
+                    source.read(addr, size) == original, 'Different shape descriptor or stream')
+            edits.append((shape+12, struct.pack('<I', 8)))
+            edits.append((addr, struct.pack('<II', 0x20, 0xd549a500 | index)))
+        words = struct.unpack('<%dI' % (size//4), original)
+        i = 0
+        flat = []
+        inside = False
+        while i < len(words):
+            group = words[i]
+            i += 1
+            if not group:
+                flat.append((0,0))
+            for code in group.to_bytes(4, 'little'):
+                if not code:
+                    continue
+                require(code in (0x40,0x41) or 0x21 <= code <= 0x28 or
+                        (center and code == 0x20 and i < len(words) and words[i] <= 0x7fff), 'Unexpected state command')
+                if code == 0x40:
+                    require(not inside and i < len(words) and words[i] <= 3, 'Bad primitive')
+                    inside = True
+                require(inside, 'Not in primitive')
+                if code == 0x41:
+                    flat.append((code,0))
+                    inside = False
+                else:
+                    for unused in range(2 if code == 0x23 else 1):
+                        require(i < len(words), 'Incomplete vertex')
+                        flat.append((code, words[i]))
+                        i += 1
+        require(not inside and 0 < len(flat) <= (2560 if outdoor else 1400), 'Bad primitive boundary')
+        data = bytearray()
+        j = 0
+        while j+3 <= len(flat):
+            (a,x),(b,y),(c,z) = flat[j:j+3]
+            data.extend(struct.pack('<4I', 9 | (a<<8) | (b<<16) | (c<<24), x,y,z))
+            j += 3
+        for tag, arg in flat[j:]:
+            data.extend(struct.pack('<4I', 1 | (tag<<8), 0, arg, 0))
+        records.append(struct.pack('<I', len(data)//16) + data)
+    payload = b''.join(records)
+    table = struct.pack('<4I', 0x314c4755, len(rows), len(payload), zlib.crc32(payload)) + payload
+    base = center_table_address(spec) if center else 0x07f00000 if johto else 0x0d000000
+    require(len(table) <= (320 if outdoor else 128)*1024 and len(edits)==count and
+            source.read(base,len(table)) == b'\xff'*len(table), 'Missing cartridge padding')
+    return table, edits
+
+
+def field_image(source, spec, center=False):
+    table, edits = make_field_table(source, spec, center=center)
+    require(hashlib.sha256(table).hexdigest() == spec['table_sha256'], 'Different table')
+    image = VirtualRom(source, source.size)
+    image.add(center_table_address(spec) if center else 0x0d000000, table)
+    for address, replacement in edits:
+        image.add(address, replacement)
+    return image.finish()
+
+
 def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
     requested = set(patch_ids)
     report = {'state': 'unchanged', 'requested': sorted(requested), 'applied': [], 'reason': None}
@@ -521,6 +658,22 @@ def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
         registry = {'version': 1, 'profiles': [{'game_code': manifest['game_code'],
                     'revision': manifest['revision'], 'arm9_crc32': manifest['arm9_crc32']}]}
         require(select_profile(registry, header, raw) is not None, 'Game/revision/ARM9 profile differs')
+        if manifest.get('delivery') in ('aspertia_shapes_v1', 'aspertia_outdoor_v1'):
+            specs = manifest['patches']
+            require(len(specs) == 1 and requested == {specs[0]['id']} and
+                    center_identity(manifest, requested), 'Center identity')
+            image = field_image(source, specs[0], center=True)
+            report.update(state='applied_to_virtual_image',
+                          applied=[dict(id=specs[0]['id'], shapes=len(specs[0]['shapes']))])
+            return image, report
+        if manifest.get('delivery') == 'unova_shapes_v1':
+            specs = manifest['patches']
+            require(len(specs) == 1 and requested == {specs[0]['id']} and
+                    manifest['game_code'] in UNOVA_CODES and manifest['revision'] == 0 and
+                    requested == {manifest['game_code'].lower() + '-field-lists-v1'}, 'Field identity')
+            image = field_image(source, specs[0])
+            report.update(state='applied_to_virtual_image', applied=[dict(id=specs[0]['id'], shapes=97)])
+            return image, report
         if manifest.get('delivery') == 'native_movie_color':
             # Relocating ARM9 for the converter must carry the qualified gameplay
             # edits into that same image. The original movie streams stay intact.
@@ -731,7 +884,7 @@ def catalog_selection(source, catalog):
     require(type(catalog.get('catalog_version')) is int and catalog['catalog_version'] == 1 and
             set(catalog) == {'catalog_version', 'entries'}, 'Unknown guest catalog schema')
     entries = catalog['entries']
-    require(isinstance(entries, list) and 1 <= len(entries) <= 64, 'Invalid guest catalog entries')
+    require(isinstance(entries, list) and 1 <= len(entries) <= 80, 'Invalid guest catalog entries')
     seen = set(); matches = []
     header = source.read(0, 512)
     identity = (header[12:16].decode('ascii', errors='replace'), header[30],
