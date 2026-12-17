@@ -1,32 +1,23 @@
 # NDS4MiSTer v1.1.1
 
-## Performance improvements
-
-* New Super Mario Bros. — smoother movement in the World 1 castle and on the World 2 map.
-* Improved 3D openings and title animations in Pokémon HeartGold, SoulSilver, Black, White, Black 2 and White 2.
-* Improved CIFS loading for the nine Pokémon games below. A small SD card cache lets repeat loads skip unused parts of the ROM.
-
-Pokémon results show rounded visible FPS on matching walks in earlier and later development builds.
-
-* Pokémon Diamond — 24 → 30 FPS
-* Pokémon Pearl — 24 → 30 FPS
-* Pokémon Platinum — 24 → 29 FPS
-* Pokémon HeartGold — 20 → 30 FPS
-* Pokémon SoulSilver — 20 → 30 FPS
-* Pokémon Black — 19 → 30 FPS
-* Pokémon White — 18 → 29 FPS
-* Pokémon Black 2 — 21 → 30 FPS
-* Pokémon White 2 — 10 → 29 FPS
-
 ## New features
+* Experimental save states. After loading a ROM, open the menu and choose Save state (Alt-F1) or Load state (F1).
 
-* Experimental save states. After loading a ROM, use **Save state (Alt-F1)** and **Load state (F1)** in the NDS menu.
-* **Save to SDCard** lets you keep the state in memory only (**Off**), write it when you next open the menu (**On Open OSD**), or write it **Immediately**.
+## Performance improvements
+* Improved speed in New Super Mario Bros.
+* Pokémon Diamond, Pearl, Platinum, HeartGold, and SoulSilver now run at native speed.
+* Pokémon Black, White, Black 2, and White 2 now run at near-native speed, with minor slowdown during 3D intros.
+* Modest speed improvements in Mario Kart DS.
+* Improved CIFS loading.
 
-Keep using in-game saves. After upgrading, start from your in-game save and create a new state.
+## Bug fixes
+* Fixed a graphical glitch during the first battle in Pokémon Black and White.
 
 ## Install
 
-1. Exit NDS with **System → Reboot**. Back up `saves/NDS` and `Scripts/.NDS`.
-2. Extract the full standalone ZIP to the root of your SD card, including hidden files. Merge folders and replace package files.
-3. Run **Scripts → NDS**.
+If you’re upgrading, exit NDS with **System → Reboot** and back up `saves/NDS` and `Scripts/.NDS`.
+
+* **Update All** — Run **Scripts → update_all.sh** and press **Up** during the countdown. Enable **Other Cores → Hybrid Cores → NDS4MiSTer**, then choose **Save and Run**.
+* **Manual install** — Extract the full standalone ZIP to the root of your SD card, including hidden files. Merge folders and replace package files.
+
+If Update All updated MiSTer or Linux, reboot first. Launch **Scripts → NDS**.

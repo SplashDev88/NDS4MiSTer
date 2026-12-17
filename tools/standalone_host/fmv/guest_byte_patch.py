@@ -517,11 +517,17 @@ def extend_itcm(source, header, raw, recipe):
 # A translated release can move the model archives. Never share raw addresses
 # between editions. Each pinned entry supplies its own table and placements.
 CENTER_REVISIONS = {'IRDD': 0, 'IRDF': 0, 'IRDI': 0, 'IRDJ': 1, 'IRDK': 0, 'IRDO': 0, 'IRDS': 0}
+OUTDOOR_REVISIONS = {prefix + k[-1]: rev for prefix in ('IRD', 'IRE')
+                     for k, rev in CENTER_REVISIONS.items()}
+OUTDOOR_IDS = frozenset(code.lower() + '-outdoor-v1' for code in OUTDOOR_REVISIONS)
 UNOVA_CODES = frozenset(prefix + region for prefix in ('IRA', 'IRB') for region in 'DFIJKOS')
 
 
 def center_identity(manifest, ids):
     game = manifest.get('game_code')
+    if manifest.get('delivery') == 'aspertia_outdoor_v1':
+        return (game in OUTDOOR_REVISIONS and manifest['revision'] == OUTDOOR_REVISIONS[game] and
+                set(ids) == {game.lower() + '-outdoor-v1'})
     return (game in CENTER_REVISIONS and manifest['revision'] == CENTER_REVISIONS[game] and
             set(ids) == {game.lower() + '-center-v1'} and manifest.get('delivery') == 'aspertia_shapes_v1')
 
@@ -529,7 +535,7 @@ def center_identity(manifest, ids):
 def center_table_address(spec):
     # Keep the English cartridge layout. Some other editions have live files
     # at 288 MiB. Use a verified empty range inside the 464 MiB aperture.
-    return 0x12000000 if spec['id'] == 'irdo-center-v1' else 0x18000000
+    return 0x12000000 if spec['id'] in ('irdo-center-v1', 'ireo-outdoor-v1', 'irdo-outdoor-v1') else 0x18000000
 
 
 def make_field_table(source, spec, johto=False, center=False):
@@ -538,7 +544,18 @@ def make_field_table(source, spec, johto=False, center=False):
     records = []
     edits = []
     rows = spec['shapes']
-    if center:
+    outdoor = center and spec.get('id') in OUTDOOR_IDS
+    if outdoor:
+        # One entry per distinct static shape. Locations, payloads and the
+        # packed table are independently checked before publishing any edits.
+        require(not johto and 1 <= len(rows) <= 192 and source.size == 512*1024*1024,
+                'Unexpected outdoor model set')
+        used = struct.unpack('<I', source.read(0x80, 4))[0]
+        require(used == spec['used_size'] and 0x00400000 < used <= center_table_address(spec),
+                'Outdoor cartridge layout')
+        lo, hi, limit, count = 0x00400000, used, 12288, spec['edit_count']
+        require(0 < count <= 4096, 'Too many model edits')
+    elif center:
         require(not johto and len(rows) == 27 and source.size == 512*1024*1024, 'Unexpected Center model set')
         used = struct.unpack('<I', source.read(0x80, 4))[0]
         require(used == spec.get('used_size', 0x117dd400) and 0x00400000 < used <= center_table_address(spec),
@@ -588,7 +605,7 @@ def make_field_table(source, spec, johto=False, center=False):
                         require(i < len(words), 'Incomplete vertex')
                         flat.append((code, words[i]))
                         i += 1
-        require(not inside and 0 < len(flat) <= 1400, 'Bad primitive boundary')
+        require(not inside and 0 < len(flat) <= (2560 if outdoor else 1400), 'Bad primitive boundary')
         data = bytearray()
         j = 0
         while j+3 <= len(flat):
@@ -601,7 +618,7 @@ def make_field_table(source, spec, johto=False, center=False):
     payload = b''.join(records)
     table = struct.pack('<4I', 0x314c4755, len(rows), len(payload), zlib.crc32(payload)) + payload
     base = center_table_address(spec) if center else 0x07f00000 if johto else 0x0d000000
-    require(len(table) <= 128*1024 and len(edits)==count and
+    require(len(table) <= (320 if outdoor else 128)*1024 and len(edits)==count and
             source.read(base,len(table)) == b'\xff'*len(table), 'Missing cartridge padding')
     return table, edits
 
@@ -641,7 +658,7 @@ def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
         registry = {'version': 1, 'profiles': [{'game_code': manifest['game_code'],
                     'revision': manifest['revision'], 'arm9_crc32': manifest['arm9_crc32']}]}
         require(select_profile(registry, header, raw) is not None, 'Game/revision/ARM9 profile differs')
-        if manifest.get('delivery') == 'aspertia_shapes_v1':
+        if manifest.get('delivery') in ('aspertia_shapes_v1', 'aspertia_outdoor_v1'):
             specs = manifest['patches']
             require(len(specs) == 1 and requested == {specs[0]['id']} and
                     center_identity(manifest, requested), 'Center identity')
@@ -867,7 +884,7 @@ def catalog_selection(source, catalog):
     require(type(catalog.get('catalog_version')) is int and catalog['catalog_version'] == 1 and
             set(catalog) == {'catalog_version', 'entries'}, 'Unknown guest catalog schema')
     entries = catalog['entries']
-    require(isinstance(entries, list) and 1 <= len(entries) <= 64, 'Invalid guest catalog entries')
+    require(isinstance(entries, list) and 1 <= len(entries) <= 80, 'Invalid guest catalog entries')
     seen = set(); matches = []
     header = source.read(0, 512)
     identity = (header[12:16].decode('ascii', errors='replace'), header[30],

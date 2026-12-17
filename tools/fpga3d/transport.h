@@ -247,6 +247,24 @@ struct Frame {
   }
   return true;
  }
+ enum class PaletteResult { Exact, TooManyColors, BadAlpha };
+ // indices must hold count/4 zeroed words. Commit only a complete palette.
+ static PaletteResult encodePalette(const uint32_t* pixels,size_t count,
+                                    std::array<uint32_t,256>& palette,uint32_t* indices) {
+   std::array<uint16_t,1024> slots{};
+   unsigned colors=0;
+   for(size_t i=0;i<count;i++){
+    const uint32_t color=pixels[i];if((color>>24)>31)return PaletteResult::BadAlpha;
+    unsigned slot=(color*2654435761u)>>22;
+    while(slots[slot] && palette[slots[slot]-1]!=color)slot=(slot+1)&1023;
+    if(!slots[slot]){
+     if(colors==256)return PaletteResult::TooManyColors;
+     palette[colors]=color;slots[slot]=++colors;
+    }
+    indices[i/4]|=uint32_t(slots[slot]-1)<<(8*(i%4));
+   }
+   return PaletteResult::Exact;
+ }
  bool addTexture(const uint32_t* pixels,size_t count){
   const auto reject=[&](Outcome why){failure=why;return false;};
   if(active)return reject(Outcome::TextureState);
@@ -272,20 +290,10 @@ struct Frame {
     cached->second.used=++indexedCacheSerial;++indexedCacheHits;return true;
    }
    std::array<uint32_t,256> palette{};
-   std::array<uint16_t,1024> slots{};
    std::vector<uint32_t> indices(count/4,0);
-   unsigned colors=0;bool indexed=true;
-   for(size_t i=0;i<count;i++){
-    const uint32_t color=pixels[i];if((color>>24)>31)return reject(Outcome::TextureAlpha);
-    unsigned slot=(color*2654435761u)>>22;
-    while(slots[slot] && palette[slots[slot]-1]!=color)slot=(slot+1)&1023;
-    if(!slots[slot]){
-     if(colors==256){indexed=false;break;}
-     palette[colors]=color;slots[slot]=++colors;
-    }
-    indices[i/4]|=uint32_t(slots[slot]-1)<<(8*(i%4));
-   }
-   if(indexed){
+   const auto result=encodePalette(pixels,count,palette,indices.data());
+   if(result==PaletteResult::BadAlpha)return reject(Outcome::TextureAlpha);
+   if(result==PaletteResult::Exact){
     const size_t aligned=(textures.size()+15)&~size_t(15);
     if(aligned+palette.size()+indices.size()>TextureBytes/4)return reject(Outcome::TextureCapacity);
     textures.resize(aligned,0);
@@ -325,6 +333,74 @@ struct Frame {
   textureOffsets[pixels]=Textures+textures.size()*4;
   textures.insert(textures.end(),pixels,pixels+count);return true;
  }
+ // Spread frequently used material data across the direct-mapped 16 KiB
+ // texture cache. Physical pages share the same 32 cache columns. Palette
+ // headers need storage, but fetch from a separate cache. Plan first so
+ // fragmented or oversized sets always keep their original bindings.
+ void spreadModelTextures(const std::vector<TextureUse>& uses,size_t budget){
+  if(active || !valid || uses.size()<12 || uses.size()>64 ||
+     uses.size()!=textureOffsets.size() || textures.size()<=8192 ||
+     textures.size()>32768 || textures.size()*4>budget)return;
+  struct Item {uint32_t* binding;uint32_t rows,words,width,dest;};
+  Item items[64];
+  unsigned count=0,total=0;
+  for(const auto& u:uses){
+   auto it=textureOffsets.find(u.pixels);
+   if(it==textureOffsets.end() || !u.count || (u.count&63u) ||
+      u.count>16384 || u.rows>0xffffu)return;
+   const uint32_t old=it->second,fmt=old&3u;
+   if(fmt==3 || old<Textures || (old&60u))return;
+   const uint32_t words=fmt==1 ? 256+u.count/4 : fmt==2 ? u.count/2 : u.count;
+   const size_t first=((old&~3u)-Textures)/4;
+   if(words>4096 || first>textures.size() || words>textures.size()-first)return;
+   const unsigned width=(words+127)/128;
+   items[count++]={&it->second,uint32_t(u.rows ? u.rows : 1),words,width,0};
+   total+=width;
+  }
+  const unsigned pages=(total+31)/32;
+  if(pages>8)return;
+  std::sort(items,items+count,[](const Item& a,const Item& b){
+   return a.rows!=b.rows?a.rows>b.rows:*a.binding<*b.binding;
+  });
+  uint32_t used[8]{},heat[32]{};
+  unsigned end=0;
+  for(unsigned i=0;i<count;i++){
+   auto& b=items[i];
+   if(i && b.binding==items[i-1].binding)return;
+   const unsigned skip=(*b.binding&1u)?2:0,w=b.width;
+   const uint32_t mask=0xffffffffu>>(32-w);
+   uint32_t cost=0,best=~0u;
+   unsigned page=0,start=0;
+   for(unsigned j=skip;j<w;j++)cost+=heat[j];
+   for(unsigned x=0;;x++){
+    if(cost<best){
+     for(unsigned p=0;p<pages;p++)if(!(used[p]&(mask<<x))){
+      best=cost;page=p;start=x;break;
+     }
+    }
+    if(!best || x+w==32)break;
+    cost=cost-heat[x+skip]+heat[x+w];
+   }
+   if(best==~0u)return;
+   used[page]|=mask<<start;
+   for(unsigned j=start+skip;j<start+w;j++)heat[j]+=b.rows;
+   b.dest=(page*32+start)*128;
+   end=std::max(end,b.dest+b.words);
+  }
+  if(end*4>budget || segmentedCapacity(Textures+end*4) <
+     segmentedCapacity(Textures+uint32_t(textures.size()*4)))return;
+  std::vector<uint32_t> packed(end,0);
+  for(unsigned i=0;i<count;i++){
+   const auto& b=items[i];
+   const uint32_t old=*b.binding;
+   std::memcpy(packed.data()+b.dest,textures.data()+((old&~3u)-Textures)/4,b.words*4);
+  }
+  for(unsigned i=0;i<count;i++){
+   const auto& b=items[i];
+   *b.binding=(Textures+b.dest*4)|(*b.binding&3u);
+  }
+  textures.swap(packed);
+ }
  // Spend spare texture space on the bindings used by the most scanlines per
  // extra byte. Raw bindings avoid the single FPGA palette cache's reloads.
  // Rebuild before starting the producer; cached spans subsequently rebind to
@@ -351,10 +427,42 @@ struct Frame {
    return left!=right?left>right:a.old<b.old;
   });
   size_t bytes=textures.size()*4;bool changed=false;
+  // The original Unova games repeatedly sample small outdoor materials.
+  // Keep their lossless byte indices if the whole eligible set fits the
+  // eight palette banks. Larger sets keep the usual promotion policy.
+  const size_t paletteFloor = modelPalettes && unovaIndexedTextures &&
+      std::count_if(bindings.begin(), bindings.end(),
+          [](const Binding& b){return !b.raw;}) <= 8 ? 2048u : 8192u;
   const bool retainLarge=modelPalettes && std::count_if(bindings.begin(),bindings.end(),
-    [](const Binding& b){return !b.raw && b.use.count>=8192;})<=8;
-  for(auto& b:bindings)if(!b.raw && !(retainLarge && b.use.count>=8192) &&
+    [paletteFloor](const Binding& b){return !b.raw && b.use.count>=paletteFloor;})<=8;
+  for(auto& b:bindings)if(!b.raw && !(retainLarge && b.use.count>=paletteFloor) &&
                           b.extra<=budget-bytes){b.raw=true;bytes+=b.extra;changed=true;}
+  // A 1024-texel material fits a palette and all its byte indices in
+  // the same 2 KiB occupied by RGB555. Use leftover banks for the most
+  // frequently drawn materials without moving any other binding.
+  if(!changed && paletteFloor==2048u){
+   unsigned available=8;
+   for(const auto& b:bindings)if(!b.raw)--available;
+   if(!available){spreadModelTextures(uses,budget);return;}
+   bindings.erase(std::remove_if(bindings.begin(),bindings.end(),[](const Binding& b){
+    return !b.raw || b.use.count!=1024 || !b.use.rows || (b.old&60u);
+   }),bindings.end());
+   std::sort(bindings.begin(),bindings.end(),[](const Binding& a,const Binding& b){
+    return a.use.rows!=b.use.rows?a.use.rows>b.use.rows:a.old<b.old;
+   });
+   for(const auto& b:bindings){
+    const size_t word=((b.old&~3u)-Textures)/4;
+    if(word>textures.size() || textures.size()-word<512)continue;
+    std::array<uint32_t,256> palette{},indices{};
+    if(encodePalette(b.use.pixels,1024,palette,indices.data())!=PaletteResult::Exact)continue;
+    std::copy(palette.begin(),palette.end(),textures.begin()+word);
+    std::copy(indices.begin(),indices.end(),textures.begin()+word+256);
+    textureOffsets[b.use.pixels]=(b.old&~3u)|1u;
+    if(!--available)break;
+   }
+   spreadModelTextures(uses,budget);
+   return;
+  }
   if(!changed)return;
   std::sort(bindings.begin(),bindings.end(),[](const Binding& a,const Binding& b){return a.old<b.old;});
   std::vector<uint32_t> packed;packed.reserve(bytes/4);
@@ -525,7 +633,10 @@ struct Frame {
    append(flush(y,0,0));
   }
  }
- bool nextBand(unsigned cut){
+ // Edge marking reads one neighbor above and below. In that mode the
+ // first job already has the extra row and the caller replays two rows.
+ bool nextBand(unsigned cut, const Command* edgeSettings=nullptr){
+  const bool neighbors=edgeSettings!=nullptr;
   if(!cut || cut>=192 || prefixRows || !active || !valid || transportError ||
      !segmented || !recyclePublished || !packedCommands.empty() ||
      published+2*(192-cut)>commandCapacity){
@@ -533,7 +644,7 @@ struct Frame {
   }
   const uint32_t session=frameSession;
   prefixPixels.resize(cut*256);
-  emptyRows(cut,192);
+  emptyRows(cut+unsigned(neighbors),192);
   if(!submit(prefixPixels.data(),256,cut)){
    valid=false;return false;
   }
@@ -545,11 +656,12 @@ struct Frame {
   prefixRows=cut;prefixCount=published;
   prefixUpload=uploadUs;prefixWait=waitUs;prefixCopy=copyUs;
   published=0;recyclePublished=false;
+  if(edgeSettings) append(*edgeSettings);
   startStream();
   if(!active || !segmented || frameSession!=session){
    valid=false;transportError=true;return false;
   }
-  emptyRows(0,cut);
+  emptyRows(0,cut-unsigned(neighbors));
   publish();
   return valid && !transportError;
  }

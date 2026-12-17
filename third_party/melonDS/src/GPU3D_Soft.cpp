@@ -3149,7 +3149,7 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
     RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
     u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
     u16* finalPassMinX, u16* finalPassMaxX,
-    std::vector<fpga3d::PackedCommand>* stripRow)
+    std::vector<fpga3d::PackedCommand>* stripRow, u8* zBounds)
 {
     if (rp->PixelState.FlatRectangle && !EmitFpga)
     {
@@ -3651,6 +3651,65 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
                     wl,wr,zl,zr,spanYEdge,l_edgecov,r_edgecov,leftEnd,std::max(leftEnd,interiorEnd),
                     rl,gl,bl,sl,tl,rr,gr,br,sr,tr))
             {
+                if constexpr (Grouped)
+                {
+                    if (zBounds && inRow)
+                    {
+                        // A normal Z pass cannot move the front depth farther
+                        // away. The encoded reciprocal rounds down, so both
+                        // endpoints bound even a descending, clipped span.
+                        // Saturate the near range and never reject a tie.
+                        auto bin = [](s32 z) { return std::max(0,z-0xfc0000) >> 10; };
+                        // An opaque pixel can only tighten the bound. Reuse
+                        // the loads for both min and max on wide spans. The
+                        // last vector may overlap the previous one, so read
+                        // it before updating anything.
+                        const int length = finish - begin;
+                        auto* const at = zBounds + begin;
+                        const bool opaque = ps.PolyAlpha==31 && ps.CachedModulate &&
+                            ps.TexturePixels[ps.TextureWidth*ps.TextureHeight+ps.TextureHeight];
+                        const int farBin=bin(std::max(zl,zr));
+                        if (length >= 32)
+                        {
+#if defined(__ARM_NEON)
+                            uint8x16_t peak=vld1q_u8(at+length-16);
+                            const auto fill=vdupq_n_u8(farBin);
+                            const auto tail=vminq_u8(peak,fill);
+                            if (opaque)
+                            {
+                                for (int x=0; x<length-16; x+=16)
+                                {
+                                    const auto before=vld1q_u8(at+x);
+                                    peak=vmaxq_u8(peak,before);
+                                    vst1q_u8(at+x,vminq_u8(before,fill));
+                                }
+                                vst1q_u8(at+length-16,tail);
+                            }
+                            else
+                            {
+                                for (int x=0; x<length-16; x+=16)
+                                    peak=vmaxq_u8(peak,vld1q_u8(at+x));
+                            }
+                            auto v=vmax_u8(vget_low_u8(peak),vget_high_u8(peak));
+                            v=vpmax_u8(v,v);
+                            v=vpmax_u8(v,v);
+                            const int farthest=vget_lane_u8(vpmax_u8(v,v),0);
+#else
+                            const int farthest=*std::max_element(at,at+length);
+                            if (opaque)
+                                for (int x=0; x<length; ++x)
+                                    at[x]=std::min<int>(at[x],farBin);
+#endif
+                            if (farthest < bin(std::min(zl,zr))) out.pop_back();
+                        }
+                        else if (opaque)
+                        {
+                            // An overwrite is conservative even if it loses a
+                            // closer bound. Keep tiny spans cheap to record.
+                            std::memset(at,farBin,length);
+                        }
+                    }
+                }
                 if (!inRow) packed(direct);
                 if (MapEdgesActive)
                 {
@@ -6017,7 +6076,7 @@ static inline bool EmptyTexturePath(const u32* cells, unsigned rowMask,
 // Keep endpoints and prepared fields for consecutive rows of one edge
 // pair. The caller stops the run at the next vertex or strip boundary.
 // Return the first row requiring normal clipping or span construction.
-template<bool Cull, bool Dense>
+template<bool Cull, bool Dense, bool Outdoor>
 [[gnu::noinline]] int SoftRenderer3D::EmitInteriorRows(
     RendererPolygon* rp, int y, int limit, int first, u8* depthBounds)
 {
@@ -6048,9 +6107,10 @@ template<bool Cull, bool Dense>
     const auto& v3 = *p.Vertices[d];
     // With AA and edge marking off, keep the opaque fill rules from
     // RenderPolygonScanlineImpl. Translucent edges still fill on both sides.
-    const bool clipped = EffectiveDispCnt == 9 && rp->PixelState.PolyAlpha == 31;
+    static_assert(!Outdoor || (Cull && !Dense));
+    const bool clipped = !Outdoor && EffectiveDispCnt == 9 && rp->PixelState.PolyAlpha == 31;
     const auto& ps=rp->PixelState;
-    const bool opaque=Cull && clipped && ps.CachedModulate &&
+    const bool opaque=Cull && ps.PolyAlpha == 31 && ps.CachedModulate &&
         ps.TexturePixels[ps.TextureWidth*ps.TextureHeight+ps.TextureHeight]!=0;
     // Maximum alpha is refreshed for each row when its layer is decoded.
     // Only ordinary modulated textures with unmirrored T repeat qualify.
@@ -6086,7 +6146,9 @@ template<bool Cull, bool Dense>
             !l.Interp.MapFraction(fl) || !r.Interp.MapFraction(fr)) break;
 
         s32 ll, lc, rl, rc;
-        if constexpr (Dense)
+        // In 0x2b the edge positions are significant, but AA weights
+        // never reach the pixel attributes. Preserve both exact lengths.
+        if constexpr (Dense || Outdoor)
         {
             ll=l.OpaqueEdgeLength(); rl=r.OpaqueEdgeLength(); lc=rc=0;
         }
@@ -6136,12 +6198,16 @@ template<bool Cull, bool Dense>
         const s32 wl=left>>9, wr=right>>9;
         const s32 zl=left>>shift, zr=right>>shift;
         // The perspective factor lies in [0,256]. Depth is between the
-        // endpoints. A strict comparison after dropping sixteen low bits
-        // cannot remove an equal-depth tie. Only trim proven hidden pixels.
+        // endpoints. Compare strict, monotone bounds, retaining every
+        // equal-depth tie. Saturate the closer Unova range instead of
+        // wrapping when distant scenery exceeds the byte range.
+        const auto bound = [](s32 z) -> u8 {
+            return Outdoor ? std::min<u32>(255, u32(z)>>10) : u32(z)>>16;
+        };
         u8* line = Cull ? depthBounds+(y-first)*256 : nullptr;
         if (Cull && !(wl==wr && !(wl&127)) && begin<finish)
         {
-            const u8 nearZ=u8(std::min(zl,zr)>>16);
+            const u8 nearZ=bound(std::min(zl,zr));
             // Move only the drawing limits. Keep the original edge
             // positions, width and W values so that encode() starts the
             // remaining span with the same interpolation offset.
@@ -6152,7 +6218,7 @@ template<bool Cull, bool Dense>
                 PrevIsShadowMask=false;
                 FinalPassMinX[y]=std::min<u16>(FinalPassMinX[y], start);
                 FinalPassMaxX[y]=std::max<u16>(FinalPassMaxX[y], end);
-                if (y+1<p.YBottom) AdvanceMapRow(rp,y+1);
+                if (y+1<p.YBottom) AdvanceMapRow<Outdoor>(rp,y+1);
                 continue;
             }
         }
@@ -6174,7 +6240,7 @@ template<bool Cull, bool Dense>
             Interpolator<1>::MapAttributes(fr, v2, v3, red2, green2, blue2, s2, t2);
         }
         auto& dst = row.emplace_back(fpga3d::PackedCommand::ForOverwrite{});
-        if (!words.encode<Dense>(dst, begin, finish, start, end - start,
+        if (!words.encode<Dense || Outdoor>(dst, begin, finish, start, end - start,
             wl, wr, zl, zr, edge, lc, rc, leftEnd, rightBegin,
             red, green, blue, s, t, red2, green2, blue2, s2, t2))
         {
@@ -6200,13 +6266,13 @@ template<bool Cull, bool Dense>
         // Only a successfully emitted, fully opaque command establishes
         // coverage. A farther upper bound remains conservative on overlap.
         if (opaque)
-            std::memset(line+begin, std::max(zl,zr)>>16, finish-begin);
+            std::memset(line+begin, bound(std::max(zl,zr)), finish-begin);
         PrevIsShadowMask = false;
         FinalPassMinX[y] = std::min<u16>(FinalPassMinX[y], start);
         FinalPassMaxX[y] = std::max<u16>(FinalPassMaxX[y], end);
-        if (MapEdgesActive)
+        if (Outdoor || MapEdgesActive)
         {
-            if (y + 1 < p.YBottom) AdvanceMapRow<Dense>(rp, y + 1);
+            if (y + 1 < p.YBottom) AdvanceMapRow<Dense || Outdoor>(rp, y + 1);
         }
         else
         {
@@ -6220,7 +6286,7 @@ template<bool Cull, bool Dense>
 // Process each polygon's clipped vertical interval in one pass. The masks
 // select the union of all rows in the strip. Each polygon has a contiguous
 // [first,end) interval (including horizontal lines) from the ordinary schedule.
-void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split)
+void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool edgeBands, bool zCover)
 {
     const int end = first + height;
     auto& work = FpgaFrame.packedCommands;
@@ -6259,14 +6325,18 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split)
     // only bring the closest depth nearer. Equal-depth, AA, shadow and
     // stencil-dependent draws are excluded when qualifying the frame.
     alignas(16) u8 bounds[ModelStripHeight * 256];
-    const bool cull = fpga3d::reuseJohtoModels && MapEdgesActive &&
-        EffectiveDispCnt == 9 && UseTextureCache && TextureCache.Loader().TrackOpacity &&
+    const bool outdoor = fpga3d::unovaIndexedTextures && EffectiveDispCnt == 0x2b;
+    const bool cull = MapEdgesActive && (outdoor ||
+        (fpga3d::reuseJohtoModels && EffectiveDispCnt == 9)) &&
+        UseTextureCache && TextureCache.Loader().TrackOpacity &&
         GPU3D.RenderAlphaRef < 31;
-    if (cull) std::memset(bounds,0xff,sizeof(bounds));
+    if (cull || zCover) std::memset(bounds,0xff,height * 256);
     // A translucent depth write can prevent a nearer, opaque polygon
     // from overwriting an earlier blend. Exclude the entire strip in that
     // case. The model path already excludes AA, shadows and depth equality.
-    bool finalBounds = cull;
+    // Edge-marked frames keep the ordinary publication path and both
+    // border rows. Only prior opaque pixels can reject work in this mode.
+    bool finalBounds = cull && !outdoor;
     auto emit = [&](int i) {
         const int last = std::min(end, int(PolygonEndScanline[i]));
         auto* rp = PolygonList + i;
@@ -6286,13 +6356,15 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split)
                 const bool dense = !cull && fpga3d::sequelBands && MapEdgesActive &&
                     EffectiveDispCnt==9 && rp->PixelState.PolyAlpha==31;
                 y = dense ? EmitInteriorRows<false,true>(rp, y, next, first, nullptr) :
+                    cull && outdoor ? EmitInteriorRows<true,false,true>(rp, y, next, first, bounds) :
                     cull ? EmitInteriorRows<true>(rp, y, next, first, bounds) :
                            EmitInteriorRows<false>(rp, y, next, first, nullptr);
                 if (y == next) continue;
             }
             auto& row = StripRows[y - first];
             RenderPolygonScanlineImpl<true, true>(rp, y, PrevIsShadowMask,
-                StencilBuffer, 0, 256, FinalPassMinX, FinalPassMaxX, &row);
+                StencilBuffer, 0, 256, FinalPassMinX, FinalPassMaxX, &row,
+                zCover ? bounds + (y - first) * 256 : nullptr);
             ++y;
         }
     };
@@ -6359,6 +6431,21 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split)
         FpgaFrame.valid = false;
         return;
     }
+    // In an edge-marked Unova panorama the previous and next row both
+    // contribute to the final pixel. Preserve the two rows around the
+    // seam before the streaming encoder recycles the private buffers.
+    const bool overlap = edgeBands && height >= 2 && end < 192 && !finalBounds &&
+        total >= FpgaFrame.commandCapacity * 7 / 8 &&
+        total + 2 * (193 - end) <= FpgaFrame.commandCapacity;
+    std::vector<fpga3d::PackedCommand> seam;
+    if (overlap)
+    {
+        const auto& upper = StripRows[height-2];
+        const auto& lower = StripRows[height-1];
+        seam.reserve(upper.size()+lower.size());
+        seam.insert(seam.end(),upper.begin(),upper.end());
+        seam.insert(seam.end(),lower.begin(),lower.end());
+    }
     for (int j = 0; j < height; ++j)
     {
         auto& row = StripRows[j];
@@ -6376,6 +6463,19 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split)
         FpgaFrame.publish(false, finalBounds ? bounds + (&row - &StripRows[0]) * 256 : nullptr);
         work.swap(row);
         if (FpgaFrame.transportError || !FpgaFrame.active) break;
+    }
+    if (!overlap) return;
+    const auto edge = fpga3d::edge(DepthBuffer[0],AttrBuffer[0],GPU3D.RenderEdgeTable);
+    if (FpgaFrame.nextBand(unsigned(end - 1), &edge))
+    {
+        if (FpgaFrame.published + seam.size() > FpgaFrame.commandCapacity)
+        {
+            FpgaFrame.valid = false;
+            FpgaFrame.failure = fpga3d::Outcome::CommandCapacity;
+            return;
+        }
+        work.swap(seam);
+        FpgaFrame.publish();
     }
 }
 
@@ -8375,10 +8475,15 @@ bool SoftRenderer3D::TryFpgaFrame()
     // lookup, including solid colors with no bound texture.
     bool denseEdges = fpga3d::sequelBands && fpga3d::prepareDepthWords &&
         fpga3d::adaptiveAdmission && EffectiveDispCnt == 9 && CurrentPolygonCount >= 900;
-    // W-buffered Johto geometry may use the same exact edge walk.
+    // W-buffered Johto and Unova geometry can reuse the exact edge walk.
     // Keep the existing shadow, AA and dependent-row paths untouched.
-    bool modelRows = fpga3d::reuseJohtoModels && fpga3d::prepareDepthWords &&
-        fpga3d::adaptiveAdmission && EffectiveDispCnt == 9 && independentRows &&
+    bool zCover = independentRows && fpga3d::unovaIndexedTextures &&
+        fpga3d::prepareDepthWords && EffectiveDispCnt == 0x29 &&
+        UseTextureCache && TextureCache.Loader().TrackOpacity &&
+        GPU3D.RenderAlphaRef < 31 && CurrentPolygonCount > 128;
+    bool modelRows = ((fpga3d::reuseJohtoModels && EffectiveDispCnt == 9) ||
+        (fpga3d::unovaIndexedTextures && EffectiveDispCnt == 0x2b)) &&
+        fpga3d::prepareDepthWords && fpga3d::adaptiveAdmission && independentRows &&
         !Quarter && !Tiny && !BackgroundRowsPrepared && CurrentPolygonCount > 128;
     bool centerRows = fpga3d::white2Rows && fpga3d::prepareDepthWords &&
         !compactFrame && fpga3d::adaptiveAdmission && !AlternateRows &&
@@ -8404,6 +8509,9 @@ bool SoftRenderer3D::TryFpgaFrame()
         needsToon|=ps.BlendMode==2 && !rp.PolyData->IsShadowMask;
         if (rp.PolyData->IsShadowMask || rp.PolyData->IsShadow)
             independentRows = false;
+        if (zCover && (rp.PolyData->WBuffer ||
+            (rp.DepthTest!=DepthTest_LessThan_FrontFacing && rp.DepthTest!=DepthTest_LessThan)))
+            zCover = false;
         if (denseEdges && !rp.PolyData->WBuffer) denseEdges=false;
         if (modelRows && (!rp.PolyData->WBuffer ||
             (rp.DepthTest!=DepthTest_LessThan_FrontFacing && rp.DepthTest!=DepthTest_LessThan)))
@@ -8451,6 +8559,8 @@ bool SoftRenderer3D::TryFpgaFrame()
         !compactFrame && !mapFrame && fpga3d::segmentedAvailable();
     // Only plain, independent scanlines can be rendered in two jobs.
     // No shadows, fog tables, edge neighbors, toon state or previous rows.
+    const bool edgeBands = extendedUnova && independentRows && !needsToon &&
+        EffectiveDispCnt == 0x2bu && !Quarter && !Tiny && !BackgroundRowsPrepared;
     const bool bands = fpga3d::sequelBands && fpga3d::antliaIndexedTextures &&
         independentRows && !needsToon && EffectiveDispCnt == 9 && !mapFrame &&
         !Quarter && !Tiny && !BackgroundRowsPrepared && fpga3d::segmentedAvailable();
@@ -8725,7 +8835,8 @@ bool SoftRenderer3D::TryFpgaFrame()
         // Keep edge pairs hot across more rows of an independent dense
         // model. Preserve the normal grouping for other rendering modes.
         const bool largeModel = (bands && denseEdges) ||
-            (modelRows && independentRows && !needsToon && !mapFrame);
+            (fpga3d::reuseJohtoModels &&
+            modelRows && independentRows && !needsToon && !mapFrame);
         const int height = largeModel && MapEdgesActive ? ModelStripHeight : StripHeight;
         for(int y=0;y<192 && FpgaFrame.valid && !FpgaFrame.transportError;y++)
         {
@@ -8734,7 +8845,9 @@ bool SoftRenderer3D::TryFpgaFrame()
                 std::none_of(&BackgroundReuse[y], &BackgroundReuse[y] + height,
                     [](auto reuse) { return bool(reuse); }))
             {
-                EmitPolygonStrip(y,height,bands && !FpgaFrame.prefixRows && FpgaFrame.segmented);
+                const bool firstBand = !FpgaFrame.prefixRows && FpgaFrame.segmented;
+                EmitPolygonStrip(y,height,bands && firstBand,edgeBands && firstBand,
+                    zCover && !MapEdgesActive && FieldCommandsActive);
                 y += height - 1;
                 continue;
             }
@@ -8781,7 +8894,14 @@ bool SoftRenderer3D::TryFpgaFrame()
     // Command preparation advanced edge state. Reconstruct it before taking
     // the original renderer path. No framebuffer was modified on failure.
     if (fpga3d::adaptiveAdmission && !FpgaFrame.valid && !FpgaFrame.transportError)
-        FpgaAdmission.unsupported();
+    {
+        // A moving Unova camera can fall under the descriptor limit in
+        // just a few rendered pictures. Retry only capacity misses early.
+        if (fpga3d::unovaIndexedTextures && EffectiveDispCnt == 0x2b &&
+            FpgaFrame.failure == Outcome::CommandCapacity && FpgaFrame.segmented)
+            FpgaAdmission.cooldown = 2;
+        else FpgaAdmission.unsupported();
+    }
     PrevIsShadowMask=initialShadowMask;
     SetupRenderPolygons(&GPU3D.RenderPolygonRAM[0],GPU3D.RenderNumPolygons);
     return trace.finish(FpgaFrame.transportError?Outcome::Transport:FpgaFrame.failure);
@@ -9447,7 +9567,8 @@ void SoftRenderer3D::RenderFrame()
     DeferredWhiteRaster = false;
     // A policy transition changes each cached layer's metadata stride.
     // Discard the previous layout before any new lookup or worker starts.
-    const bool trackOpacity = fpga3d::reuseJohtoModels || GPU3D.TextureOpacityEnabled() || GPU3D.VisibleTileSchedulingEnabled() ||
+    const bool trackOpacity = fpga3d::unovaIndexedTextures || fpga3d::reuseJohtoModels ||
+        GPU3D.TextureOpacityEnabled() || GPU3D.VisibleTileSchedulingEnabled() ||
         (GPU3D.CoveredSpriteTilesEnabled() && !GPU3D.IntegralTextureSpansEnabled() && GPU3D.SpriteTilesForFrame(0));
     const bool cacheTints = GPU3D.TileTintCacheEnabled();
     const bool trackCells = fpga3d::reuseJohtoModels;

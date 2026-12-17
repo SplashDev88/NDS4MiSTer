@@ -9,14 +9,14 @@ int slot_fd = -1;
 std::string slot_path;
 
 // Share a single generation-tagged display request with the renderer.
-// Only the first 48 bytes of slot-effects are part of the fade mirror.
+// The first 72 bytes mirror display registers. Word 18 is the host token.
 struct SlotDisplayGuard {
   uint32_t* mapping=nullptr;
   uint32_t token=0;
   void finish(bool ok) noexcept {
     if(!mapping) return;
-    __atomic_store_n(mapping+12,token & (ok ? ~1u : ~3u),__ATOMIC_RELEASE);
-    munmap(mapping,52);
+    __atomic_store_n(mapping+18,token & (ok ? ~1u : ~3u),__ATOMIC_RELEASE);
+    munmap(mapping,76);
     mapping=nullptr;
   }
   ~SlotDisplayGuard() {finish(false);}
@@ -28,14 +28,14 @@ struct SlotDisplayGuard {
 #else
     slot_sd::File f(open("/tmp/nds-standalone/slot-effects",O_RDWR|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW));
     struct stat st{};
-    if(f.fd<0 || fstat(f.fd,&st)!=0 || !S_ISREG(st.st_mode) || st.st_size!=52 ||
+    if(f.fd<0 || fstat(f.fd,&st)!=0 || !S_ISREG(st.st_mode) || st.st_size!=76 ||
        st.st_uid!=geteuid())return false;
-    void* m=mmap(nullptr,52,PROT_READ|PROT_WRITE,MAP_SHARED,f.fd,0);
+    void* m=mmap(nullptr,76,PROT_READ|PROT_WRITE,MAP_SHARED,f.fd,0);
     if(m==MAP_FAILED)return false;
     mapping=static_cast<uint32_t*>(m);
-    const uint32_t prior=__atomic_load_n(mapping+12,__ATOMIC_ACQUIRE);
+    const uint32_t prior=__atomic_load_n(mapping+18,__ATOMIC_ACQUIRE);
     token=(uint32_t(getpid())<<3) | ((prior^4u)&4u) | (restore ? 3u : 1u);
-    __atomic_store_n(mapping+12,token,__ATOMIC_RELEASE);
+    __atomic_store_n(mapping+18,token,__ATOMIC_RELEASE);
     return true;
 #endif
   }
@@ -157,7 +157,6 @@ void slotFinish(bool ok) {
       slotCaptureEffects();
       if(sd_policy==SDPolicy::Immediately) {
         slotExport();
-        osd(false);
       } else {
         slot_pending=(sd_policy==SDPolicy::OnOpen);
         log(slot_pending ? "slot pending next OSD" : "slot RAM only");

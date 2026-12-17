@@ -53,16 +53,15 @@ def field_plan(source, env):
     mib = source.size >> 20
     if source.size != mib << 20:
         return None
-    plain = game in (b'ADA', b'APA', b'IRE')
+    plain = game in (b'ADA', b'APA')
     if plain:
-        if not ((game == b'IRE' and mib == 512) or
-                (game in (b'ADA', b'APA') and mib in (64, 128))):
+        if mib not in (64, 128):
             return None
         if env.get('NDS_GUEST_PATCH_FALLBACK_FMV') != '1':
             return None
         manifest, ids, digest = None, [], ''
     else:
-        if game not in (b'IPG', b'IPK', b'CPU', b'IRA', b'IRB', b'IRD'):
+        if game not in (b'IPG', b'IPK', b'CPU', b'IRA', b'IRB', b'IRD', b'IRE'):
             return None
         from guest_byte_patch import select_environment, center_identity
         try:
@@ -73,7 +72,7 @@ def field_plan(source, env):
                      delivery == 'append-decoded-overlays-v1' and 'johto_models' in manifest) or
                     (game == b'CPU' and mib == 128 and delivery is None) or
                     (game in (b'IRA', b'IRB') and mib == 256 and delivery == 'unova_shapes_v1') or
-                    (game == b'IRD' and mib == 512 and center_identity(manifest, ids))):
+                    (game in (b'IRD', b'IRE') and mib == 512 and center_identity(manifest, ids))):
                 return None
         except (ValueError, KeyError, TypeError, IndexError, struct.error, OSError):
             return None
@@ -129,7 +128,7 @@ class FieldSource:
             for size, _, spans in spec.get('shapes', ()):
                 for header, data in spans:
                     for at, length in ((header, 16), (data, size)):
-                        if 0 < length <= 8192 and at % CHUNK + length <= CHUNK:
+                        if 0 < length <= 12288 and at % CHUNK + length <= CHUNK:
                             self.wanted.setdefault(at // CHUNK, set()).add((at, length))
 
     def observe(self, at, block):

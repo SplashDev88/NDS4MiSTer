@@ -872,7 +872,7 @@ public:
     bool reject_pair = false;
     std::uint32_t display_token() const noexcept {
         if (!page) return 0;
-        const auto token = __atomic_load_n(page + 12, __ATOMIC_ACQUIRE);
+        const auto token = __atomic_load_n(page + 18, __ATOMIC_ACQUIRE);
         if (!(token & 1u)) return token;
         // A dead host must never leave the output held indefinitely.
         const auto owner = static_cast<pid_t>(token >> 3);
@@ -903,13 +903,13 @@ public:
         char tmp[] = "/tmp/nds-standalone/slot-effects.XXXXXX";
         const int fd = ::mkstemp(tmp);
         if (fd < 0) return;
-        if (::ftruncate(fd, 52) == 0) {
-            void* m = ::mmap(nullptr, 52, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (::ftruncate(fd, 76) == 0) {
+            void* m = ::mmap(nullptr, 76, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
             if (m != MAP_FAILED) {
                 page = static_cast<std::uint32_t*>(m);
                 page[1] = static_cast<std::uint32_t>(::getpid());
                 if (::rename(tmp, path) != 0) {
-                    ::munmap(page,52);
+                    ::munmap(page,76);
                     page = nullptr;
                 }
             }
@@ -922,22 +922,27 @@ public:
     ~SlotFadeMirror() {
         if (page) {
             __atomic_store_n(page,0u,__ATOMIC_RELAXED);
-            ::munmap(page,52);
+            ::munmap(page,76);
             ::unlink(path);
         }
     }
-    template<class Engine> void publish(const Engine& a,const Engine& b) {
+    template<class Engine, class Geometry> void publish(const Engine& a,const Engine& b,const Geometry& gx) {
         if (!page) return;
         // The reader checks the sequence before and after the sample.
         // Invalidate the leading word while updating and release it last.
-        const std::uint32_t sequence = page[11] + 1;
+        const std::uint32_t sequence = page[17] + 1;
         __atomic_store_n(page,0u,__ATOMIC_SEQ_CST);
         page[2] = 0x53450000u | (b.EVY << 8) | a.EVY;
         for(unsigned i=0;i<4;i++) {
             page[3+i] = a.BGXPos[i] | (std::uint32_t(a.BGYPos[i]) << 16);
             page[7+i] = b.BGXPos[i] | (std::uint32_t(b.BGYPos[i]) << 16);
         }
-        page[11] = sequence;
+        // Write-only registers used for edge marking and the clear plane.
+        // Capture the live settings, not a previously rendered polygon list.
+        std::memcpy(page + 11, gx.EdgeTable, 16);
+        page[15] = gx.ClearAttr1;
+        page[16] = gx.ClearAttr2;
+        page[17] = sequence;
         __atomic_store_n(page,sequence,__ATOMIC_RELEASE);
     }
 };
@@ -950,7 +955,13 @@ class FieldLists {
     // table fits inside the same storage and uses its own payload CRC.
     static constexpr unsigned JohtoCount = 41;
     unsigned table_bytes_ = 107140, count_ = 97, crc_ = 422285718u;
-    static constexpr unsigned Count = 97;
+    // Each session loads exactly one authenticated model table. A token
+    // carries an eight-bit index. Keep the table capacity separate from
+    // the original Black and White model count.
+    static constexpr unsigned Count = 192;
+    static constexpr unsigned UnovaCount = 97;
+    unsigned max_records_ = 512;
+    bool black2_ = false;
     static constexpr unsigned MaxExpanded = 16384;
     static constexpr unsigned Magic = 0x314c4755;
     static constexpr unsigned Tag = 0xd549a500;
@@ -998,6 +1009,7 @@ public:
         return starts && !inside && !pair ? events : 0;
     }
     bool active() const { return ready_; }
+    bool originalScheduling() const { return ready_ && !black2_; }
     bool johto() const { return ready_ && count_==JohtoCount; }
     std::size_t next_slice(unsigned i) const {
         return i<slices_.size() ? slices_[i].start : std::size_t(-1);
@@ -1019,24 +1031,36 @@ public:
             auto& list=lists_[i];
             if (pos+4>size) return false;
             const unsigned n=word(pos);pos+=4;
-            if (!n || n>512 || size-pos<n*sizeof(Record)) return false;
+            if (!n || n>max_records_ || size-pos<n*sizeof(Record)) return false;
             list.resize(n);
             std::memcpy(list.data(),bytes+pos,n*sizeof(Record));pos+=n*sizeof(Record);
             prefix_events_[i]=prefix_events(list);
         }
         return ready_=(pos==size);
     }
-    // The English table is at 288 MiB, other White 2 releases at
-    // 384 MiB. Both map into the segment above the TATE reservation.
-    void configure(bool johto, bool center) {
+    // All supported regions reproduce the same tables for each game.
+    // Use verified cartridge padding at 288 MiB in English or 384 MiB
+    // elsewhere. The original Center models remain first in White 2.
+    enum class Outdoor { None, Black2, White2 };
+    void configure(bool johto, bool center, Outdoor outdoor=Outdoor::None) {
         ready_=false;
-        count_=center ? 27u : johto ? JohtoCount : Count;
-        table_bytes_=center ? 47324u : johto ? 53236u : 107140u;
-        crc_=center ? 3264129928u : johto ? 3387360326u : 422285718u;
+        black2_=outdoor==Outdoor::Black2;
+        max_records_=outdoor==Outdoor::None ? 512u : 855u;
+        if (black2_) {
+            count_=75u; table_bytes_=117676u; crc_=3782824595u;
+        } else if (outdoor==Outdoor::White2) {
+            count_=102u; table_bytes_=164984u; crc_=2443196802u;
+        } else {
+            count_=center ? 27u : johto ? JohtoCount : UnovaCount;
+            table_bytes_=center ? 47324u : johto ? 53236u : 107140u;
+            crc_=center ? 3264129928u : johto ? 3387360326u : 422285718u;
+        }
     }
-    bool load(const std::string& path, bool johto=false, bool center=false, bool regional_center=false) {
+    bool load(const std::string& path, bool johto=false, bool center=false,
+              bool regional_center=false, Outdoor outdoor=Outdoor::None) {
         if (johto && center) return false;
-        configure(johto,center);
+        if (outdoor!=Outdoor::None && !center) return false;
+        configure(johto,center,outdoor);
         const int fd=::open(path.c_str(),O_RDONLY | O_SYNC | O_CLOEXEC);
         if (fd<0) return false;
         void* base=::mmap(nullptr,table_bytes_,PROT_READ,MAP_SHARED,fd,center ? (regional_center ? 0x2b000000 : 0x25000000) : johto ? 0x37f00000 : 0x3d000000);
@@ -1269,8 +1293,9 @@ public:
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_lunar_knights(bool enabled) { lunar_knights_ = enabled; }
     void configure_fixed_w_clip_reject(bool enabled) { fixed_w_clip_reject_ = enabled; }
-    bool configure_field_lists(const std::string& path, bool johto, bool center, bool regional_center) {
-        return field_lists_.load(path, johto, center, regional_center);
+    bool configure_field_lists(const std::string& path, bool johto, bool center, bool regional_center,
+                               FieldLists::Outdoor outdoor) {
+        return field_lists_.load(path, johto, center, regional_center, outdoor);
     }
     void configure_field_vertices(bool enabled, bool soulsilver, bool link_models) {
         field_vertices_ = enabled;
@@ -1281,6 +1306,7 @@ public:
     void configure_summon_hud(bool enabled) { summon_hud_ = enabled; }
     void configure_linear_color_spans(bool enabled) { linear_color_spans_ = enabled; }
     void configure_space_priority(bool enabled) { infinite_space_priority_ = enabled; }
+    void configure_unova_backdrop(bool enabled) { unova_backdrop_enabled_ = enabled; }
     void configure_quest_field_captures(bool enabled) { quest_field_captures_ = enabled; }
     void configure_window_row_reuse(bool enabled) { window_row_reuse_ = enabled; }
     void configure_field_hash(bool enabled) { field_hash_ = enabled; }
@@ -1834,6 +1860,7 @@ private:
         golden_sun_capture_only_ = false;
         golden_sun_capture_scene_ = 0;
         golden_sun_hud_.reset();
+        unova_backdrop_.reset();
         golden_sun_backdrop_.reset();
         golden_sun_swap_cameras_.clear();
         golden_sun_render_camera_ = -1;
@@ -1888,10 +1915,15 @@ private:
         nds_->GPU.GPU3D.SetCabinObjectMaskEnabled(cabin_views_);
         nds_->GPU.GPU3D.SetFieldHashEnabled(field_hash_);
         nds_->GPU.GPU3D.SetVectorWDepthEnabled(vector_w_depth_);
-        nds_->GPU.GPU3D.SetDenseModelGeometryEnabled(fpga3d::sequelBands);
-        // The two sequels share projection. Only White 2 gained
-        // smoothness from handling adjacent attribute words together.
-        nds_->GPU.GPU3D.GroupModelAttributes = fpga3d::sequelBands && fpga3d::white2Rows;
+        // Both Unova pairs repeatedly transform long model
+        // lists. Keep all GX commands and finish derived screen output
+        // only when the corresponding bank is actually displayed.
+        const bool unovaModels = fpga3d::sequelBands || fpga3d::unovaIndexedTextures;
+        nds_->GPU.GPU3D.SetDenseModelGeometryEnabled(unovaModels);
+        // Adjacent texture coordinates and vertices can use the
+        // two-command path without changing their order or GX cycles.
+        nds_->GPU.GPU3D.GroupModelAttributes = fpga3d::unovaIndexedTextures ||
+            (fpga3d::sequelBands && fpga3d::white2Rows);
         nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(occluded_spans_);
         nds_->GPU.GPU3D.SetLinearColorSpansEnabled(linear_color_spans_);
         nds_->GPU.GPU3D.SetLinearDepthSpansEnabled(linear_color_spans_);
@@ -1931,7 +1963,7 @@ private:
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
         nds_->GPU.GPU3D.SetCompareSubmittedPolygons(lunar_knights_);
         nds_->GPU.GPU3D.SetRowDepthRectanglesEnabled(row_depth_rectangles_);
-        if (matched_display_test_ && fpga3d::sequelBands && !arm_video_engine_b_only_)
+        if (matched_display_test_ && unovaModels && !arm_video_engine_b_only_)
             nds_->GPU.GPU3D.EnableDeferredModelOutput();
         nds_->GPU.TrackTextureUploadPages = lighting_result_reuse_;
         nds_->GPU.BatchSpritePriorities = lighting_result_reuse_ || strange_journey_profile_ || lunar_knights_;
@@ -2089,11 +2121,14 @@ private:
         return replay_state_.count();
     }
 
-    bool queued_field_swap(std::uint32_t frame, unsigned count) const noexcept
+    bool queued_field_swap(std::uint32_t frame, unsigned count, bool short_list) const noexcept
     {
         // The worker owns the current slot. count() acquired the following
         // immutable slots. Only inspect those already published, never wait.
-        if (count < 13u || count > 16u) return false;
+        // Even a short burst can contain a whole swap with linked models.
+        // Never look beyond the published snapshot or the normal limit.
+        if (!count || count > 16u || (count < 13u && !short_list))
+            return false;
         auto index = replay_read_index_;
         for (unsigned i = 0; i < count; ++i) {
             const auto& p = replay_queue_[index];
@@ -2622,7 +2657,8 @@ private:
             // Respect geometry run ends, the 256-command flush and every
             // state-changing command. The header and clock range for this
             // entire run have already been checked above.
-            if (fpga3d::sequelBands && count - record_index >= 2 &&
+            if ((fpga3d::sequelBands || fpga3d::unovaIndexedTextures) &&
+                count - record_index >= 2 &&
                 pending_geometry_commands_ <= GeometryRunBatch - 6 &&
                 frame_packet::packed_vertex_words(record)) {
                 const auto groups = static_cast<std::uint32_t>(std::min<std::size_t>(
@@ -2718,6 +2754,18 @@ private:
                 changed && repeat && display == 0x111718u && bottom == 0x11710u &&
                 control == 0x39u && polygons >= 900u && polygons <= 1400u;
         }
+        // Compressed field models can fill several short packets during a
+        // single display frame. Only after one skip, give a fresh scene a draw
+        // within the usual one-frame age limit. Never wait for more input.
+        static bool outdoorFresh(unsigned limit, unsigned queued, unsigned skipped,
+                                 unsigned active, unsigned latest, bool changed, bool repeat,
+                                 unsigned display, unsigned bottom, unsigned control,
+                                 unsigned polygons) noexcept {
+            return limit == 16u && queued > limit && queued <= 24u && skipped == 1u &&
+                std::uint32_t(latest - active) <= 1u && changed && !repeat &&
+                display == 0x111718u && bottom == 0x11710u && control == 0x39u &&
+                polygons >= 200u && polygons <= 600u;
+        }
         // A large list can be split over more than 16 short input packets.
         // Render only a fresh bank within the original one-frame age bound.
         // Use the original recovery rule outside these short queues.
@@ -2749,6 +2797,12 @@ private:
                      // skipped and this bank has no matching retained image.
                      ((flags & 21u) == 4u || flags == 5u));
             }
+            // Unova's outdoor camera presents a fresh 3D bank while
+            // loading the next model list. Queue only its scanlines.
+            // Display mutations and line 191 still drain them in order.
+            if (fpga3d::unovaIndexedTextures && (display & ~0x200u) == 0x210118u &&
+                control == 0x3bu && polygons >= 300u && polygons <= 2048u)
+                return (flags & 21u) == 4u || flags == 5u;
             if (display != 0x111718u || control != 0x39u || polygons > 420u) return false;
             // A heavy field list can be admitted on its second refresh.
             // The 3D bank is unchanged but the last displayed revision is
@@ -3663,6 +3717,62 @@ private:
         }
     }
 
+    bool unova_room_capture() const
+    {
+        const auto& gpu = nds_->GPU;
+        // A single 256x192 3D-only capture into LCDC bank D, under
+        // the white flash, followed by a direct-color bitmap on BG2.
+        return gpu.CaptureCnt == 0x81330010u && gpu.VRAMCNT[3] == 0x80u &&
+            (gpu.GPU2D_A.DispCnt & 0x000f0108u) == 0x00010108u;
+    }
+
+    void remember_unova_backdrop()
+    {
+        // The game reads the captured picture back on ARM9. That processor
+        // sees FPGA VRAM, but the capture itself exists only on this renderer.
+        // Keep the original until the game has made its darkened copy.
+        unova_backdrop_ = std::make_unique<UnovaBitmap>();
+        std::memcpy(unova_backdrop_->data(), nds_->GPU.VRAM[3], sizeof(UnovaBitmap));
+        unova_capture_age_ = 0;
+        unova_filter_mapped_ = false;
+        if (std::getenv("NDS4MISTER_FPGA3D_PROFILE"))
+            std::fprintf(stderr, "H3D_UNOVA_CAPTURE first=%04x center=%04x\n",
+                unsigned(unova_backdrop_->front()), unsigned((*unova_backdrop_)[96*256+128]));
+    }
+
+    void restore_unova_backdrop()
+    {
+        auto& gpu = nds_->GPU;
+        const auto& a = gpu.GPU2D_A;
+        const auto bank = gpu.VRAMCNT[3];
+        // Never reuse a picture after a different capture, scene, or bank mapping.
+        if (++unova_capture_age_ > 32 || gpu.CaptureCnt != 0x01330010u ||
+            (bank != 0x80u && bank != 0x81u)) {
+            unova_backdrop_.reset();
+            return;
+        }
+        if ((a.DispCnt & 0x000f0407u) != 0x00010405u || a.BGCnt[2] != 0x4085u)
+            return;
+        if (bank == 0x80u) {
+            unova_filter_mapped_ = true;
+            return;
+        }
+        if (!unova_filter_mapped_) return;
+
+        // Black/White halve each RGB555 channel, rounding down, and set
+        // the bitmap's opacity bit. Replace only the displayed 192 rows
+        // once the game maps the filtered bitmap back to engine A.
+        auto* dst = gpu.VRAM[3];
+        for (auto& pixel : *unova_backdrop_)
+            pixel = 0x8000u | ((pixel & 0x7bdeu) >> 1);
+        std::memcpy(dst, unova_backdrop_->data(), sizeof(UnovaBitmap));
+        gpu.VRAMDirty[3].SetRange(0, sizeof(UnovaBitmap) / melonDS::VRAMDirtyGranularity);
+        gpu.MarkExternalRenderVRAMMask(1u << 3);
+        if (std::getenv("NDS4MISTER_FPGA3D_PROFILE"))
+            std::fprintf(stderr, "H3D_UNOVA_BACKDROP restored age=%u\n", unova_capture_age_);
+        unova_backdrop_.reset();
+    }
+
     bool golden_sun_backdrop_capture() const
     {
         const auto& gpu = nds_->GPU;
@@ -4386,6 +4496,10 @@ private:
 
         if (line == 0) {
             slot_fades_.first_scanline();
+            if (unova_backdrop_) {
+                if (slot_fades_.reject_pair) unova_backdrop_.reset();
+                else restore_unova_backdrop();
+            }
             if (golden_sun_display_) {
                 restore_golden_sun_backdrop();
                 select_golden_sun_capture_output(display_frame);
@@ -4475,24 +4589,38 @@ private:
                 // On the walking field the same camera is submitted twice.
                 // Give an already queued new view priority over one old-view
                 // refresh. Preserve every command, capture and LCD phase.
+                // A published current-frame swap identifies an incoming view
+                // directly. The size of the previous list varies with camera
+                // position. Keep the stricter size limits for pending work
+                // without a queued swap, and for all other cartridge profiles.
+                const bool typical_field = g3d.RenderNumPolygons >= 200u &&
+                    g3d.RenderNumPolygons <= 420u;
+                const bool unova_scene = fpga3d::unovaIndexedTextures &&
+                    g3d.RenderNumPolygons > 0u && g3d.RenderNumPolygons <= 600u;
+                // In Black 2 and White 2 the field camera can be unchanged
+                // even when a new list is already waiting. Only prefer that
+                // list after displaying this exact bank on the preceding
+                // refresh. Do not apply this to either screen during capture.
+                const bool sequel_walk = fpga3d::sequelBands && linked_field_models_ &&
+                    gpu.GPU2D_B.DispCnt == 0x11710u && g3d.RenderNumPolygons >= 200u &&
+                    g3d.RenderNumPolygons <= 600u;
                 const bool old_field_view = !new_geometry && g3d.RenderFrameIdentical &&
-                    field_lists_.active() && !field_lists_.johto() && field_vertices_ &&
+                    field_lists_.active() && !field_lists_.johto() && (field_vertices_ || sequel_walk) &&
                     matched_full_rate_ && matched_reuse_3d_ && !matched_recovery_skip_enabled_ &&
                     arm_video_frame_ready_ &&
                     arm_video_render_shadow_ && !arm_video_engine_b_only_ && !late_blank_hold_ &&
                     !pipeline_profile_enabled_ && !black_event_trace_enabled_ && !golden_sun_display_ &&
                     !gpu.CaptureEnable && !(capture & (1u<<31)) && main_display == 0x111718u &&
-                    g3d.RenderDispCnt == 0x39u && g3d.RenderNumPolygons >= 200u &&
-                    g3d.RenderNumPolygons <= 420u && matched_packet_limit_ == 16u &&
+                    g3d.RenderDispCnt == 0x39u && matched_packet_limit_ == 16u &&
                     near_head &&
-                    ((!arm_video_skipped_frames_ &&
+                    (((typical_field || unova_scene || sequel_walk) && !arm_video_skipped_frames_ &&
                       std::uint32_t(display_frame - arm_video_frame_) == 1u &&
-                      queued_field_swap(display_frame, queued)) ||
+                      queued_field_swap(display_frame, queued, fpga3d::unovaIndexedTextures || sequel_walk)) ||
                      // A swap after line 192 already belongs to the next
                      // VBlank. On White's field only, do not rasterize the
                      // old camera a second time in front of that pending view.
                      // Replay still consumes both lists and all LCD events.
-                     (white_pending_ && arm_video_skipped_frames_ == 1u &&
+                     (typical_field && white_pending_ && arm_video_skipped_frames_ == 1u &&
                       std::uint32_t(display_frame - arm_video_frame_) == 2u &&
                       queued <= 1u && g3d.FlushRequest == 1u &&
                       g3d.NumPolygons >= 200u && g3d.NumPolygons <= 420u));
@@ -4557,7 +4685,7 @@ private:
                      (!soulsilver_ && latest == replay_packet_frame_ && queued <= 24u));
                 // A fresh Unova outdoor list can overlap the next field
                 // packet burst. Keep the normal age and recovery bounds.
-                const bool unova_first = field_lists_.active() && !field_lists_.johto() &&
+                const bool unova_first = field_lists_.originalScheduling() && !field_lists_.johto() &&
                     matched_reuse_3d_ && arm_video_render_shadow_ &&
                     !pipeline_profile_enabled_ && !black_event_trace_enabled_ && !golden_sun_display_ &&
                     !arm_video_skipped_frames_ && !g3d.RenderFrameIdentical &&
@@ -4606,6 +4734,19 @@ private:
                 if (field_due && !field_lists_.johto() && arm_video_skipped_frames_ == 1u &&
                     latest == replay_packet_frame_ && g3d.RenderFrameIdentical)
                     field_retry_queue = queued;
+                // Only White 2 gains from the retry. Keep the ordinary queue
+                // limit on Black 2, including the first frame after a skip.
+                const bool outdoor_fresh = fpga3d::white2Rows && fpga3d::sequelBands &&
+                    linked_field_models_ &&
+                    field_lists_.active() && !near_head && matched_full_rate_ &&
+                    !matched_recovery_skip_enabled_ && arm_video_frame_ready_ &&
+                    matched_reuse_3d_ && arm_video_render_shadow_ &&
+                    !arm_video_engine_b_only_ && !late_blank_hold_ && !pipeline_profile_enabled_ &&
+                    !black_event_trace_enabled_ && !golden_sun_display_ &&
+                    !gpu.CaptureEnable && !(capture & (1u << 31)) &&
+                    PendingMapRows::outdoorFresh(matched_packet_limit_, queued, arm_video_skipped_frames_,
+                        replay_packet_frame_, latest, new_geometry, g3d.RenderFrameIdentical,
+                        main_display, gpu.GPU2D_B.DispCnt, g3d.RenderDispCnt, g3d.RenderNumPolygons);
                 const bool center_retry = fpga3d::white2Rows && field_lists_.active() &&
                     !near_head && matched_full_rate_ && !matched_recovery_skip_enabled_ &&
                     arm_video_frame_ready_ && matched_reuse_3d_ && arm_video_render_shadow_ &&
@@ -4615,8 +4756,9 @@ private:
                     PendingMapRows::centerRetry(matched_packet_limit_, queued, arm_video_skipped_frames_,
                         replay_packet_frame_, latest, new_geometry, g3d.RenderFrameIdentical,
                         main_display, gpu.GPU2D_B.DispCnt, g3d.RenderDispCnt, g3d.RenderNumPolygons);
-                const bool allowed = golden_title ? capture_camera : menu_capture || prologue_camera ||
-                    !repeat_geometry && (center_retry || blend_due || model_due || field_due || map_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
+                const bool allowed = golden_title ? capture_camera : menu_capture ||
+                    (unova_backdrop_enabled_ && unova_room_capture()) || prologue_camera ||
+                    !repeat_geometry && (outdoor_fresh || center_retry || blend_due || model_due || field_due || map_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
                         matched_recovery_pacer_.can_draw(near_head) : near_head));
                 if (allowed && field_capture) last_field_capture_[bank] = display_frame;
                 if (cabin_views_) {
@@ -4681,7 +4823,7 @@ private:
         if (matched_display_test_ && full_video_stats_enabled_ && line == 215)
             nds_->GPU.GetRenderer().Record3DPalettePhase215();
         if (line == 192)
-            slot_fades_.publish(nds_->GPU.GPU2D_A, nds_->GPU.GPU2D_B);
+            slot_fades_.publish(nds_->GPU.GPU2D_A, nds_->GPU.GPU2D_B, nds_->GPU.GPU3D);
         if (line == 192)
             trace(TimelineLane::Replay, TimelineKind::VBlankBegin,
                 timeline_replay_sequence_, display_frame);
@@ -4757,6 +4899,17 @@ private:
                 display_frame, render_phase,
                 renderer_resync && !matched_display_test_, phase_2d_only))
             return fail(FaultBadFrame, "melonDS rejected LCD start phase");
+        // Estimate the next bank from the last complete list. Dense lists
+        // occupy at least three eighths of polygon RAM. Smaller mixed lists
+        // benefit from the normal lighting path with immediate projection.
+        // Change policy only at an empty submission boundary. The latched
+        // list always carries its own exact count of unfinished polygons.
+        if (line == 192 && matched_display_test_ && !arm_video_engine_b_only_ &&
+            fpga3d::unovaIndexedTextures && lighting_result_reuse_) {
+            auto& g = nds_->GPU.GPU3D;
+            if (!g.NumPolygons && !g.ModelTail)
+                g.EnableDeferredModelOutput(g.RenderNumPolygons >= 768u);
+        }
         if (finish_capture) {
             // Keep the game's latest register value, including a subsequent cancel.
             nds_->GPU.CaptureCnt = next_capture;
@@ -4783,7 +4936,7 @@ private:
                 nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU2D_B.DispCnt,
                 nds_->GPU.GPU3D.RenderDispCnt, nds_->GPU.GPU3D.RenderNumPolygons,
                 matched_3d_trace_flags_)) ||
-             (field_lists_.active() && PendingMapRows::fieldScene(field_lists_.johto(),
+             (field_lists_.originalScheduling() && PendingMapRows::fieldScene(field_lists_.johto(),
                 nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU3D.RenderDispCnt,
                 nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_, field_retry_queue)))))) {
             map_rows_.modelCapture = nds_->GPU.CaptureEnable;
@@ -4955,6 +5108,8 @@ private:
                     fmv_rows_.push_back(row);
                 }
 #endif
+                if (unova_backdrop_enabled_ && nds_->GPU.CaptureEnable && unova_room_capture())
+                    remember_unova_backdrop();
                 if (golden_sun_display_)
                     restore_golden_sun_screens(display_frame, arm_video_frames_[destination_index]);
                 // Detach before the publication owner can see this slot. A
@@ -5108,7 +5263,7 @@ private:
             // Check every write, even consecutive records of the same kind.
             // The normal I/O path below still applies the write in order.
             if (map_rows_.count &&
-                !(field_lists_.active() && !field_lists_.johto() &&
+                !(field_lists_.originalScheduling() && !field_lists_.johto() &&
                   PendingMapRows::sameUnovaControl(record.address_or_aux, record.data,
                     static_cast<unsigned>(packet_width(record)), nds_->GPU.GPU3D.DispCnt)) &&
                 !PendingMapRows::sameControl(record.address_or_aux, record.data,
@@ -7283,6 +7438,11 @@ private:
     bool arm_video_render_shadow_ = false;
     bool matched_display_test_ = false;
     std::array<std::uint32_t, 2> golden_sun_last_capture_ {};
+    using UnovaBitmap = std::array<std::uint16_t, PlanePixels>;
+    bool unova_backdrop_enabled_ = false;
+    std::unique_ptr<UnovaBitmap> unova_backdrop_;
+    unsigned unova_capture_age_ = 0;
+    bool unova_filter_mapped_ = false;
     using GoldenSunBitmap = std::array<std::uint16_t, PlanePixels>;
     std::unique_ptr<GoldenSunBitmap> golden_sun_backdrop_;
     std::deque<int> golden_sun_swap_cameras_;
@@ -13681,6 +13841,7 @@ try {
             bool sequel_field = false;
             bool white2_rows = false;
             bool regional_center = false;
+            auto outdoor = FieldLists::Outdoor::None;
             bool field_words = false;
             bool field_packed = false;
             bool cabin_views = false;
@@ -13820,7 +13981,10 @@ try {
                 sequel_field = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::UnovaSequelCartridges);
                 white2_rows = sequel_field && selected.identity.code[2] == 'D';
-                regional_center = white2_rows && selected.identity.code[3] != 'O';
+                regional_center = sequel_field && selected.identity.code[3] != 'O';
+                if (sequel_field)
+                    outdoor = white2_rows ? FieldLists::Outdoor::White2 : FieldLists::Outdoor::Black2;
+                linked_field_models |= outdoor != FieldLists::Outdoor::None;
                 const bool depth_field = johto || platinum_field || diamond_pearl_field || unova_field || sequel_field;
                 retain_staged = depth_field || nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::RetainPreparedCartridges);
@@ -14009,6 +14173,7 @@ try {
             candidate->configure_pinball_2d(pinball_2d);
             candidate->configure_strange_journey(strange_journey_profile);
             candidate->configure_space_priority(infinite_space);
+            candidate->configure_unova_backdrop(unova_field);
             candidate->configure_quest_field_captures(quest_field_captures);
             candidate->configure_window_row_reuse(window_row_reuse);
             candidate->configure_field_hash(field_hash);
@@ -14024,8 +14189,9 @@ try {
             candidate->configure_summon_hud(summon_hud);
             candidate->configure_fixed_w_clip_reject(fixed_w_clip_reject);
             candidate->configure_field_vertices(unova_field || johto_lists, soulsilver, linked_field_models);
-            if ((field_lists || johto_lists || white2_rows) &&
-                !candidate->configure_field_lists(memory_path, johto_lists, white2_rows, regional_center))
+            const bool sequel_models = white2_rows || outdoor != FieldLists::Outdoor::None;
+            if ((field_lists || johto_lists || sequel_models) &&
+                !candidate->configure_field_lists(memory_path, johto_lists, sequel_models, regional_center, outdoor))
                 throw std::runtime_error("Invalid field table");
             candidate->configure_field_poll(field_lists, white_pending);
             candidate->configure_colored_quads(colored_quads);

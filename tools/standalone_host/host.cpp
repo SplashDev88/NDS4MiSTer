@@ -1477,7 +1477,7 @@ class Host {
     if (!native_firmware) slotStartCache();
     log("reset");
   }
-  void osd(bool en, bool message_window = false, bool save_badge = false) {
+  void osd(bool en, bool message_window = false) {
     video_osd_visible = en;
     if (!en) osd_row_valid.fill(false); // disable also clears FPGA highres
     if (!en) {
@@ -1497,13 +1497,8 @@ class Host {
     const uint16_t native_rotation = native_dv1 ? hdmi_rotation : 0;
     for (const auto &output : {std::pair{Spi::OSD_HDMI, hdmi_rotation},
                               std::pair{Spi::OSD_ANALOG, native_rotation}}) {
-      spi.begin(output.first, save_badge ? 0x45 : message_window ? 0x49 : 0x41);
-      if (save_badge) {
-        // MiSTer info overlay. Position in pixels, size in 8-pixel cells.
-        spi.word(4); spi.word(17); spi.word(10); spi.word(1);
-      } else {
-        for (int i = 0; i < 4; i++) spi.word(0);
-      }
+      spi.begin(output.first, message_window ? 0x49 : 0x41);
+      for (int i = 0; i < 4; i++) spi.word(0);
       spi.word(output.second);
       spi.end();
     }

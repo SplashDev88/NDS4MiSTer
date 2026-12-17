@@ -47,7 +47,12 @@ struct HostTest {
     Bytes fpga(8u<<20);
     uint32_t base=0,reads=0,writes=0;
     bool put=false,fail_readback=false,failed=false;
+    unsigned windows=0, exportOSD=0;
     h.spi.response=[&](uint32_t select,uint16_t cmd,size_t n,uint16_t v)->uint16_t{
+      if (!n && (select & Spi::OSD)) {
+        if(cmd==0x45 || cmd==0x49) ++windows;
+        if(h.slot_exporting) ++exportOSD;
+      }
       if(select!=Spi::IO)return 0;
       if(cmd==2 && n==2 && state==0xa9aa && !v)state=0xa000;
       if(cmd==0x45)return n==0?0x4657:n==4?state:0;
@@ -105,8 +110,14 @@ struct HostTest {
       assert(h.slot_cmd==1);
       state=0xb1aa;h.serviceSlot();
       assert(h.slot_owned && h.slot_disk && !h.slot_cmd && writes==Page/2 && reads);
+      assert(!windows && !exportOSD && !h.video_osd_visible && !h.menu);
       assert(fpga[0x5000c4]==3 && fpga[0x5000c5]==1);
       assert(fpga[0x5000c6]==1);
+      for(unsigned i=0;i<6;i++) {
+        uint32_t value=0;
+        memcpy(&value,fpga.data()+0x500120+i*4,4);
+        assert(value==0x45120300+i);
+      }
       for(unsigned i=0;i<8;i++)assert(fpga[0x500100+4*i]==0x40+i);
       auto buf=slot_sd::load(file);
       verify(buf,h.slotKey());
@@ -149,13 +160,25 @@ struct HostTest {
       assert(!h.menu && h.slot_pending && !h.slot_on_open);
       assert(slot_sd::load(file)==buf);
       state=0xb000;h.togglemenu();assert(h.slot_on_open);
+      h.loading_progress=-1;
       h.slotFlushOnOpen();assert(!h.slot_pending && !h.slot_on_open && h.menu);
+      assert(!windows && !exportOSD && h.video_osd_visible && h.loading_progress==-1);
+      assert(!h.dirty && h.message.empty());
       auto newer=slot_sd::load(file);verify(newer,h.slotKey());assert(newer!=buf);
       scrub(fpga.data());assert(!memcmp(newer.data()+Header,fpga.data(),Size));
       auto prev=reads;h.togglemenu();h.togglemenu();h.slotFlushOnOpen();assert(reads==prev);
       h.togglemenu();h.slotBegin(1);state=0xb1aa;h.serviceSlot();
       ++h.writes;h.togglemenu();h.slotFlushOnOpen();assert(!h.slot_pending && !h.slot_owned);
       assert(slot_sd::load(file)==newer);
+      // Fail the SD write without losing RAM or replacing the previous state.
+      h.togglemenu();h.sd_policy=Host::SDPolicy::Immediately;
+      state=0xb000;fill(76);h.slotBegin(1);
+      fs::rename(manifest,kit/"hidden.json");
+      state=0xb1aa;h.serviceSlot();
+      fs::rename(kit/"hidden.json",manifest);
+      assert(h.menu && h.slot_owned && !h.message.empty() && !h.slot_exporting);
+      assert(slot_sd::load(file)==newer && !windows && !exportOSD);
+      puts("PASS silent immediate and deferred exports, regular menu and visible SD errors");
       publish(file,buf);
       puts("PASS RAM only, deferred latest capture, single write, invalidation, original disk slot");
       puts("PASS SD capture, warm load, interrupted replacement and sanitized payload");

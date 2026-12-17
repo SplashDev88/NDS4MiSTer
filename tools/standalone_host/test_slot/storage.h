@@ -43,7 +43,8 @@ inline void scrub(uint8_t *p) {
         memset(ctx+0xb0,0,16);
         // ARM7 stores SOUNDCNT at +0xc0. Its high byte includes
         // master enable and routing, so it must survive export.
-        unsigned end=cpu==9 ? 0x120 : 0xc2;
+        // Scroll, edge and clear registers come only from an active mirror.
+        unsigned end=cpu==9 ? (ctx[0xc6]==1 ? 0x138 : 0x100) : 0xc2;
         if(cpu==9) memset(ctx+0xc7,0,9);
         memset(ctx+end,0,Page-end);
     }

@@ -332,7 +332,7 @@ public:
     void CheckFIFODMA() noexcept;
 
     // Set once after selecting a matched external replay profile.
-    void EnableDeferredModelOutput() noexcept;
+    void EnableDeferredModelOutput(bool mixedQuads = false) noexcept;
     void PrepareModelOutput() noexcept;
     void VBlank() noexcept;
 

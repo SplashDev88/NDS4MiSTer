@@ -10,10 +10,10 @@ Compatibility, speed and sound vary by game. Full speed is not guaranteed, and g
 
 ## What's new in 1.1.1
 
-* Improved performance in New Super Mario Bros. and nine Pokémon games.
-* Improved 3D openings and title animations in Pokémon HeartGold, SoulSilver, Black, White, Black 2 and White 2.
-* Improved loading from CIFS for those Pokémon games.
-* Added experimental save states with optional SD card storage.
+* Added experimental save states.
+* Improved performance in New Super Mario Bros., Mario Kart DS, Pokémon Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, and White 2.
+* Sped up loading over CIFS.
+* Fixed a graphics glitch in the first battle in Pokémon Black and White.
 
 See the [release notes](docs/RELEASE_NOTES_V111.md) for details.
 
@@ -113,7 +113,7 @@ After you finish the primary mapping, choose **Yes** at the alternative buttons 
 | Wi-Fi, local wireless, Download Play | ❌ |
 | GBA slot and accessories | ❌ |
 | DSi mode | ❌ |
-| Save states | Experimental. Use Alt-F1 to save and F1 to load. |
+| Save states | Experimental. |
 
 ### Game-specific optimizations
 

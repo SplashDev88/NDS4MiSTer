@@ -800,13 +800,16 @@ class CatalogTests(GuestPatchTests):
         self.assertEqual(got, self.raw)
         self.assertEqual(report['state'], 'skipped')
 
-    def test_catalog_accepts_64_unique_identities_but_rejects_65(self):
+    def test_catalog_accepts_80_unique_identities_but_rejects_81(self):
         entries = [self.catalog()['entries'][1]]
-        for n in range(1, 65):
+        for n in range(1, 81):
             entry = copy.deepcopy(entries[0])
             entry['manifest']['header_sha1'] = f'{n:040x}'
             entries.append(entry)
-        self.assertEqual(self.result(self.environment(dict(catalog_version=1, entries=entries[:64]), '@catalog'))[0], self.expected())
+        for count in (64, 65, 71, 80):
+            with self.subTest(count=count):
+                db = dict(catalog_version=1, entries=entries[:count])
+                self.assertEqual(self.result(self.environment(db, '@catalog'))[0], self.expected())
         got, report = self.result(self.environment(dict(catalog_version=1, entries=entries), '@catalog'))
         self.assertEqual(got, self.raw)
         self.assertEqual(report['reason'], 'Invalid guest catalog entries')

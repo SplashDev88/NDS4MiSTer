@@ -126,6 +126,7 @@ def imported():
     addr=[IO+engine+reg for engine in (0,0x1000) for reg in (8,12,0x48,0x50,0x6c,0)]
     for i,k in enumerate(addr):w(s.cpus[9],k,0x1050000+i)
     w(s.cpus[9],IO+0x304,0x820f)
+    w(s.cpus[9],IO+0x60,0xfeedf72d)  # include status bits and a different neighbor
     w(s.cpus[9],IO+0x1050,0xff)
     w(s.cpus[9],IO+0x1054,5)
     # Exercise empty pages, group boundaries and a lone high bit.
@@ -153,8 +154,11 @@ def imported():
     ctypes.memmove(ctypes.addressof(r.mem)+0x5000c4,bytes([3,5,1]),3)
     xy=[0x80040+i for i in range(8)]
     ctypes.memmove(ctypes.addressof(r.mem)+0x500100,struct.pack('<8I',*xy),32)
+    gx=[0x143f2715,0x71834129,0x71845612,0x61876412,0x3f1f0000,0x7fff]
+    ctypes.memmove(ctypes.addressof(r.mem)+0x500120,struct.pack('<6I',*gx),24)
     sent=[]
     r.cpus[9].hook_add(u.UC_HOOK_MEM_WRITE,lambda m,k,a,z,v,d:sent.append((z,v)),begin=IO+0x400,end=IO+0x403)
+    w(r.cpus[9],IO+0x60,0xbeef0000)
     w(r.cpus[9],IO+0x54,7)
     w(r.cpus[9],IO+0x1054,16)
     before=r.snap()
@@ -165,8 +169,11 @@ def imported():
     r.dtcm-=0x4000
     assert get(r.cpus[9],IO+0x1054)==16
     assert sent==[]
+    assert get(r.cpus[9],IO+0x60)==0xbeef0000
     r.run(8,who=(7,9));r.check(initial)
+    assert [get(r.cpus[9], IO+x) for x in (0x330,0x334,0x338,0x33c,0x350,0x354)]==gx
     assert sent==[(4,0)]*128
+    assert get(r.cpus[9],IO+0x60)==0xbeef472d
     assert get(r.cpus[9],IO+0x54)==3 and get(r.cpus[9],IO+0x1054)==5
     w(r.cpus[9],IO+0x1054,16)
     assert [get(r.cpus[9],k)for k in addr]==[0xff if k==IO+0x1050 else 0x1050000+i for i,k in enumerate(addr)]
@@ -193,7 +200,10 @@ def tests():
     for m in s.cpus.values():w(m,IO+reg,flag)
     s.run(1,expect=0);s.check(initial)
     for m in s.cpus.values():w(m,IO+reg,0)
+ w(s.cpus[9],IO+0x350,0x12345678)
+ w(s.cpus[9],IO+0x60,0x4f1d)
  saved=s.run(1)
+ w(s.cpus[9],IO+0x60,0)
  assert s.valid and len(s.flush)==128
  s.check(initial)
  for m in s.cpus.values():w(m,IO+0x214,0)
@@ -205,6 +215,8 @@ def tests():
  s.run(2,expect=14);s.check(changed)
  s.dtcm-=0x4000
  loaded=s.run(2,who=(7,9));s.check(initial)
+ assert get(s.cpus[9],IO+0x60)==0x4f1d
+ assert get(s.cpus[9],IO+0x350)==0x12345678  # no mirror
  for n,m in s.cpus.items():seed(m,n)
  s.run(2);s.check(initial)
  for n,m in s.cpus.items():seed(m,n)

@@ -238,7 +238,7 @@ void slotTransfer(slot_sd::Bytes& buf,bool importing,bool compare,
       }
       if(!(++work%(slot_exporting?4u:16u))){
         slotServiceIO();
-        if(!slot_exporting || menu) updateLoading((compare?Size:0)+at,(compare||importing)?Size*2:Size);
+        if(!slot_exporting) updateLoading((compare?Size:0)+at,(compare||importing)?Size*2:Size);
       }
     }
   }
@@ -249,23 +249,26 @@ struct SlotEffects {
   uint16_t fades=0;
   uint8_t valid=0;
   std::array<uint32_t,8> scroll{};
+  std::array<uint32_t,6> geometry{}; // edge table, clear color and depth/offset
 };
 SlotEffects slotEffects() {
   SlotEffects v;
 #ifdef STANDALONE_TEST
   v.fades=0x0103;
   v.valid=1;
+  for(unsigned i=0;i<6;i++)v.geometry[i]=0x45120300+i;
   for(unsigned i=0;i<8;i++)v.scroll[i]=0x00080040+i;
 #else
   slot_sd::File f(open("/tmp/nds-standalone/slot-effects",O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW));
-  uint32_t e[12]{},seq=0;
+  uint32_t e[18]{},seq=0;
   for(unsigned t=0;t<3 && f.fd>=0;t++){
-    if(pread(f.fd,e,sizeof e,0)!=sizeof e || !e[0] || e[0]!=e[11] ||
+    if(pread(f.fd,e,sizeof e,0)!=sizeof e || !e[0] || e[0]!=e[17] ||
        pread(f.fd,&seq,sizeof seq,0)!=sizeof seq || seq!=e[0]) continue;
     if(e[1]<=1 || e[1]>4194304 || kill(static_cast<pid_t>(e[1]),0)!=0 ||
        (e[2]>>16)!=0x5345 || (e[2]&255)>16 || ((e[2]>>8)&255)>16) break;
     v.fades=uint16_t(e[2]);
     v.valid=1;
+    std::copy_n(e+11,6,v.geometry.begin());
     for(unsigned i=0;i<8;i++)v.scroll[i]=e[3+i]&0x01ff01ff;
     break;
   }
@@ -290,6 +293,7 @@ void slotCaptureEffects() {
     slot_owned=false;
     memcpy(page+0xc4,&fades,sizeof fades);
     page[0xc6]=effects.valid;
+    memcpy(page+0x120,effects.geometry.data(),24);
     slotIOPage(ctx,page,true,false);
     slotIOPage(ctx,page,false,true);
     slotServiceIO();
@@ -303,16 +307,6 @@ void slotExport() {
     explicit Export(bool& f):flag(f){flag=true;}
     ~Export(){flag=false;}
   } guard(slot_exporting);
-  if(menu) slotWindow("Saving state to SD");
-  else {
-    osd(false);
-    nds_osd::Row badge{};
-    size_t pos=4;
-    for (unsigned char ch : std::string_view("Saving SD"))
-      for(auto b:charfont[ch]) badge[pos++]=b;
-    writeRow(0,badge);
-    osd(true,true,true);
-  }
   slotServiceIO();
   const auto key=slotKey();
   Bytes buf(Header+Size);
@@ -333,7 +327,6 @@ void slotExport() {
     slotServiceIO();
   task.get();
   slotServiceIO();
-  if(menu) updateLoading(1,1);
   slot_disk=true;
   log("slot SD saved "+slot_file.filename().string()+" "+std::to_string(buf.size()));
 }
@@ -401,6 +394,9 @@ void slotFlushOnOpen() {
     dirty=true;
     return;
   }
+  // Leave the regular menu visible during a deferred write. Immediate
+  // exports run after the game resumes and never take ownership of the OSD.
+  if (dirty) draw();
   log("slot deferred write started");
   try {
     slotExport();
@@ -410,6 +406,4 @@ void slotFlushOnOpen() {
     // A card failure can be retried on the next open while RAM is valid.
     if(!slot_owned || writes!=slot_writes) slot_pending=false;
   }
-  osd(false);
-  dirty=true;
 }

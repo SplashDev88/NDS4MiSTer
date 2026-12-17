@@ -1648,12 +1648,12 @@ static inline void FinishModelPolygon(Polygon* poly, int nverts) noexcept
     }
 }
 
-void GPU3D::EnableDeferredModelOutput() noexcept
+void GPU3D::EnableDeferredModelOutput(bool mixedQuads) noexcept
 {
     // Other profiles may inspect derived fields during command execution.
     DeferModelOutput = ExternalCommandReplay && DenseModelGeometry &&
         !HighResolutionCoordinatesEnabled && !CompareSubmittedPolygons &&
-        !FixedWProjection && !UseLightingResultReuse && !UseHorizontalFirstQuads &&
+        !FixedWProjection && (!UseLightingResultReuse || mixedQuads) && !UseHorizontalFirstQuads &&
         !UseColoredQuads && !UseRowDepthRectangles;
 }
 
@@ -4815,6 +4815,17 @@ bool GPU3D::TrySubmitOrthographicQuad() noexcept
         }
     }
 
+    // The lighting cache also enables a dedicated orthographic path.
+    // Keep its finished outputs outside the pending suffix. Only close the
+    // suffix after all rejection tests, when the quad really will be added.
+    if constexpr (w == 4096)
+    {
+        if (ModelTail)
+        {
+            CompleteModelTail(CurPolygonRAM, NumPolygons, ModelTail);
+            ModelTail = 0;
+        }
+    }
     Polygon& poly = CurPolygonRAM[NumPolygons++];
     poly.NumVertices = 4;
     poly.Attr = CurPolygonAttr;

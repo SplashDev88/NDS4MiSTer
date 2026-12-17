@@ -2984,7 +2984,7 @@ private:
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
         u16* finalPassMinX, u16* finalPassMaxX,
-        std::vector<fpga3d::PackedCommand>* stripRow = nullptr);
+        std::vector<fpga3d::PackedCommand>* stripRow = nullptr, u8* zBounds = nullptr);
     bool DirectRasterOrder = false;
     bool SoftwareScheduleCulled = false;
     u32 BuildScanlinePolygonLists(int npolys, bool omitCoveredTiles = false);
@@ -3129,8 +3129,8 @@ private:
     static constexpr int StripHeight = 8;
     static constexpr int ModelStripHeight = 2 * StripHeight;
     std::array<std::vector<fpga3d::PackedCommand>, ModelStripHeight> StripRows;
-    void EmitPolygonStrip(int first, int height, bool split);
-    template<bool Cull, bool Dense=false> int EmitInteriorRows(RendererPolygon*, int y, int limit, int first, u8* depthBounds);
+    void EmitPolygonStrip(int first, int height, bool split, bool edgeBands, bool zCover);
+    template<bool Cull, bool Dense=false, bool Outdoor=false> int EmitInteriorRows(RendererPolygon*, int y, int limit, int first, u8* depthBounds);
     fpga3d::CompactProducer FpgaCompact;
     fpga3d::Admission FpgaAdmission;
     fpga3d::Profile FpgaProfile;

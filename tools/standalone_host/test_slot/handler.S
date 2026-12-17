@@ -184,11 +184,37 @@
     add r5,r11,#0x300
     cmp r9,#1
     ldrheq r0,[r5,#4]
+    @ Pack DISP3DCNT into the spare upper half of POWCNT1's slot.
+    @ Its ARM9 shadow is readable, unlike the GX command ports. Do
+    @ not acknowledge overflow flags (bits 12/13) or replay bit 15.
+    ldrheq r1,[r11,#0x60]
+    biceq r1,r1,#0xb000
+    orreq r0,r0,r1,lsl #16
     streq r0,[r10,#0xc0]
     moveq r1,#0
     streq r1,[r10,#0xc4]    @ no stale BLDY if the host cannot export
     ldrne r0,[r10,#0xc0]
     strhne r0,[r5,#4]
+    movne r1,r0,lsr #16
+    bicne r1,r1,#0xb000
+    strhne r1,[r11,#0x60]
+    @ Write-only 3D settings are exported alongside the BG offsets.
+    @ Never replay an uninitialized mirror or touch geometry FIFO ports.
+    cmp r9,#2
+    bne .Ldisplay
+    ldrb r0,[r10,#0xc6]
+    cmp r0,#1
+    bne .Ldisplay
+    add r4,r10,#0x120
+    ldmia r4!,{r0-r3}
+    str r0,[r11,#0x330]
+    str r1,[r11,#0x334]
+    str r2,[r11,#0x338]
+    str r3,[r11,#0x33c]
+    ldmia r4,{r0,r1}
+    str r0,[r11,#0x350]
+    str r1,[r11,#0x354]
+.Ldisplay:
     mov r4,r11
     add r5,r10,#0xd0
     mov r6,#2
