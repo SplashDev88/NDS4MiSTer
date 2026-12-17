@@ -193,6 +193,7 @@ void Vertex::DoSavestate(Savestate* file) noexcept
 
 void GPU3D::ResetRenderingState() noexcept
 {
+    LatchedModelTail = 0;
     // Power-off replaces the latched plane even without a SWAP. A renderer
     // retaining its previous pixels must not reuse a pre-reset identity hint.
     RenderFrameIdentical = false;
@@ -216,6 +217,7 @@ void GPU3D::ResetRenderingState() noexcept
 
 void GPU3D::Reset() noexcept
 {
+    ModelTail = 0;
     LightingCacheValid = 0;
     CmdFIFO.Clear();
     CmdPIPE.Clear();
@@ -348,6 +350,14 @@ void GPU3D::Reset() noexcept
 
 void GPU3D::DoSavestate(Savestate* file) noexcept
 {
+    // Persist the same concrete representation as an eager render. A save
+    // can arrive with a partially built next list and a pending display bank.
+    if (file->Saving)
+    {
+        PrepareModelOutput();
+        if (ModelTail) CompleteModelTail(CurPolygonRAM, NumPolygons, ModelTail);
+    }
+    LatchedModelTail = ModelTail = 0;
     if (!file->Saving)
     {
         LightingCacheValid = 0;
@@ -1015,6 +1025,107 @@ void ClipSegment(Vertex* outbuf, const Vertex* vin, const Vertex* vout)
 #undef INTERPOLATE
 }
 
+// Exact linear interpolation for the ordinary outside-to-inside edge.
+// All attributes share n/d. Truncate toward zero, including decreasing
+// coordinates and negative texture values, as in ClipSegment.
+struct ModelEdge
+{
+    u32 n, d, scale;
+
+    ModelEdge(u32 numerator, u32 denominator) noexcept
+        : n(numerator), d(denominator)
+    {
+        // 0 < n < d <= 2^31. Binary64 exactly represents n * 2^32.
+        // Correct the possible last-bit rounding before using the ratio.
+        scale = u32((4294967296.0 * double(n)) / double(d));
+        const std::uint64_t target = std::uint64_t(n) << 32;
+        const std::uint64_t product = std::uint64_t(scale) * d;
+        if (product > target) --scale;
+        else if (target - product >= d) ++scale;
+    }
+
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    inline int32x4_t mix4(int32x4_t a, int32x4_t b) const noexcept
+    {
+        const uint32x4_t mag = vreinterpretq_u32_s32(vabdq_s32(a,b));
+        const uint32x2_t ratio = vdup_n_u32(scale);
+        const uint32x4_t base = vcombine_u32(
+            vshrn_n_u64(vmull_u32(vget_low_u32(mag), ratio), 32),
+            vshrn_n_u64(vmull_u32(vget_high_u32(mag), ratio), 32));
+        const uint32x4_t remainder = vmlsq_n_u32(vmulq_n_u32(mag, n), base, d);
+        const uint32x4_t q = vsubq_u32(base, vcgeq_u32(remainder, vdupq_n_u32(d)));
+        const uint32x4_t first = vreinterpretq_u32_s32(a);
+        return vreinterpretq_s32_u32(vbslq_u32(vcltq_s32(b, a),
+            vsubq_u32(first, q), vaddq_u32(first, q)));
+    }
+#endif
+
+    inline s32 mix(s32 a, s32 b) const noexcept
+    {
+        const u32 sign = 0u - u32(b < a);
+        const u32 magnitude = ((u32(b) - u32(a)) ^ sign) - sign;
+        u32 q = u32((std::uint64_t(magnitude) * scale) >> 32);
+        // q underestimates floor(magnitude*n/d) by at most one since
+        // magnitude < 2^32. The residual is in [0,2*d) so the low word
+        // of the subtraction is the full unsigned residual even at d=2^31.
+        q += magnitude*n - q*d >= d;
+        return s32(u32(a) + ((q ^ sign) - sign));
+    }
+};
+
+template<int comp, s32 plane, bool attribs>
+static inline void ClipModelSegment(const GPU3D& gpu, Vertex* out,
+                                    const Vertex* a, const Vertex* b) noexcept
+{
+    if constexpr (attribs)
+    {
+        if (gpu.DenseModelGeometryEnabled())
+        {
+            const auto f = NDS4MiSTerResolveGXClipFactors<plane>(
+                a->Position[comp], a->Position[3], b->Position[comp], b->Position[3]);
+            if (!f.Widened && f.Numerator < 0 && f.Denominator < f.Numerator)
+            {
+#ifndef NDS4MISTER_DISABLE_GEOMETRY_WORK_COUNTERS
+                ++NDS4MiSTerClipInterp;
+#endif
+                const ModelEdge edge(0u - u32(f.Numerator), 0u - u32(f.Denominator));
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+                // The clipped coordinate comes from W. Use its lane for S,
+                // then process the three color channels together with T.
+                auto pos = [](const Vertex* v) {
+                    return vsetq_lane_s32(v->TexCoords[0], vld1q_s32(v->Position), comp);
+                };
+                auto tint = [](const Vertex* v) {
+                    const auto tail = vset_lane_s32(v->TexCoords[1], vdup_n_s32(v->Color[2]), 1);
+                    return vcombine_s32(vld1_s32(v->Color), tail);
+                };
+                const auto p = edge.mix4(pos(a), pos(b));
+                const auto c = edge.mix4(tint(a), tint(b));
+                const auto w = vgetq_lane_s32(p, 3);
+                vst1q_s32(out->Position, vsetq_lane_s32(s32(u32(plane)*u32(w)), p, comp));
+                vst1_s32(out->Color, vget_low_s32(c));
+                out->Color[2] = vgetq_lane_s32(c, 2);
+                out->TexCoords[0] = s16(vgetq_lane_s32(p, comp));
+                out->TexCoords[1] = s16(vgetq_lane_s32(c, 3));
+#else
+                if constexpr (comp != 0) out->Position[0] = edge.mix(a->Position[0], b->Position[0]);
+                if constexpr (comp != 1) out->Position[1] = edge.mix(a->Position[1], b->Position[1]);
+                if constexpr (comp != 2) out->Position[2] = edge.mix(a->Position[2], b->Position[2]);
+                out->Position[3] = edge.mix(a->Position[3], b->Position[3]);
+                out->Position[comp] = s32(u32(plane) * u32(out->Position[3]));
+                for (int j = 0; j < 3; ++j)
+                    out->Color[j] = edge.mix(a->Color[j], b->Color[j]);
+                for (int j = 0; j < 2; ++j)
+                    out->TexCoords[j] = s16(edge.mix(a->TexCoords[j], b->TexCoords[j]));
+#endif
+                out->Clipped = true;
+                return;
+            }
+        }
+    }
+    ClipSegment<comp, plane, attribs>(out, a, b);
+}
+
 // Every caller's vertex array holds 10 entries (SubmitPolygon's clippedvertices,
 // the box-test faces, temp below). A convex quad clipped against the six planes
 // never exceeds that, but a twisted or self-intersecting quad can: each outside
@@ -1050,14 +1161,14 @@ int ClipAgainstPlane(const GPU3D& gpu, Vertex* vertices, int nverts, int clipsta
             Vertex* vprev = &vertices[prev];
             if (vprev->Position[comp] <= vprev->Position[3] && c < MaxClipVertices)
             {
-                ClipSegment<comp, 1, attribs>(&temp[c], &vtx, vprev);
+                ClipModelSegment<comp, 1, attribs>(gpu, &temp[c], &vtx, vprev);
                 c++;
             }
 
             Vertex* vnext = &vertices[next];
             if (vnext->Position[comp] <= vnext->Position[3] && c < MaxClipVertices)
             {
-                ClipSegment<comp, 1, attribs>(&temp[c], &vtx, vnext);
+                ClipModelSegment<comp, 1, attribs>(gpu, &temp[c], &vtx, vnext);
                 c++;
             }
         }
@@ -1077,14 +1188,14 @@ int ClipAgainstPlane(const GPU3D& gpu, Vertex* vertices, int nverts, int clipsta
             Vertex* vprev = &temp[prev];
             if (vprev->Position[comp] >= -vprev->Position[3] && c < MaxClipVertices)
             {
-                ClipSegment<comp, -1, attribs>(&vertices[c], &vtx, vprev);
+                ClipModelSegment<comp, -1, attribs>(gpu, &vertices[c], &vtx, vprev);
                 c++;
             }
 
             Vertex* vnext = &temp[next];
             if (vnext->Position[comp] >= -vnext->Position[3] && c < MaxClipVertices)
             {
-                ClipSegment<comp, -1, attribs>(&vertices[c], &vtx, vnext);
+                ClipModelSegment<comp, -1, attribs>(gpu, &vertices[c], &vtx, vnext);
                 c++;
             }
         }
@@ -1125,6 +1236,39 @@ static inline int FirstMapClipAxis(const Vertex* vertices, int nverts, int clips
     return crossY ? 1 : 0;
 }
 
+// Dense model axes may become fully contained after a preceding cut.
+// Check the *current* intersections, including W. ClipAgainstPlane has
+// already normalized the color of every vertex, even the shared prefix.
+template<int axis>
+static inline bool ModelAxisInside(const Vertex* v, int n, int start)
+{
+    if (n < start) return false;
+    for (int i=start; i<n; ++i)
+    {
+        const s32* p=v[i].Position;
+        const u32 w=u32(p[3]);
+        if (p[3]<0 || u32(p[axis])+w>2*w) return false;
+    }
+    return true;
+}
+
+// Only the first active axis is eligible. Any earlier cut could have
+// changed the vertices. Ignore strips with a shared prefix, since those
+// vertices always survive the first plane. Negative W retains the full path.
+static inline bool ModelAxisEmpty(const Vertex* v, int n, int axis)
+{
+    if (!n || v[0].Position[3] < 0) return false;
+    const bool high = v[0].Position[axis] > v[0].Position[3];
+    if (!high && v[0].Position[axis] >= -v[0].Position[3]) return false;
+    for (int i=1; i<n; ++i)
+    {
+        const s32* p = v[i].Position;
+        if (p[3] < 0 || (high ? p[axis] <= p[3] : p[axis] >= -p[3]))
+            return false;
+    }
+    return true;
+}
+
 template<bool attribs>
 int ClipPolygon(GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
 {
@@ -1150,9 +1294,28 @@ int ClipPolygon(GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
             return nverts;
     }
 
-    const int first = attribs && gpu.FixedWProjectionEnabled() &&
-                      gpu.NarrowOverlaySpansEnabled()
+    // A side crossing on a perspective model can also leave the earlier
+    // planes untouched. FirstMapClipAxis validates W and normalized color
+    // for each polygon and all later planes see the actual intersections.
+    const int first = attribs && (gpu.DenseModelGeometryEnabled() ||
+                      (gpu.FixedWProjectionEnabled() && gpu.NarrowOverlaySpansEnabled()))
         ? FirstMapClipAxis(vertices,nverts,clipstart) : 2;
+    if constexpr (attribs)
+    {
+        if (gpu.DenseModelGeometryEnabled() && !clipstart &&
+            ModelAxisEmpty(vertices,nverts,first))
+            return 0;
+        if (gpu.DenseModelGeometryEnabled() && first > 0)
+        {
+            if (first == 2)
+                nverts = ClipAgainstPlane<2, true>(gpu, vertices, nverts, clipstart);
+            if (first == 1 || !ModelAxisInside<1>(vertices, nverts, clipstart))
+                nverts = ClipAgainstPlane<1, true>(gpu, vertices, nverts, clipstart);
+            if (!ModelAxisInside<0>(vertices, nverts, clipstart))
+                nverts = ClipAgainstPlane<0, true>(gpu, vertices, nverts, clipstart);
+            return nverts;
+        }
+    }
     if (first >= 2)
         nverts = ClipAgainstPlane<2, attribs>(gpu, vertices, nverts, clipstart);
     if (first >= 1)
@@ -1286,6 +1449,220 @@ void GPU3D::SubmitPolygon() noexcept
     SubmitPolygonImpl<false>();
 }
 
+static inline void ExpandModelColor(Vertex& v) noexcept
+{
+    v.FinalColor[0] = v.Color[0] >> 12;
+    if (v.FinalColor[0]) v.FinalColor[0] = ((v.FinalColor[0] << 4) + 0xF);
+    v.FinalColor[1] = v.Color[1] >> 12;
+    if (v.FinalColor[1]) v.FinalColor[1] = ((v.FinalColor[1] << 4) + 0xF);
+    v.FinalColor[2] = v.Color[2] >> 12;
+    if (v.FinalColor[2]) v.FinalColor[2] = ((v.FinalColor[2] << 4) + 0xF);
+}
+
+// For full-screen model views, both clipped numerators are at
+// most 256*d. With a ten-bit normalized divisor, rounding that
+// divisor down can increase a quotient by less than 256/512.
+// Rounding the reciprocal up adds less than 1/8192. The estimate
+// cannot fall below the exact integer result. Correct it once
+// against the full divisor, with a 32-bit product (d <= 131070).
+static inline NDS4MiSTerGXViewportQuotients ModelViewport16(u32 nx, u32 ny, u32 d)
+{
+    const u32 shift = d >= 512 ? 22 - __builtin_clz(d) : 0;
+    const u32 inv = d >= 512
+        ? NDS4MiSTerPerspectiveCeilMagic[(d >> shift) - 512]
+        : NDS4MiSTerRasterMagic[d] + 1;
+    auto divide = [=](u32 num) -> u32 {
+        const u32 q = u32((std::uint64_t(num >> shift) * inv) >> 32);
+        return q - (q*d > num);
+    };
+    return {divide(nx*256), divide(ny*192)};
+}
+
+// An ordinary final X is always 0..511. Only the fixed full-screen
+// viewport may leave a negative X for the display bank to project.
+static inline void ProjectModelVertex(Vertex& v) noexcept
+{
+    const u32 w = v.Position[3];
+    u32 x = 0, y = 0;
+    if (w)
+    {
+        u32 nx = u32(v.Position[0]) + w, ny = w - u32(v.Position[1]);
+        if (w <= 0xffffu && nx <= w*2 && ny <= w*2)
+        {
+            const auto q = ModelViewport16(nx, ny, w*2);
+            x = q.X;
+            y = q.Y;
+        }
+        else
+        {
+            const bool high = w > 0xffffu;
+            const u32 den = (w >> high) * 2u;
+            const auto q = NDS4MiSTerGXDivideViewportPair(
+                (nx >> high) * 256u, (ny >> high) * 192u, den);
+            x = q.X & 0x1ff;
+            y = q.Y & 0xff;
+        }
+    }
+    v.FinalPosition[0] = x;
+    v.FinalPosition[1] = y;
+    v.HiresPosition[0] = x << 4;
+    v.HiresPosition[1] = y << 4;
+    ExpandModelColor(v);
+}
+
+template<bool fixed, bool display = false>
+static inline void FinishModelPolygon(Polygon* poly, int nverts) noexcept
+{
+    // determine bounds of the polygon
+    // also determine the W shift and normalize W
+    // normalization works both ways
+    // (ie two W's that span 12 bits or less will be brought to 16 bits)
+
+    u32 vtop = 0, vbot = 0;
+    s32 ytop = 192, ybot = 0;
+    s32 xtop = 256, xbot = 0;
+    u32 wsize = 0;
+
+    for (int i = 0; i < nverts; i++)
+    {
+        Vertex* vtx = poly->Vertices[i];
+
+        if constexpr (display)
+        {
+            if (vtx->FinalPosition[0] < 0) ProjectModelVertex(*vtx);
+        }
+        if (vtx->FinalPosition[1] < ytop)
+        {
+            xtop = vtx->FinalPosition[0];
+            ytop = vtx->FinalPosition[1];
+            vtop = i;
+        }
+        if (vtx->FinalPosition[1] > ybot || (vtx->FinalPosition[1] == ybot && vtx->FinalPosition[0] > xbot))
+        {
+            xbot = vtx->FinalPosition[0];
+            ybot = vtx->FinalPosition[1];
+            vbot = i;
+        }
+
+        if constexpr (!fixed)
+        {
+            u32 w = (u32)vtx->Position[3];
+            if (w == 0) poly->Degenerate = true;
+            // The highest occupied bit of the union is the maximum bit
+            // width of this polygon, including shared strip vertices.
+            if constexpr (display)
+                wsize |= w;
+            else
+                wsize = std::max(wsize, NDS4MiSTerGXNormalizedWSize(w));
+        }
+    }
+
+    poly->VTop = vtop; poly->VBottom = vbot;
+    poly->YTop = ytop; poly->YBottom = ybot;
+    poly->XTop = xtop; poly->XBottom = xbot;
+
+    if (ybot > 192) poly->Degenerate = true;
+
+    poly->SortKey = (ybot << 8) | ytop;
+    if (poly->Translucent) poly->SortKey |= 0x10000;
+
+    if constexpr (display)
+    {
+        wsize = NDS4MiSTerGXNormalizedWSize(wsize);
+        // Each W is already truncated to 24 unsigned bits during submission.
+        // In W-buffer mode this is the depth, rounded down to the same
+        // multiple used by the polygon's 16-bit W representation.
+        if (poly->WBuffer && wsize <= 24)
+        {
+            if (wsize <= 16)
+            {
+                for (int i = 0; i < nverts; ++i)
+                {
+                    const u32 w = poly->Vertices[i]->Position[3];
+                    poly->FinalW[i] = w << (16 - wsize);
+                    poly->FinalZ[i] = w;
+                }
+            }
+            else
+            {
+                const u32 shift = wsize - 16;
+                for (int i = 0; i < nverts; ++i)
+                {
+                    const u32 w = u32(poly->Vertices[i]->Position[3]) >> shift;
+                    poly->FinalW[i] = w;
+                    poly->FinalZ[i] = w << shift;
+                }
+            }
+            return;
+        }
+    }
+
+
+    for (int i = 0; i < nverts; i++)
+    {
+        Vertex* vtx = poly->Vertices[i];
+        if constexpr (fixed)
+        {
+            // 20-bit W is normalized by four bits. Keep signed division
+            // here so that negative depth rounds toward zero, too.
+            poly->FinalW[i] = 1 << 15;
+            const s32 depth = vtx->Position[2] / 32 + 0x3fff;
+            poly->FinalZ[i] = poly->WBuffer ? (1 << 19) :
+                (depth > 0x7fff ? 0xffffff : std::max(0, depth) << 9);
+            continue;
+        }
+        s32 w, wshifted;
+
+        // W is normalized, such that all the polygon's W values fit within 16 bits
+        // the viewport transform for X/Y/Z uses the original W values, but
+        // when W-buffering is used, the normalized W is used
+        // W normalization is applied to separate polygons, even within strips
+
+        if (wsize < 16)
+        {
+            w = vtx->Position[3] << (16 - wsize);
+            wshifted = w >> (16 - wsize);
+        }
+        else
+        {
+            w = vtx->Position[3] >> (wsize - 16);
+            wshifted = w << (wsize - 16);
+        }
+
+        s32 z;
+        if (poly->WBuffer)
+            z = wshifted;
+        else if (vtx->Position[3])
+            z = (NDS4MiSTerGXDivideZ(
+                    vtx->Position[2],
+                    static_cast<u32>(vtx->Position[3])) + 0x3FFF) * 0x200;
+        else
+            z = 0x7FFE00;
+
+        // checkme (Z<0 shouldn't be possible, but Z>0xFFFFFF is possible)
+        if (z < 0) z = 0;
+        else if (z > 0xFFFFFF) z = 0xFFFFFF;
+
+        poly->FinalZ[i] = z;
+        poly->FinalW[i] = w;
+    }
+}
+
+void GPU3D::EnableDeferredModelOutput() noexcept
+{
+    // Other profiles may inspect derived fields during command execution.
+    DeferModelOutput = ExternalCommandReplay && DenseModelGeometry &&
+        !HighResolutionCoordinatesEnabled && !CompareSubmittedPolygons &&
+        !FixedWProjection && !UseLightingResultReuse && !UseHorizontalFirstQuads &&
+        !UseColoredQuads && !UseRowDepthRectangles;
+}
+
+void GPU3D::CompleteModelTail(Polygon* bank, u32 count, u32 tail) noexcept
+{
+    for (u32 i = count - tail; i < count; ++i)
+        FinishModelPolygon<false, true>(&bank[i], bank[i].NumVertices);
+}
+
 template<bool fixed>
 void GPU3D::SubmitPolygonImpl() noexcept
 {
@@ -1356,7 +1733,11 @@ void GPU3D::SubmitPolygonImpl() noexcept
         }
 #endif
 
-        dot = ((s64)v1->Position[0] * normalX) + ((s64)v1->Position[1] * normalY) + ((s64)v1->Position[3] * normalZ);
+        // The common shift above fits each component in a signed word.
+        // Keep a 64-bit accumulator, allowing ARM to use SMULL and SMLAL.
+        dot = ((s64)v1->Position[0] * s32(normalX)) +
+              ((s64)v1->Position[1] * s32(normalY)) +
+              ((s64)v1->Position[3] * s32(normalZ));
     }
 
     bool facingview = (dot <= 0);
@@ -1422,8 +1803,24 @@ void GPU3D::SubmitPolygonImpl() noexcept
         }
     }
 
-    for (int i = clipstart; i < nverts; i++)
-        clippedvertices[i] = TempVertexBuffer[i];
+    if (DenseModelGeometry && !HighResolutionCoordinatesEnabled)
+    {
+        // New model vertices only need position, color, texture coordinates
+        // and the clip flag. Projection and polygon assembly supply all
+        // output fields later. Keep full copies of the shared strip prefix.
+        for (int i = clipstart; i < nverts; ++i)
+        {
+            auto& v = clippedvertices[i];
+            constexpr auto inputBytes = offsetof(Vertex, FinalPosition);
+            memcpy(&v, &TempVertexBuffer[i], inputBytes);
+            memset(reinterpret_cast<u8*>(&v) + inputBytes, 0, sizeof(v) - inputBytes);
+        }
+    }
+    else
+    {
+        for (int i = clipstart; i < nverts; ++i)
+            clippedvertices[i] = TempVertexBuffer[i];
+    }
 
     // detect lines, for the OpenGL renderer
 
@@ -1460,125 +1857,140 @@ void GPU3D::SubmitPolygonImpl() noexcept
         return;
     }
 
-    // compute screen coordinates
-
-    for (int i = clipstart; i < nverts; i++)
+    // Zero-dot rejection reads projected coordinates, unless bit 13
+    // disables the test or a 24-bit W cannot exceed the current limit.
+    const bool projectAtDisplay = !fixed && DeferModelOutput &&
+        Viewport[0] == 0 && Viewport[3] == 0 &&
+        Viewport[4] == 256 && Viewport[5] == 192 &&
+        ((CurPolygonAttr & (1u<<13)) || ZeroDotWLimit >= 0xffffff);
+    if (!projectAtDisplay)
     {
-        Vertex* vtx = &clippedvertices[i];
+        // A strip may cross viewport and zero-dot register writes. Recover
+        // its original two positions on local copies before testing it.
+        if (!fixed && DeferModelOutput)
+            for (int i = 0; i < clipstart; ++i)
+                if (clippedvertices[i].FinalPosition[0] < 0)
+                    ProjectModelVertex(clippedvertices[i]);
+        // compute screen coordinates
 
-        if constexpr (fixed)
-        {
-            // W exceeds 16 bits. Truncate the two numerators before the
-            // viewport multiply, just as in the DS divider below.
-            constexpr u32 w = 1u << 19;
-            const u32 x = (w + u32(vtx->Position[0])) >> 1;
-            const u32 y = (w - u32(vtx->Position[1])) >> 1;
-            vtx->FinalPosition[0] = (((x * Viewport[4]) >> 19) + Viewport[0]) & 0x1ff;
-            vtx->FinalPosition[1] = (((y * Viewport[5]) >> 19) + Viewport[3]) & 0xff;
-            vtx->HiresPosition[0] = vtx->FinalPosition[0] << 4;
-            vtx->HiresPosition[1] = vtx->FinalPosition[1] << 4;
-            continue;
-        }
-
-        // W is truncated to 24 bits at this point
-        // if this W is zero, the polygon isn't rendered
-        vtx->Position[3] &= 0x00FFFFFF;
-
-        // viewport transform
-        // note: the DS performs these divisions using a 32-bit divider
-        // thus, if W is greater than 0xFFFF, some precision is sacrificed
-        // to make the numbers fit into the divider
-        u32 posX, posY;
-        u32 w = vtx->Position[3];
-        if (w == 0)
-        {
-            posX = 0;
-            posY = 0;
-        }
-        else
-        {
-            posX = vtx->Position[0] + w;
-            posY = -vtx->Position[1] + w;
-            u32 den = w;
-
-            if (w > 0xFFFF)
-            {
-                posX >>= 1;
-                posY >>= 1;
-                den  >>= 1;
-            }
-
-            den <<= 1;
-#if defined(__arm__)
-            const auto viewportQuotients =
-                NDS4MiSTerGXDivideViewportPair(
-                    posX * Viewport[4], posY * Viewport[5], den);
-            posX = viewportQuotients.X + Viewport[0];
-            posY = viewportQuotients.Y + Viewport[3];
-#else
-            // Desktop targets have hardware integer division; keep upstream's
-            // shorter native path there. The paired reciprocal is specifically
-            // for Cortex-A9, where both operations call a software divider.
-            posX = ((posX * Viewport[4]) / den) + Viewport[0];
-            posY = ((posY * Viewport[5]) / den) + Viewport[3];
-#endif
-        }
-
-        vtx->FinalPosition[0] = posX & 0x1FF;
-        vtx->FinalPosition[1] = posY & 0xFF;
-
-        // High-resolution coordinates are consumed only by the OpenGL and
-        // compute renderers. Native software rendering uses FinalPosition;
-        // avoid two 64-bit divisions per vertex when its owner has selected
-        // that fixed path. Keep a deterministic native-resolution fallback
-        // rather than retaining stale vertex data.
-        if (HighResolutionCoordinatesEnabled && w != 0)
-        {
-            posX = ((((s64)(vtx->Position[0] + w) * Viewport[4]) << 4) / (((s64)w) << 1)) + (Viewport[0] << 4);
-            posY = ((((s64)(-vtx->Position[1] + w) * Viewport[5]) << 4) / (((s64)w) << 1)) + (Viewport[3] << 4);
-
-            vtx->HiresPosition[0] = posX & 0x1FFF;
-            vtx->HiresPosition[1] = posY & 0xFFF;
-        }
-        else if (!HighResolutionCoordinatesEnabled)
-        {
-            vtx->HiresPosition[0] = vtx->FinalPosition[0] << 4;
-            vtx->HiresPosition[1] = vtx->FinalPosition[1] << 4;
-        }
-    }
-
-    // zero-dot W check:
-    // * if the polygon's vertices all have the same screen coordinates, it is considered to be zero-dot
-    // * if all the vertices have a W greater than the threshold defined in register 0x04000610,
-    //   the polygon is rejected, unless bit13 in the polygon attributes is set
-
-    if (!(CurPolygonAttr & (1<<13)))
-    {
-        bool zerodot = true;
-        bool allbehind = true;
-
-        for (int i = 0; i < nverts; i++)
+        for (int i = clipstart; i < nverts; i++)
         {
             Vertex* vtx = &clippedvertices[i];
 
-            if (vtx->FinalPosition[0] != clippedvertices[0].FinalPosition[0] ||
-                vtx->FinalPosition[1] != clippedvertices[0].FinalPosition[1])
+            if constexpr (fixed)
             {
-                zerodot = false;
-                break;
+                // W exceeds 16 bits. Truncate the two numerators before the
+                // viewport multiply, just as in the DS divider below.
+                constexpr u32 w = 1u << 19;
+                const u32 x = (w + u32(vtx->Position[0])) >> 1;
+                const u32 y = (w - u32(vtx->Position[1])) >> 1;
+                vtx->FinalPosition[0] = (((x * Viewport[4]) >> 19) + Viewport[0]) & 0x1ff;
+                vtx->FinalPosition[1] = (((y * Viewport[5]) >> 19) + Viewport[3]) & 0xff;
+                vtx->HiresPosition[0] = vtx->FinalPosition[0] << 4;
+                vtx->HiresPosition[1] = vtx->FinalPosition[1] << 4;
+                continue;
             }
 
-            if (vtx->Position[3] <= ZeroDotWLimit)
+            // W is truncated to 24 bits at this point
+            // if this W is zero, the polygon isn't rendered
+            vtx->Position[3] &= 0x00FFFFFF;
+
+            // viewport transform
+            // note: the DS performs these divisions using a 32-bit divider
+            // thus, if W is greater than 0xFFFF, some precision is sacrificed
+            // to make the numbers fit into the divider
+            u32 posX, posY;
+            u32 w = vtx->Position[3];
+            if (w == 0)
             {
-                allbehind = false;
-                break;
+                posX = 0;
+                posY = 0;
+            }
+            else
+            {
+                posX = vtx->Position[0] + w;
+                posY = -vtx->Position[1] + w;
+                u32 den = w;
+
+                if (w > 0xFFFF)
+                {
+                    posX >>= 1;
+                    posY >>= 1;
+                    den  >>= 1;
+                }
+
+                den <<= 1;
+    #if defined(__arm__)
+                const auto viewportQuotients =
+                    NDS4MiSTerGXDivideViewportPair(
+                        posX * Viewport[4], posY * Viewport[5], den);
+                posX = viewportQuotients.X + Viewport[0];
+                posY = viewportQuotients.Y + Viewport[3];
+    #else
+                // Desktop targets have hardware integer division; keep upstream's
+                // shorter native path there. The paired reciprocal is specifically
+                // for Cortex-A9, where both operations call a software divider.
+                posX = ((posX * Viewport[4]) / den) + Viewport[0];
+                posY = ((posY * Viewport[5]) / den) + Viewport[3];
+    #endif
+            }
+
+            vtx->FinalPosition[0] = posX & 0x1FF;
+            vtx->FinalPosition[1] = posY & 0xFF;
+
+            // High-resolution coordinates are consumed only by the OpenGL and
+            // compute renderers. Native software rendering uses FinalPosition;
+            // avoid two 64-bit divisions per vertex when its owner has selected
+            // that fixed path. Keep a deterministic native-resolution fallback
+            // rather than retaining stale vertex data.
+            if (HighResolutionCoordinatesEnabled && w != 0)
+            {
+                posX = ((((s64)(vtx->Position[0] + w) * Viewport[4]) << 4) / (((s64)w) << 1)) + (Viewport[0] << 4);
+                posY = ((((s64)(-vtx->Position[1] + w) * Viewport[5]) << 4) / (((s64)w) << 1)) + (Viewport[3] << 4);
+
+                vtx->HiresPosition[0] = posX & 0x1FFF;
+                vtx->HiresPosition[1] = posY & 0xFFF;
+            }
+            else if (!HighResolutionCoordinatesEnabled)
+            {
+                vtx->HiresPosition[0] = vtx->FinalPosition[0] << 4;
+                vtx->HiresPosition[1] = vtx->FinalPosition[1] << 4;
             }
         }
 
-        if (zerodot && allbehind)
+        // zero-dot W check:
+        // * if the polygon's vertices all have the same screen coordinates, it is considered to be zero-dot
+        // * if all the vertices have a W greater than the threshold defined in register 0x04000610,
+        //   the polygon is rejected, unless bit13 in the polygon attributes is set
+
+        if (!(CurPolygonAttr & (1<<13)))
         {
-            LastStripPolygon = NULL;
-            return;
+            bool zerodot = true;
+            bool allbehind = true;
+
+            for (int i = 0; i < nverts; i++)
+            {
+                Vertex* vtx = &clippedvertices[i];
+
+                if (vtx->FinalPosition[0] != clippedvertices[0].FinalPosition[0] ||
+                    vtx->FinalPosition[1] != clippedvertices[0].FinalPosition[1])
+                {
+                    zerodot = false;
+                    break;
+                }
+
+                if (vtx->Position[3] <= ZeroDotWLimit)
+                {
+                    allbehind = false;
+                    break;
+                }
+            }
+
+            if (zerodot && allbehind)
+            {
+                LastStripPolygon = NULL;
+                return;
+            }
         }
     }
 
@@ -1644,122 +2056,80 @@ void GPU3D::SubmitPolygonImpl() noexcept
         poly->NumVertices += 2;
     }
 
-    for (int i = clipstart; i < nverts; i++)
+    if (projectAtDisplay)
     {
-        Vertex* vtx = &CurVertexRAM[NumVertices];
-        *vtx = clippedvertices[i];
-        poly->Vertices[i] = vtx;
-
-        NumVertices++;
-        poly->NumVertices++;
-
-        vtx->FinalColor[0] = vtx->Color[0] >> 12;
-        if (vtx->FinalColor[0]) vtx->FinalColor[0] = ((vtx->FinalColor[0] << 4) + 0xF);
-        vtx->FinalColor[1] = vtx->Color[1] >> 12;
-        if (vtx->FinalColor[1]) vtx->FinalColor[1] = ((vtx->FinalColor[1] << 4) + 0xF);
-        vtx->FinalColor[2] = vtx->Color[2] >> 12;
-        if (vtx->FinalColor[2]) vtx->FinalColor[2] = ((vtx->FinalColor[2] << 4) + 0xF);
+        // A clipped vertex only supplies input fields. Initialize all
+        // delayed attributes in the destination, including invisible slots
+        // that a subsequent save may still serialize in the inactive bank.
+        for (int i = clipstart; i < nverts; ++i)
+        {
+            auto& v = CurVertexRAM[NumVertices++];
+            constexpr auto prefix = offsetof(Vertex, FinalPosition);
+            memcpy(&v, &clippedvertices[i], prefix);
+            v.Position[3] &= 0x00ffffff;
+            v.FinalPosition[0] = -1;
+            v.FinalPosition[1] = 0;
+            v.HiresPosition[0] = v.HiresPosition[1] = 0;
+            v.FinalColor[0] = v.FinalColor[1] = v.FinalColor[2] = 0;
+            poly->Vertices[i] = &v;
+        }
+        poly->NumVertices = nverts;
     }
-
-    // determine bounds of the polygon
-    // also determine the W shift and normalize W
-    // normalization works both ways
-    // (ie two W's that span 12 bits or less will be brought to 16 bits)
-
-    u32 vtop = 0, vbot = 0;
-    s32 ytop = 192, ybot = 0;
-    s32 xtop = 256, xbot = 0;
-    u32 wsize = 0;
-
-    for (int i = 0; i < nverts; i++)
+    else
     {
-        Vertex* vtx = poly->Vertices[i];
+        for (int i = clipstart; i < nverts; i++)
+        {
+            Vertex* vtx = &CurVertexRAM[NumVertices];
+            *vtx = clippedvertices[i];
+            poly->Vertices[i] = vtx;
 
-        if (vtx->FinalPosition[1] < ytop)
-        {
-            xtop = vtx->FinalPosition[0];
-            ytop = vtx->FinalPosition[1];
-            vtop = i;
-        }
-        if (vtx->FinalPosition[1] > ybot || (vtx->FinalPosition[1] == ybot && vtx->FinalPosition[0] > xbot))
-        {
-            xbot = vtx->FinalPosition[0];
-            ybot = vtx->FinalPosition[1];
-            vbot = i;
-        }
+            NumVertices++;
+            poly->NumVertices++;
 
-        if constexpr (!fixed)
-        {
-            u32 w = (u32)vtx->Position[3];
-            if (w == 0) poly->Degenerate = true;
-            wsize = std::max(wsize, NDS4MiSTerGXNormalizedWSize(w));
+            ExpandModelColor(*vtx);
         }
     }
 
-    poly->VTop = vtop; poly->VBottom = vbot;
-    poly->YTop = ytop; poly->YBottom = ybot;
-    poly->XTop = xtop; poly->XBottom = xbot;
-
-    if (ybot > 192) poly->Degenerate = true;
-
-    poly->SortKey = (ybot << 8) | ytop;
-    if (poly->Translucent) poly->SortKey |= 0x10000;
-
+    // W-buffering is a property of this submission. A later SWAP can
+    // change the mode before the renderer reads the latched polygon list.
     poly->WBuffer = (FlushAttributes & 0x2);
-
-    for (int i = 0; i < nverts; i++)
-    {
-        Vertex* vtx = poly->Vertices[i];
-        if constexpr (fixed)
-        {
-            // 20-bit W is normalized by four bits. Keep signed division
-            // here so that negative depth rounds toward zero, too.
-            poly->FinalW[i] = 1 << 15;
-            const s32 depth = vtx->Position[2] / 32 + 0x3fff;
-            poly->FinalZ[i] = (FlushAttributes & 2) ? (1 << 19) :
-                (depth > 0x7fff ? 0xffffff : std::max(0, depth) << 9);
-            continue;
-        }
-        s32 w, wshifted;
-
-        // W is normalized, such that all the polygon's W values fit within 16 bits
-        // the viewport transform for X/Y/Z uses the original W values, but
-        // when W-buffering is used, the normalized W is used
-        // W normalization is applied to separate polygons, even within strips
-
-        if (wsize < 16)
-        {
-            w = vtx->Position[3] << (16 - wsize);
-            wshifted = w >> (16 - wsize);
-        }
-        else
-        {
-            w = vtx->Position[3] >> (wsize - 16);
-            wshifted = w << (wsize - 16);
-        }
-
-        s32 z;
-        if (FlushAttributes & 0x2)
-            z = wshifted;
-        else if (vtx->Position[3])
-            z = (NDS4MiSTerGXDivideZ(
-                    vtx->Position[2],
-                    static_cast<u32>(vtx->Position[3])) + 0x3FFF) * 0x200;
-        else
-            z = 0x7FFE00;
-
-        // checkme (Z<0 shouldn't be possible, but Z>0xFFFFFF is possible)
-        if (z < 0) z = 0;
-        else if (z > 0xFFFFFF) z = 0xFFFFFF;
-
-        poly->FinalZ[i] = z;
-        poly->FinalW[i] = w;
-    }
+    if (!fixed && DeferModelOutput)
+        ++ModelTail;
+    else
+        FinishModelPolygon<fixed>(poly, nverts);
 
     if (PolygonMode >= 2)
         LastStripPolygon = poly;
     else
         LastStripPolygon = NULL;
+}
+
+// Equivalent to AddCycles for a short, fixed step. A newly
+// submitted vertex always enters its final three cycles with seven
+// outstanding. Preserve the polygon slot mask and all visible counters.
+template<int clocks, bool submitted = false>
+static inline void StepModelPipeline(GPU3D& g) noexcept
+{
+    g.CycleCount += clocks;
+    if constexpr (submitted)
+        g.VertexPipeline = 7 - clocks;
+    else if (g.VertexPipeline > 0)
+        g.VertexPipeline = g.VertexPipeline > clocks ? g.VertexPipeline - clocks : 0;
+    if (g.PolygonPipeline <= 0) return;
+    if (g.PolygonPipeline <= clocks)
+    {
+        g.PolygonPipeline = 0;
+        g.VertexSlotCounter = 0;
+        g.VertexSlotsFree = 1;
+        return;
+    }
+    g.PolygonPipeline -= clocks;
+    g.VertexSlotCounter += clocks;
+    while (g.VertexSlotCounter > 9)
+    {
+        g.VertexSlotCounter -= 9;
+        g.VertexSlotsFree >>= 1;
+    }
 }
 
 void GPU3D::SubmitVertex() noexcept
@@ -1922,8 +2292,13 @@ void GPU3D::SubmitVertex() noexcept
         break;
     }
 
-    VertexPipeline = 7;
-    AddCycles(3);
+    if (DenseModelGeometry)
+        StepModelPipeline<3, true>(*this);
+    else
+    {
+        VertexPipeline = 7;
+        AddCycles(3);
+    }
 }
 
 // Preserve the qualified Beta12 arithmetic as the path for other games.
@@ -2496,6 +2871,115 @@ static inline void TransformTextureCoordinatesMode1(const s16* raw, const s32* m
 #endif
 }
 
+inline bool GPU3D::ExecuteExternalVertex(u8 c, u32 param) noexcept
+{
+    switch (c)
+    {
+    case 0x20: // vertex color
+        VertexPipelineCmdDelayed6();
+        {
+            const u32 color = param;
+            VertexColor[0] = color & 0x1F;
+            VertexColor[1] = (color >> 5) & 0x1F;
+            VertexColor[2] = (color >> 10) & 0x1F;
+        }
+        return true;
+
+    case 0x21: // normal
+        VertexPipelineCmdDelayed4();
+        Normal[0] = (s16)((param & 0x000003FF) << 6) >> 6;
+        Normal[1] = (s16)((param & 0x000FFC00) >> 4) >> 6;
+        Normal[2] = (s16)((param & 0x3FF00000) >> 14) >> 6;
+        if (UseLightingResultReuse) CalculateLighting(param);
+        else CalculateLightingUncached();
+        return true;
+
+    case 0x22: // texcoord
+        if (DenseModelGeometry && NormalPipeline == 0)
+            StepModelPipeline<1>(*this);
+        else
+            VertexPipelineCmdDelayed4();
+        RawTexCoords[0] = param & 0xFFFF;
+        RawTexCoords[1] = param >> 16;
+        if ((TexParam >> 30) == 1 && !TextureMatrixKnownIdentity)
+        {
+            if (UsePairedTextureCoordinates)
+                TransformTextureCoordinatesMode1(RawTexCoords, TexMatrix, TexCoords);
+            else
+            {
+                TexCoords[0] = (RawTexCoords[0]*TexMatrix[0] + RawTexCoords[1]*TexMatrix[4] + TexMatrix[8] + TexMatrix[12]) >> 12;
+                TexCoords[1] = (RawTexCoords[0]*TexMatrix[1] + RawTexCoords[1]*TexMatrix[5] + TexMatrix[9] + TexMatrix[13]) >> 12;
+            }
+        }
+        else
+        {
+            TexCoords[0] = RawTexCoords[0];
+            TexCoords[1] = RawTexCoords[1];
+        }
+        return true;
+
+    case 0x23: // 16-bit vertex, two normalized FIFO entries
+        ExecParams[ExecParamCount++] = param;
+        if (ExecParamCount == 1)
+        {
+            VertexPipelineSubmitCmd();
+        }
+        else
+        {
+            if (DenseModelGeometry)
+                StepModelPipeline<1>(*this);
+            else
+                AddCycles(1);
+            ExecParamCount = 0;
+            CurVertex[0] = ExecParams[0] & 0xFFFF;
+            CurVertex[1] = ExecParams[0] >> 16;
+            CurVertex[2] = ExecParams[1] & 0xFFFF;
+            SubmitVertex();
+        }
+        return true;
+
+    case 0x24: // 10-bit vertex
+        VertexPipelineSubmitCmd();
+        CurVertex[0] = (param & 0x000003FF) << 6;
+        CurVertex[1] = (param & 0x000FFC00) >> 4;
+        CurVertex[2] = (param & 0x3FF00000) >> 14;
+        SubmitVertex();
+        return true;
+
+    case 0x25: // vertex XY
+        VertexPipelineSubmitCmd();
+        CurVertex[0] = param & 0xFFFF;
+        CurVertex[1] = param >> 16;
+        SubmitVertex();
+        return true;
+
+    case 0x26: // vertex XZ
+        VertexPipelineSubmitCmd();
+        CurVertex[0] = param & 0xFFFF;
+        CurVertex[2] = param >> 16;
+        SubmitVertex();
+        return true;
+
+    case 0x27: // vertex YZ
+        VertexPipelineSubmitCmd();
+        CurVertex[1] = param & 0xFFFF;
+        CurVertex[2] = param >> 16;
+        SubmitVertex();
+        return true;
+
+    case 0x28: // 10-bit delta vertex
+        VertexPipelineSubmitCmd();
+        CurVertex[0] += (s16)((param & 0x000003FF) << 6) >> 6;
+        CurVertex[1] += (s16)((param & 0x000FFC00) >> 4) >> 6;
+        CurVertex[2] += (s16)((param & 0x3FF00000) >> 14) >> 6;
+        SubmitVertex();
+        return true;
+
+    default:
+        return false;
+    }
+}
+
 void GPU3D::ExecuteCommand() noexcept
 {
     CmdFIFOEntry entry = ExternalCommandReplay &&
@@ -2526,108 +3010,7 @@ void GPU3D::ExecuteCommand() noexcept
     // directly, avoiding the generic parameter-count lookup, validity tree,
     // and large switch dispatch while preserving the same pipeline helpers and
     // SubmitVertex implementation byte-for-byte.
-    if (ExternalCommandReplay)
-    {
-        switch (c)
-        {
-        case 0x20: // vertex color
-            VertexPipelineCmdDelayed6();
-            {
-                const u32 color = entry.Param;
-                VertexColor[0] = color & 0x1F;
-                VertexColor[1] = (color >> 5) & 0x1F;
-                VertexColor[2] = (color >> 10) & 0x1F;
-            }
-            return;
-
-        case 0x21: // normal
-            VertexPipelineCmdDelayed4();
-            Normal[0] = (s16)((entry.Param & 0x000003FF) << 6) >> 6;
-            Normal[1] = (s16)((entry.Param & 0x000FFC00) >> 4) >> 6;
-            Normal[2] = (s16)((entry.Param & 0x3FF00000) >> 14) >> 6;
-            if (UseLightingResultReuse) CalculateLighting(entry.Param);
-            else CalculateLightingUncached();
-            return;
-
-        case 0x22: // texcoord
-            VertexPipelineCmdDelayed4();
-            RawTexCoords[0] = entry.Param & 0xFFFF;
-            RawTexCoords[1] = entry.Param >> 16;
-            if ((TexParam >> 30) == 1 && !TextureMatrixKnownIdentity)
-            {
-                if (UsePairedTextureCoordinates)
-                    TransformTextureCoordinatesMode1(RawTexCoords, TexMatrix, TexCoords);
-                else
-                {
-                    TexCoords[0] = (RawTexCoords[0]*TexMatrix[0] + RawTexCoords[1]*TexMatrix[4] + TexMatrix[8] + TexMatrix[12]) >> 12;
-                    TexCoords[1] = (RawTexCoords[0]*TexMatrix[1] + RawTexCoords[1]*TexMatrix[5] + TexMatrix[9] + TexMatrix[13]) >> 12;
-                }
-            }
-            else
-            {
-                TexCoords[0] = RawTexCoords[0];
-                TexCoords[1] = RawTexCoords[1];
-            }
-            return;
-
-        case 0x23: // 16-bit vertex, two normalized FIFO entries
-            ExecParams[ExecParamCount++] = entry.Param;
-            if (ExecParamCount == 1)
-            {
-                VertexPipelineSubmitCmd();
-            }
-            else
-            {
-                AddCycles(1);
-                ExecParamCount = 0;
-                CurVertex[0] = ExecParams[0] & 0xFFFF;
-                CurVertex[1] = ExecParams[0] >> 16;
-                CurVertex[2] = ExecParams[1] & 0xFFFF;
-                SubmitVertex();
-            }
-            return;
-
-        case 0x24: // 10-bit vertex
-            VertexPipelineSubmitCmd();
-            CurVertex[0] = (entry.Param & 0x000003FF) << 6;
-            CurVertex[1] = (entry.Param & 0x000FFC00) >> 4;
-            CurVertex[2] = (entry.Param & 0x3FF00000) >> 14;
-            SubmitVertex();
-            return;
-
-        case 0x25: // vertex XY
-            VertexPipelineSubmitCmd();
-            CurVertex[0] = entry.Param & 0xFFFF;
-            CurVertex[1] = entry.Param >> 16;
-            SubmitVertex();
-            return;
-
-        case 0x26: // vertex XZ
-            VertexPipelineSubmitCmd();
-            CurVertex[0] = entry.Param & 0xFFFF;
-            CurVertex[2] = entry.Param >> 16;
-            SubmitVertex();
-            return;
-
-        case 0x27: // vertex YZ
-            VertexPipelineSubmitCmd();
-            CurVertex[1] = entry.Param & 0xFFFF;
-            CurVertex[2] = entry.Param >> 16;
-            SubmitVertex();
-            return;
-
-        case 0x28: // 10-bit delta vertex
-            VertexPipelineSubmitCmd();
-            CurVertex[0] += (s16)((entry.Param & 0x000003FF) << 6) >> 6;
-            CurVertex[1] += (s16)((entry.Param & 0x000FFC00) >> 4) >> 6;
-            CurVertex[2] += (s16)((entry.Param & 0x3FF00000) >> 14) >> 6;
-            SubmitVertex();
-            return;
-
-        default:
-            break;
-        }
-    }
+    if (ExternalCommandReplay && ExecuteExternalVertex(c, entry.Param)) return;
 
     const bool valid =
         c == 0x00 ||
@@ -3312,6 +3695,33 @@ void GPU3D::FinishWork(s32 cycles) noexcept
     GXStat &= ~(1<<27);
 }
 
+// A ready slot takes one clock. A pipeline finishing at its next
+// slot takes 10 - counter clocks. Only merge the following one-clock
+// word when the first cannot exhaust this Run's remaining time.
+static inline bool StepModelPair(GPU3D& g) noexcept
+{
+    if (g.VertexSlotsFree & 1u)
+    {
+        if (g.CycleCount >= 0) return false;
+        g.NormalPipeline = 0;
+        StepModelPipeline<2>(g);
+        return true;
+    }
+    if (g.CycleCount > -10 || u32(g.VertexSlotCounter) > 9u ||
+        g.PolygonPipeline <= 0 || g.PolygonPipeline > 10 - g.VertexSlotCounter)
+        return false;
+
+    const s32 clocks = 11 - g.VertexSlotCounter;
+    g.CycleCount += clocks;
+    if (g.VertexPipeline > 0)
+        g.VertexPipeline = g.VertexPipeline > clocks ? g.VertexPipeline - clocks : 0;
+    g.NormalPipeline = 0;
+    g.PolygonPipeline = 0;
+    g.VertexSlotCounter = 0;
+    g.VertexSlotsFree = 1;
+    return true;
+}
+
 void GPU3D::Run() noexcept
 {
     const auto commandsEmpty = [this]() noexcept {
@@ -3341,6 +3751,89 @@ void GPU3D::Run() noexcept
                 if (NumTestCommands == 0)    GXStat &= ~(1<<0);
             }
 
+            // Vertex and attribute words do not change the GX stack,
+            // test flags or swap state. Consume a contiguous run with a
+            // local cursor, preserving every command's cycle boundary.
+            if (DenseModelGeometry && ExternalCommandReplay &&
+                ExternalBatchRead != ExternalBatchCount)
+            {
+                const auto* const data = ExternalBatch.data();
+                const u32 end = ExternalBatchCount;
+                u32 i = ExternalBatchRead;
+                while (i < end && CycleCount <= 0)
+                {
+                    if (GroupModelAttributes)
+                    {
+                        // The usual TEXCOORD is immediately followed by a
+                        // vertex. Consume its word here only if the next word
+                        // can still execute. A pending normal or an exhausted
+                        // clock budget stays on the ordinary dispatch path.
+                        if (data[i].Command == 0x22 && i+1 < end &&
+                            CycleCount < 0 && NormalPipeline == 0 &&
+                            ((TexParam >> 30) != 1 || TextureMatrixKnownIdentity))
+                        {
+                            const u32 uv = data[i++].Param;
+                            RawTexCoords[0] = TexCoords[0] = s16(uv);
+                            RawTexCoords[1] = TexCoords[1] = s16(uv >> 16);
+                            StepModelPipeline<1>(*this);
+                        }
+                        // COLOR often separates TEXCOORD from VTX_16. When
+                        // all possible delays fit, keep the next word local
+                        // and preserve the six-cycle color dependency.
+                        if (data[i].Command == 0x20 && i+1 < end &&
+                            CycleCount <= -3 && NormalPipeline == 0 && VertexPipeline <= 4)
+                        {
+                            if (VertexPipeline == 4) StepModelPipeline<3>(*this);
+                            else if (VertexPipeline == 3) StepModelPipeline<2>(*this);
+                            else StepModelPipeline<1>(*this);
+                            const u32 color = data[i++].Param;
+                            VertexColor[0] = color & 31;
+                            VertexColor[1] = (color >> 5) & 31;
+                            VertexColor[2] = (color >> 10) & 31;
+                        }
+                    }
+                    if (data[i].Command == 0x23 && !ExecParamCount &&
+                        end - i >= 2 && data[i+1].Command == 0x23)
+                    {
+                        // VTX_16 is the dominant two-word command. Keep the
+                        // partial state if only the first word fits in time.
+                        const auto xy = data[i++].Param;
+                        ExecParams[0] = xy;
+                        if (!StepModelPair(*this))
+                        {
+                            VertexPipelineSubmitCmd();
+                            if (CycleCount > 0)
+                            {
+                                ExecParamCount = 1;
+                                break;
+                            }
+                            StepModelPipeline<1>(*this);
+                        }
+                        const auto z = data[i++].Param;
+                        ExecParams[1] = z;
+                        CurVertex[0] = xy & 0xFFFF;
+                        CurVertex[1] = xy >> 16;
+                        CurVertex[2] = z & 0xFFFF;
+                        SubmitVertex();
+                    }
+                    else
+                    {
+                        if (!ExecuteExternalVertex(data[i].Command, data[i].Param)) break;
+                        ++i;
+                    }
+                }
+                if (i != ExternalBatchRead)
+                {
+#ifndef NDS4MISTER_DISABLE_GEOMETRY_WORK_COUNTERS
+                    NDS4MiSTerGXExecuted += i - ExternalBatchRead;
+#endif
+                    if (i == end)
+                        ExternalBatchRead = ExternalBatchCount = 0;
+                    else
+                        ExternalBatchRead = i;
+                    continue;
+                }
+            }
             ExecuteCommand();
         }
     }
@@ -3378,12 +3871,14 @@ void GPU3D::CheckFIFODMA() noexcept
 
 // The high bit selects translucency and the next two bytes contain
 // bottom and top Y. Keep input order for ties and for manual translucency.
-// Bound the temporary data to the NSMB map's polygon count range.
+// Keep the smaller map scratch space. A full geometry bank needs eleven
+// index bits. The combined 17-bit sort key and index still fit in u32.
+template<unsigned Bits>
 static bool OrderMapPolygons(Polygon* bank, u32 count, u32 opaque,
                              bool manual, Polygon** out) noexcept
 {
-    if (count < 500 || count > 1024 || opaque > count) return false;
-    u32 ids[1024], topOrder[1024];
+    if (count < 500 || count > (1u << Bits) || opaque > count) return false;
+    u32 ids[1u << Bits], topOrder[1u << Bits];
     u16 top[256] = {}, bottom[512] = {};
     u32 n = 0, trans = opaque;
     for (u32 i = 0; i < count; ++i)
@@ -3397,7 +3892,7 @@ static bool OrderMapPolygons(Polygon* bank, u32 count, u32 opaque,
             out[trans++] = bank+i;
             continue;
         }
-        ids[n++] = (key << 10) | i;
+        ids[n++] = (key << Bits) | i;
         ++top[key & 255];
         ++bottom[key >> 8];
     }
@@ -3416,12 +3911,12 @@ static bool OrderMapPolygons(Polygon* bank, u32 count, u32 opaque,
     for (u32 j = 0; j < n; ++j)
     {
         const u32 v = ids[j];
-        topOrder[top[(v >> 10) & 255]++] = v;
+        topOrder[top[(v >> Bits) & 255]++] = v;
     }
     for (u32 j = 0; j < n; ++j)
     {
         const u32 v = topOrder[j];
-        out[bottom[v >> 18]++] = bank + (v & 1023);
+        out[bottom[v >> (Bits + 8)]++] = bank + (v & ((1u << Bits) - 1));
     }
     return true;
 }
@@ -3476,6 +3971,49 @@ bool YSort(Polygon* a, Polygon* b)
     return a->SortKey < b->SortKey;
 }
 
+void GPU3D::OrderModelBank(Polygon* bank, u32 count, u32 opaque, u32 attributes) noexcept
+{
+    const bool sortedMap = ExternalCommandReplay && !HighResolutionCoordinatesEnabled &&
+        ((FixedWProjection && (attributes & 2) &&
+          OrderMapPolygons<10>(bank, count, opaque,
+              attributes & 1, RenderPolygonRAM.data())) ||
+         (DenseModelGeometry &&
+          OrderMapPolygons<11>(bank, count, opaque,
+              attributes & 1, RenderPolygonRAM.data())));
+    const bool sortedOpaqueRuns = !sortedMap && UseLightingResultReuse && (attributes & 1) &&
+        opaque >= 128 && TrySortOpaqueRuns(
+            bank, count, opaque, RenderPolygonRAM.data());
+    if (count && !sortedMap && !sortedOpaqueRuns)
+    {
+        // separate translucent polygons from opaque ones
+
+        u32 io = 0, it = opaque;
+        for (u32 i = 0; i < count; i++)
+        {
+            Polygon* poly = &bank[i];
+            if (poly->Translucent)
+                RenderPolygonRAM[it++] = poly;
+            else
+                RenderPolygonRAM[io++] = poly;
+        }
+
+        // apply Y-sorting
+
+        std::stable_sort(RenderPolygonRAM.begin(),
+            RenderPolygonRAM.begin() + ((attributes & 0x1) ? opaque : count),
+            YSort);
+    }
+}
+
+void GPU3D::PrepareModelOutput() noexcept
+{
+    if (!LatchedModelTail) return;
+    Polygon* bank = &PolygonRAM[CurRAMBank ? 0 : 2048];
+    CompleteModelTail(bank, RenderNumPolygons, LatchedModelTail);
+    OrderModelBank(bank, RenderNumPolygons, LatchedOpaque, LatchedOrder);
+    LatchedModelTail = 0;
+}
+
 void GPU3D::VBlank() noexcept
 {
     if (GeometryEnabled)
@@ -3492,33 +4030,16 @@ void GPU3D::VBlank() noexcept
                     NumPolygons <= previous.size() && NumPolygons == RenderNumPolygons;
                 if (compare)
                     std::copy_n(RenderPolygonRAM.begin(), NumPolygons, previous.begin());
-                const bool sortedMap = ExternalCommandReplay && FixedWProjection &&
-                    !HighResolutionCoordinatesEnabled && (FlushAttributes & 2) &&
-                    OrderMapPolygons(CurPolygonRAM, NumPolygons, NumOpaquePolygons,
-                        FlushAttributes & 1, RenderPolygonRAM.data());
-                const bool sortedOpaqueRuns = !sortedMap && UseLightingResultReuse && (FlushAttributes & 1) &&
-                    NumOpaquePolygons >= 128 && TrySortOpaqueRuns(
-                        CurPolygonRAM, NumPolygons, NumOpaquePolygons, RenderPolygonRAM.data());
-                if (NumPolygons && !sortedMap && !sortedOpaqueRuns)
+                // Always exchange banks and latch the count and draw state.
+                // A newer swap may supersede an undrawn bank as a whole.
+                LatchedModelTail = ModelTail;
+                if (LatchedModelTail)
                 {
-                    // separate translucent polygons from opaque ones
-
-                    u32 io = 0, it = NumOpaquePolygons;
-                    for (u32 i = 0; i < NumPolygons; i++)
-                    {
-                        Polygon* poly = &CurPolygonRAM[i];
-                        if (poly->Translucent)
-                            RenderPolygonRAM[it++] = poly;
-                        else
-                            RenderPolygonRAM[io++] = poly;
-                    }
-
-                    // apply Y-sorting
-
-                    std::stable_sort(RenderPolygonRAM.begin(),
-                        RenderPolygonRAM.begin() + ((FlushAttributes & 0x1) ? NumOpaquePolygons : NumPolygons),
-                        YSort);
+                    LatchedOpaque = NumOpaquePolygons;
+                    LatchedOrder = FlushAttributes;
                 }
+                else
+                    OrderModelBank(CurPolygonRAM, NumPolygons, NumOpaquePolygons, FlushAttributes);
 
                 RenderNumPolygons = NumPolygons;
                 if (compare)
@@ -3590,6 +4111,7 @@ void GPU3D::VBlank() noexcept
 
         if (FlushRequest)
         {
+            ModelTail = 0;
             CurRAMBank = CurRAMBank?0:1;
             CurVertexRAM = &VertexRAM[CurRAMBank ? 6144 : 0];
             CurPolygonRAM = &PolygonRAM[CurRAMBank ? 2048 : 0];
@@ -3713,6 +4235,12 @@ void GPU3D::WriteExternalNormalizedCommand(u8 command, u32 val) noexcept
     else                       CmdFIFOWrite(entry);
 }
 
+bool GPU3D::CanQueueModelVertices() const noexcept
+{
+    return DenseModelGeometry && ExternalCommandReplay && GeometryEnabled &&
+           CmdPIPE.IsEmpty() && !NDS4MiSTer::Trace2DEnabled();
+}
+
 void GPU3D::WriteExternalNormalizedCommandTriple(
     u32 packedCommands, u32 val0, u32 val1, u32 val2) noexcept
 {
@@ -3737,7 +4265,8 @@ void GPU3D::WriteExternalNormalizedCommandTriple(
     // P020 extends the already-qualified Portrait admission path to retail
     // MKDS's existing paired-coordinate policy. This only batches queue
     // bookkeeping; command execution and every fallback remain unchanged.
-    if (ExternalCommandReplay && (UseSpriteRasterSpans
+    // Dense geometry uses the same validated triples and slot checks.
+    if (ExternalCommandReplay && (UseSpriteRasterSpans || DenseModelGeometry
 #if NDS4MISTER_MKDS_BATCH_TRIPLES
         || UsePairedTextureCoordinates
 #endif

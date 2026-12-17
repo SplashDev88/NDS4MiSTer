@@ -275,6 +275,8 @@ public:
     bool FieldHashEnabled() const noexcept { return FieldHash; }
     void SetVectorWDepthEnabled(bool enabled) noexcept { VectorWDepth = enabled; }
     bool VectorWDepthEnabled() const noexcept { return VectorWDepth; }
+    void SetDenseModelGeometryEnabled(bool enabled) noexcept { DenseModelGeometry = enabled; }
+    bool DenseModelGeometryEnabled() const noexcept { return DenseModelGeometry; }
     void SetOccludedSpanCullingEnabled(bool enabled) noexcept { CullOccludedSpans = enabled; }
     bool OccludedSpanCullingEnabled() const noexcept { return CullOccludedSpans; }
     void SetApproximateFactorsEnabled(bool enabled, bool useNeutralWhite = true) noexcept
@@ -329,6 +331,9 @@ public:
     void CheckFIFOIRQ() noexcept;
     void CheckFIFODMA() noexcept;
 
+    // Set once after selecting a matched external replay profile.
+    void EnableDeferredModelOutput() noexcept;
+    void PrepareModelOutput() noexcept;
     void VBlank() noexcept;
 
     void SetRenderXPos(u16 xpos, u16 mask) noexcept;
@@ -345,6 +350,41 @@ public:
     // unchanged.
     void WriteExternalNormalizedCommandTriple(
         u32 packedCommands, u32 val0, u32 val1, u32 val2) noexcept;
+    // Admit a contiguous run within the caller's existing clock slice.
+    // The reader returns zero when it reaches a different packet encoding.
+    // Only color, normal, texture coordinate and vertex tags qualify. A
+    // full queue or any other command returns control to ordinary replay.
+    bool CanQueueModelVertices() const noexcept;
+    template<typename Read>
+    u32 WriteExternalVertexRun(u32 groups, Read read) noexcept
+    {
+        if (!CanQueueModelVertices()) return 0;
+        auto* dst = ExternalBatch.data() + ExternalBatchCount;
+        auto room = ExternalBatch.size() - ExternalBatchCount;
+        u32 i = 0;
+        while (i < groups && room >= 3)
+        {
+            u32 a, b, c;
+            const u32 tags = read(i, a, b, c);
+            if ((tags & 0x00f8f8f8u) != 0x00202020u) break;
+            dst[0].Command = u8(tags);
+            dst[1].Command = u8(tags >> 8);
+            dst[2].Command = u8(tags >> 16);
+            dst[0].Param = a;
+            dst[1].Param = b;
+            dst[2].Param = c;
+            ++i;
+            dst += 3;
+            room -= 3;
+        }
+        if (i)
+        {
+            ExternalBatchCount += i * 3;
+            GXStat |= (1u << 27);
+        }
+        return i;
+    }
+
     u8 Read8(u32 addr) noexcept;
     u16 Read16(u32 addr) noexcept;
     u32 Read32(u32 addr) noexcept;
@@ -385,6 +425,7 @@ private:
     void VecTest(u32 param) noexcept;
     void CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept;
     CmdFIFOEntry CmdFIFORead() noexcept;
+    bool ExecuteExternalVertex(u8 command, u32 param) noexcept;
     void ExternalBatchWrite(const CmdFIFOEntry& entry) noexcept;
     CmdFIFOEntry ExternalBatchPop() noexcept;
     bool ExternalCommandsEmpty() const noexcept;
@@ -547,6 +588,15 @@ public:
     bool NarrowOverlaySpans = false;
     bool FieldHash = false;
     bool VectorWDepth = false;
+    bool DenseModelGeometry = false;
+    bool DeferModelOutput = false;
+    bool GroupModelAttributes = false;
+    u32 ModelTail = 0;
+    u32 LatchedModelTail = 0;
+    u32 LatchedOpaque = 0;
+    u32 LatchedOrder = 0;
+    void OrderModelBank(Polygon* bank, u32 count, u32 opaque, u32 attributes) noexcept;
+    void CompleteModelTail(Polygon* bank, u32 count, u32 tail) noexcept;
     bool CullOccludedSpans = false;
     bool FilterUnchangedTextureBlocks = false;
     NDS4MiSTerBoxHistory box_history_;

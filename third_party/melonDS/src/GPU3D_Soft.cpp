@@ -425,7 +425,8 @@ u32* SoftTexcacheLoader::GenerateTexture(
     u32 width, u32 height, u32 layers)
 {
     // Each decoded layer owns one maximum-alpha word per texture row.
-    // Qualified opacity metadata appends one additional word per layer.
+    // Qualified opacity metadata appends an opacity flag and, for
+    // selected repeating textures, a bit per group of 4 by 2 texels.
     // It is refreshed with the pixels by the existing cache invalidation.
     return new u32[LayerStride(width, height) * layers];
 }
@@ -455,6 +456,22 @@ void SoftTexcacheLoader::UploadTexture(
         }
         // Decoded alpha is 0..31: AND stays 31 only for fully opaque textures.
         destination[pixels + height] = combinedAlpha == 31;
+        if (CellWords(width, height))
+        {
+            u32* cells = destination + pixels + height + 1;
+            for (u32 y = 0; y < height; y += 2)
+            {
+                const u32* p = destination + y * 128;
+                u32 bits = 0;
+                for (u32 i = 0; i < 32; ++i, p += 4)
+                {
+                    const u32 any = p[0] | p[1] | p[2] | p[3] |
+                                    p[128] | p[129] | p[130] | p[131];
+                    if (any >> 24) bits |= 1u << i;
+                }
+                cells[y >> 1] = bits;
+            }
+        }
     }
     else
     {
@@ -3609,7 +3626,7 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
             auto& out = Grouped ? *stripRow : FpgaFrame.packedCommands;
             auto room = [&]() {
                 if constexpr (Grouped)
-                    return FpgaFrame.published + out.size() < FpgaFrame.commandCapacity;
+                    return out.size() < FpgaFrame.commandCapacity;
                 return FpgaFrame.commandCount() < FpgaFrame.commandCapacity;
             };
             auto packed = [&](const fpga3d::PackedCommand& c) {
@@ -5959,11 +5976,50 @@ void SoftRenderer3D::ClearRasterRow(s32 y, s32 clipStartX, s32 clipEndX)
     std::fill_n(AttrBuffer + offset, end - first, RasterClearAttr);
 }
 
+// Each bit covers four adjacent columns on two neighboring texture rows.
+// The mask wraps horizontally, so a negative start or a seam crossing
+// needs no special case. Spans wider than one period test every column.
+static inline bool EmptyTextureBox(const u32* cells, unsigned rowMask,
+                                   int s0, int t0, int s1, int t1)
+{
+    const int l = std::min(s0, s1) >> 6, r = std::max(s0, s1) >> 6;
+    const int top = std::min(t0, t1) >> 5, bottom = std::max(t0, t1) >> 5;
+    const unsigned shift = unsigned(l) & 31;
+    const u32 mask = ~0u >> (31 - std::min(r - l, 31));
+    const u32 bits = (mask << shift) | (mask >> ((0u - shift) & 31));
+    for (int i = top; i <= bottom; ++i)
+        if (cells[unsigned(i) & rowMask] & bits) return false;
+    return true;
+}
+
+// A perspective span uses a common interpolation factor for S and T.
+// Bound the path at equal intervals of that factor, independent of screen X.
+// Rounding a subdivision endpoint down to 12.4 preserves the texel cell
+// containing it. Include both ends in each box.
+static inline bool EmptyTexturePath(const u32* cells, unsigned rowMask,
+                                    int s0, int t0, int s1, int t1)
+{
+    if (EmptyTextureBox(cells, rowMask, s0, t0, s1, t1)) return true;
+    const int ds = s1 - s0, dt = t1 - t0;
+    if (std::abs(ds) < 64 || std::abs(dt) < 32) return false;
+    int s = s0, t = t0;
+    for (int k = 1; k <= (8); ++k)
+    {
+        const int nextS = s0 + ((ds * k) >> 3);
+        const int nextT = t0 + ((dt * k) >> 3);
+        if (!EmptyTextureBox(cells, rowMask, s, t, nextS, nextT)) return false;
+        s = nextS;
+        t = nextT;
+    }
+    return true;
+}
+
 // Keep endpoints and prepared fields for consecutive rows of one edge
 // pair. The caller stops the run at the next vertex or strip boundary.
 // Return the first row requiring normal clipping or span construction.
+template<bool Cull, bool Dense>
 [[gnu::noinline]] int SoftRenderer3D::EmitInteriorRows(
-    RendererPolygon* rp, int y, int limit, int first)
+    RendererPolygon* rp, int y, int limit, int first, u8* depthBounds)
 {
     auto& l = rp->SlopeL;
     auto& r = rp->SlopeR;
@@ -5990,6 +6046,27 @@ void SoftRenderer3D::ClearRasterRow(s32 y, s32 clipStartX, s32 clipEndX)
     const auto& v1 = *p.Vertices[b];
     const auto& v2 = *p.Vertices[c];
     const auto& v3 = *p.Vertices[d];
+    // With AA and edge marking off, keep the opaque fill rules from
+    // RenderPolygonScanlineImpl. Translucent edges still fill on both sides.
+    const bool clipped = EffectiveDispCnt == 9 && rp->PixelState.PolyAlpha == 31;
+    const auto& ps=rp->PixelState;
+    const bool opaque=Cull && clipped && ps.CachedModulate &&
+        ps.TexturePixels[ps.TextureWidth*ps.TextureHeight+ps.TextureHeight]!=0;
+    // Maximum alpha is refreshed for each row when its layer is decoded.
+    // Only ordinary modulated textures with unmirrored T repeat qualify.
+    const u32* alphaRows = Cull && !opaque && ps.CachedModulate &&
+        (ps.TextureWrapFlags & 10u) == 2u && ps.TextureHeight <= 256 ?
+        ps.TexturePixels + ps.TextureWidth * ps.TextureHeight : nullptr;
+    const u32* cells = alphaRows && ps.TextureWrapFlags == 3 &&
+        TextureCache.Loader().CellWords(ps.TextureWidth, ps.TextureHeight)
+        ? alphaRows + ps.TextureHeight + 1 : nullptr;
+    // The sequels use many narrow, opaque W-buffered triangles. With
+    // independent rows their last and overlapping edges can reuse the
+    // prepared edge pair. Swapped edges still use the ordinary path.
+    constexpr bool narrow = Dense;
+    static_assert(!Dense || !Cull);
+    const bool leftFill = !clipped || l.Negative || !l.XMajor;
+    const bool rightFill = !clipped || (!r.Negative && r.XMajor) || r.Increment==0;
     const bool solid = rp->PixelState.ConstantVertexColor;
     // As in Interpolate for a qualified perspective edge, arithmetic shift
     // gives the correct floor for negative deltas. W and UV are 16-bit.
@@ -5999,23 +6076,86 @@ void SoftRenderer3D::ClearRasterRow(s32 y, s32 clipStartX, s32 clipEndX)
     for (; y < limit; ++y)
     {
         auto& row = StripRows[y - first];
-        if (FpgaFrame.published + row.size() >= FpgaFrame.commandCapacity) break;
+        if (row.size() >= FpgaFrame.commandCapacity) break;
         const int start = rp->XL;
         int last = rp->XR;
         if (r.Increment == 0 && (l.Increment != 0 || start != last) && last != 0)
             --last;
         s32 fl, fr;
-        if (start < 0 || last >= 256 || start >= last ||
+        if (start < 0 || last >= 256 || start > last || (!narrow && start==last) ||
             !l.Interp.MapFraction(fl) || !r.Interp.MapFraction(fr)) break;
 
         s32 ll, lc, rl, rc;
-        l.EdgeParams<false>(&ll, &lc);
-        r.EdgeParams<false>(&rl, &rc);
+        if constexpr (Dense)
+        {
+            ll=l.OpaqueEdgeLength(); rl=r.OpaqueEdgeLength(); lc=rc=0;
+        }
+        else
+        {
+            l.EdgeParams<false>(&ll, &lc);
+            r.EdgeParams<false>(&rl, &rc);
+        }
         const int end = last + 1;
-        if (ll < 0 || rl < 0 || ll + rl > end - start) break;
+        if (ll<0 || rl<0) break;
+        int leftEnd=start+ll, rightBegin=end-rl;
+        int begin=leftFill ? start : leftEnd;
+        int finish=rightFill ? end : rightBegin;
+        if (ll+rl>=end-start || (clipped && y==p.YBottom-1))
+        {
+            if (!narrow)
+            {
+                if (clipped || ll+rl>end-start) break;
+            }
+            else
+            {
+                const bool bottom = y==p.YBottom-1;
+                const bool flat = bottom && (RasterX(&v1)!=RasterX(&v3));
+                const bool fillL = leftFill || (flat && l.XMajor) ||
+                    (l.Increment==r.Increment && start+ll==end);
+                const bool fillR = rightFill || (flat && r.XMajor);
+                leftEnd=std::min(leftEnd,end);
+                rightBegin=std::max(0,rightBegin);
+                // Repeated right-edge pixels use the ordinary two-span path.
+                if (fillR && rightBegin<leftEnd && !bottom && y!=p.YTop &&
+                    ps.CachedModulate && rp->DepthTest==DepthTest_LessThan_FrontFacing) break;
+                begin=fillL ? start : leftEnd;
+                rightBegin=std::max(leftEnd,rightBegin);
+                finish=fillR ? end : rightBegin;
+                if (begin>=finish)
+                {
+                    PrevIsShadowMask=false;
+                    FinalPassMinX[y]=std::min<u16>(FinalPassMinX[y],start);
+                    FinalPassMaxX[y]=std::max<u16>(FinalPassMaxX[y],end);
+                    rp->XL=l.Step();
+                    rp->XR=r.Step();
+                    continue;
+                }
+            }
+        }
         const s32 left=weighted(wa,wb,fl), right=weighted(wc,wd,fr);
         const s32 wl=left>>9, wr=right>>9;
         const s32 zl=left>>shift, zr=right>>shift;
+        // The perspective factor lies in [0,256]. Depth is between the
+        // endpoints. A strict comparison after dropping sixteen low bits
+        // cannot remove an equal-depth tie. Only trim proven hidden pixels.
+        u8* line = Cull ? depthBounds+(y-first)*256 : nullptr;
+        if (Cull && !(wl==wr && !(wl&127)) && begin<finish)
+        {
+            const u8 nearZ=u8(std::min(zl,zr)>>16);
+            // Move only the drawing limits. Keep the original edge
+            // positions, width and W values so that encode() starts the
+            // remaining span with the same interpolation offset.
+            while (begin < finish && line[begin] < nearZ) ++begin;
+            while (finish > begin && line[finish-1] < nearZ) --finish;
+            if (begin == finish)
+            {
+                PrevIsShadowMask=false;
+                FinalPassMinX[y]=std::min<u16>(FinalPassMinX[y], start);
+                FinalPassMaxX[y]=std::max<u16>(FinalPassMaxX[y], end);
+                if (y+1<p.YBottom) AdvanceMapRow(rp,y+1);
+                continue;
+            }
+        }
         const unsigned edge = y == p.YTop ? 4u : y == p.YBottom - 1 ? 8u : 0u;
         s32 red, green, blue, s, t, red2, green2, blue2, s2, t2;
         if (solid)
@@ -6034,19 +6174,39 @@ void SoftRenderer3D::ClearRasterRow(s32 y, s32 clipStartX, s32 clipEndX)
             Interpolator<1>::MapAttributes(fr, v2, v3, red2, green2, blue2, s2, t2);
         }
         auto& dst = row.emplace_back(fpga3d::PackedCommand::ForOverwrite{});
-        if (!words.encode(dst, start, end, start, end - start,
-            wl, wr, zl, zr, edge, lc, rc, start + ll, end - rl,
+        if (!words.encode<Dense>(dst, begin, finish, start, end - start,
+            wl, wr, zl, zr, edge, lc, rc, leftEnd, rightBegin,
             red, green, blue, s, t, red2, green2, blue2, s2, t2))
         {
             row.pop_back();
             break;
         }
+        // A successful perspective encoding has signed 12.4 texture
+        // endpoints. Positive W keeps the interpolated T within them.
+        // Only discard when every possibly addressed row is transparent.
+        // Advance edges and update the damage range even on a discard.
+        if (alphaRows && wl > 0 && wr > 0)
+        {
+            const int lo = std::min(t, t2) >> 4, hi = std::max(t, t2) >> 4;
+            if (hi - lo < 128)
+            {
+                int i = lo;
+                while (i <= hi && !alphaRows[unsigned(i) & (ps.TextureHeight - 1)]) ++i;
+                if (i > hi || (cells && EmptyTexturePath(cells,
+                        (ps.TextureHeight >> 1) - 1, s, t, s2, t2)))
+                    row.pop_back();
+            }
+        }
+        // Only a successfully emitted, fully opaque command establishes
+        // coverage. A farther upper bound remains conservative on overlap.
+        if (opaque)
+            std::memset(line+begin, std::max(zl,zr)>>16, finish-begin);
         PrevIsShadowMask = false;
         FinalPassMinX[y] = std::min<u16>(FinalPassMinX[y], start);
         FinalPassMaxX[y] = std::max<u16>(FinalPassMaxX[y], end);
         if (MapEdgesActive)
         {
-            if (y + 1 < p.YBottom) AdvanceMapRow(rp, y + 1);
+            if (y + 1 < p.YBottom) AdvanceMapRow<Dense>(rp, y + 1);
         }
         else
         {
@@ -6060,17 +6220,24 @@ void SoftRenderer3D::ClearRasterRow(s32 y, s32 clipStartX, s32 clipEndX)
 // Process each polygon's clipped vertical interval in one pass. The masks
 // select the union of all rows in the strip. Each polygon has a contiguous
 // [first,end) interval (including horizontal lines) from the ordinary schedule.
-void SoftRenderer3D::EmitPolygonStrip(int first)
+void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split)
 {
-    const int end = first + StripHeight;
+    const int end = first + height;
     auto& work = FpgaFrame.packedCommands;
+    // Build into bounded private row buffers. An uncommitted row can
+    // still be assigned to the next job once its exact size is known.
+    const auto appendRow = [&](const fpga3d::Command& cmd) {
+        if (split && work.size() < FpgaFrame.commandCapacity)
+            work.push_back(fpga3d::pack(cmd));
+        else FpgaFrame.append(cmd);
+    };
     for (int y = first; y < end; ++y)
     {
         auto& dst = StripRows[y - first];
         dst.clear();
         work.swap(dst);
         const auto offset = FirstPixelOffset + y * ScanlineWidth;
-        FpgaFrame.append(fpga3d::clear(y, ColorBuffer[offset], DepthBuffer[offset],
+        appendRow(fpga3d::clear(y, ColorBuffer[offset], DepthBuffer[offset],
             (AttrBuffer[offset] & 16) != 0, AttrBuffer[offset], EffectiveDispCnt));
         work.swap(dst);
         if (ClearAtRaster) ClearRasterRow(y, 0, 256);
@@ -6088,10 +6255,26 @@ void SoftRenderer3D::EmitPolygonStrip(int first)
         const unsigned i = ScanlineStartPolygonIndices[j];
         ActivePolygonMask[i / 32] |= 1u << (i % 32);
     }
+    // Keep bounds private to the strip. A conventional W-buffer test can
+    // only bring the closest depth nearer. Equal-depth, AA, shadow and
+    // stencil-dependent draws are excluded when qualifying the frame.
+    alignas(16) u8 bounds[ModelStripHeight * 256];
+    const bool cull = fpga3d::reuseJohtoModels && MapEdgesActive &&
+        EffectiveDispCnt == 9 && UseTextureCache && TextureCache.Loader().TrackOpacity &&
+        GPU3D.RenderAlphaRef < 31;
+    if (cull) std::memset(bounds,0xff,sizeof(bounds));
+    // A translucent depth write can prevent a nearer, opaque polygon
+    // from overwriting an earlier blend. Exclude the entire strip in that
+    // case. The model path already excludes AA, shadows and depth equality.
+    bool finalBounds = cull;
     auto emit = [&](int i) {
         const int last = std::min(end, int(PolygonEndScanline[i]));
         auto* rp = PolygonList + i;
-        const bool prepared = FieldCommandsActive && (EffectiveDispCnt & 0x30u) &&
+        if (rp->PolyData->Attr & (1u<<11)) finalBounds = false;
+        const bool prepared = FieldCommandsActive &&
+            ((EffectiveDispCnt & 0x30u) || ((fpga3d::sequelBands || (fpga3d::reuseJohtoModels && MapEdgesActive)) &&
+                EffectiveDispCnt == 9 &&
+                !rp->PixelState.Wireframe && !rp->PolyData->IsShadow && !rp->PolyData->IsShadowMask)) &&
             !FpgaFrame.emptyFieldTexture && rp->PolyData->WBuffer &&
             (FieldCommands[i].flags & (fpga3d::WBuffer << 3));
         int y = std::max(first, int(PolygonFirstScanline[i]));
@@ -6100,7 +6283,11 @@ void SoftRenderer3D::EmitPolygonStrip(int first)
             if (prepared && y < rp->NextEdgeY && FpgaFrame.valid)
             {
                 const int next = std::min(last, int(rp->NextEdgeY));
-                y = EmitInteriorRows(rp, y, next, first);
+                const bool dense = !cull && fpga3d::sequelBands && MapEdgesActive &&
+                    EffectiveDispCnt==9 && rp->PixelState.PolyAlpha==31;
+                y = dense ? EmitInteriorRows<false,true>(rp, y, next, first, nullptr) :
+                    cull ? EmitInteriorRows<true>(rp, y, next, first, bounds) :
+                           EmitInteriorRows<false>(rp, y, next, first, nullptr);
                 if (y == next) continue;
             }
             auto& row = StripRows[y - first];
@@ -6139,9 +6326,32 @@ void SoftRenderer3D::EmitPolygonStrip(int first)
         auto& row = StripRows[y - first];
         work.swap(row);
         const unsigned lo = fog ? 0 : std::min(FinalPassMinX[y], FinalPassMaxX[y]);
-        FpgaFrame.append(fpga3d::flush(y, lo, fog ? 256 : FinalPassMaxX[y]));
+        appendRow(fpga3d::flush(y, lo, fog ? 256 : FinalPassMaxX[y]));
         total += work.size();
         work.swap(row);
+    }
+    // A job needs two descriptors for every empty row. Retain room to
+    // close all remaining lines and split before the first row that would
+    // cross that boundary. Preflight both sides before publishing the strip.
+    int cut = end;
+    if (split && FpgaFrame.valid && total+2*(192-end)>FpgaFrame.commandCapacity)
+    {
+        size_t used=FpgaFrame.published;
+        cut=first;
+        while (cut<end)
+        {
+            const size_t next=used+StripRows[cut-first].size();
+            if (next+2*(191-cut)>FpgaFrame.commandCapacity) break;
+            used=next;
+            ++cut;
+        }
+        if (!cut || cut==end || used+2*(192-cut)>FpgaFrame.commandCapacity)
+        {
+            FpgaFrame.failure=fpga3d::Outcome::CommandCapacity;
+            FpgaFrame.valid=false;
+            return;
+        }
+        total=total-used+2*cut;
     }
     if (!FpgaFrame.valid || total > FpgaFrame.commandCapacity)
     {
@@ -6149,10 +6359,21 @@ void SoftRenderer3D::EmitPolygonStrip(int first)
         FpgaFrame.valid = false;
         return;
     }
-    for (auto& row : StripRows)
+    for (int j = 0; j < height; ++j)
     {
+        auto& row = StripRows[j];
+        if (cut<end && &row==&StripRows[cut-first])
+        {
+            if (!FpgaFrame.nextBand(unsigned(cut))) return;
+            if (total>FpgaFrame.commandCapacity)
+            {
+                FpgaFrame.failure=fpga3d::Outcome::CommandCapacity;
+                FpgaFrame.valid=false;
+                return;
+            }
+        }
         work.swap(row);
-        FpgaFrame.publish(false);
+        FpgaFrame.publish(false, finalBounds ? bounds + (&row - &StripRows[0]) * 256 : nullptr);
         work.swap(row);
         if (FpgaFrame.transportError || !FpgaFrame.active) break;
     }
@@ -8149,6 +8370,16 @@ bool SoftRenderer3D::TryFpgaFrame()
     // fully rendered rows with no shadow/stencil operations.
     bool independentRows = !compactFrame && FullFrameCompletion && !AlternateRows &&
         !BackgroundSpansActive && UseScanlinePolygonLists;
+    // StepMap needs a W-buffer pair, independent rows, and the normal
+    // polygon traversal. It interpolates attributes before the material
+    // lookup, including solid colors with no bound texture.
+    bool denseEdges = fpga3d::sequelBands && fpga3d::prepareDepthWords &&
+        fpga3d::adaptiveAdmission && EffectiveDispCnt == 9 && CurrentPolygonCount >= 900;
+    // W-buffered Johto geometry may use the same exact edge walk.
+    // Keep the existing shadow, AA and dependent-row paths untouched.
+    bool modelRows = fpga3d::reuseJohtoModels && fpga3d::prepareDepthWords &&
+        fpga3d::adaptiveAdmission && EffectiveDispCnt == 9 && independentRows &&
+        !Quarter && !Tiny && !BackgroundRowsPrepared && CurrentPolygonCount > 128;
     bool centerRows = fpga3d::white2Rows && fpga3d::prepareDepthWords &&
         !compactFrame && fpga3d::adaptiveAdmission && !AlternateRows &&
         FullFrameCompletion && CurrentPolygonCount >= 900;
@@ -8173,6 +8404,10 @@ bool SoftRenderer3D::TryFpgaFrame()
         needsToon|=ps.BlendMode==2 && !rp.PolyData->IsShadowMask;
         if (rp.PolyData->IsShadowMask || rp.PolyData->IsShadow)
             independentRows = false;
+        if (denseEdges && !rp.PolyData->WBuffer) denseEdges=false;
+        if (modelRows && (!rp.PolyData->WBuffer ||
+            (rp.DepthTest!=DepthTest_LessThan_FrontFacing && rp.DepthTest!=DepthTest_LessThan)))
+            modelRows=false;
         if (centerRows && (!rp.PolyData->WBuffer || rp.PolyData->IsShadow ||
                            rp.PolyData->IsShadowMask || !ps.CachedModulate))
             centerRows=false;
@@ -8207,6 +8442,21 @@ bool SoftRenderer3D::TryFpgaFrame()
     const bool haveTextureList = textureRuns || (mapFrame && indexed);
     const size_t rawBudget=compactFrame?fpga3d::TextureBytes:
         fpga3d::TextureBytes-fpga3d::MaxCommands*64;
+    // On Unova's segmented path the first 8,128 commands have their own
+    // arena. Leave at least 6,656 extra commands in the shared tail. The
+    // transport also checks the actual aligned tail for every submission.
+    constexpr size_t unovaBudget = 352u * 1024u;
+    static_assert(fpga3d::segmentedCapacity(fpga3d::Textures + unovaBudget) >= 14784);
+    const bool extendedUnova = fpga3d::unovaIndexedTextures && fpga3d::antliaIndexedTextures &&
+        !compactFrame && !mapFrame && fpga3d::segmentedAvailable();
+    // Only plain, independent scanlines can be rendered in two jobs.
+    // No shadows, fog tables, edge neighbors, toon state or previous rows.
+    const bool bands = fpga3d::sequelBands && fpga3d::antliaIndexedTextures &&
+        independentRows && !needsToon && EffectiveDispCnt == 9 && !mapFrame &&
+        !Quarter && !Tiny && !BackgroundRowsPrepared && fpga3d::segmentedAvailable();
+    constexpr size_t bandBudget = 512u * 1024u;
+    static_assert(fpga3d::segmentedCapacity(fpga3d::Textures + bandBudget) >= 12224);
+    const size_t stagedLimit = bands ? bandBudget : extendedUnova ? unovaBudget : rawBudget;
     if(fpga3d::adaptiveAdmission)
     {
         // Raw texels avoid per-span palette reloads. Prefer them when every
@@ -8226,6 +8476,7 @@ bool SoftRenderer3D::TryFpgaFrame()
             std::count_if(textureUses.begin(), textureUses.end(),
                 [](const auto& tex){return tex.count == 32768;}) >= 2;
         const size_t preflightBudget=mapFrame?(largeMap ? 704u*1024u : mapBudget):compactFrame?4*rawBudget:
+            bands ? 4*bandBudget : extendedUnova ? 4*unovaBudget :
             fpga3d::antliaIndexedTextures ? 3*rawBudget :
             fpga3d::ffiiiIndexedTextures ? 2*rawBudget : rawBudget;
         size_t bytes=0;
@@ -8274,7 +8525,18 @@ bool SoftRenderer3D::TryFpgaFrame()
     // polygon pixel pointers come from this loader after polygon setup completes.
     const u64 sourceRevision = (mapTextures || fpga3d::antliaIndexedTextures) && UseTextureCache
         ? TextureCache.Loader().DecodedRevision() : 0;
-    const bool preparedHit=preparedEligible && FpgaFrame.preparedTextures.matches(textureUses,sourceRevision);
+    // The renderer can keep up to eight active palettes on the FPGA.
+    // Dense W-buffer models sample large textures from many directions.
+    // Preserve their exact palette encoding to fit more texels per fetch.
+    const bool modelPalettes = modelRows && textureRuns && sourceRevision &&
+        fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
+        fpga3d::segmentedAvailable();
+    if (modelPalettes) FpgaFrame.allowIndexed = true;
+    const bool preparedHit=preparedEligible &&
+        (FpgaFrame.preparedTextures.matches(textureUses,sourceRevision) ||
+         (fpga3d::reuseJohtoModels && textureRuns && fpga3d::antliaIndexedTextures &&
+          fpga3d::retainPreparedBuffers && fpga3d::segmentedAvailable() &&
+          FpgaFrame.reuseModelTextures(textureUses,sourceRevision,rawBudget,modelPalettes)));
     const bool borrowPrepared = preparedHit && (mapTextures || fpga3d::antliaIndexedTextures);
     fpga3d::PreparedTextureBorrow preparedBuffers(borrowPrepared ? &FpgaFrame : nullptr);
     if(preparedHit) {
@@ -8348,14 +8610,16 @@ bool SoftRenderer3D::TryFpgaFrame()
         }
     }
     if(!preparedHit && !shortLayout && fpga3d::adaptiveAdmission && FpgaFrame.allowIndexed)
-        FpgaFrame.preferRawTextures(textureUses, (mapFrame || fpga3d::antliaIndexedTextures) ? rawBudget : fpga3d::TextureBytes);
+        FpgaFrame.preferRawTextures(textureUses,
+            (mapFrame || fpga3d::antliaIndexedTextures) ? rawBudget : fpga3d::TextureBytes,
+            modelPalettes);
     if (mapFrame && FpgaFrame.textures.size() > rawBudget / sizeof(u32))
     {
         FpgaAdmission.unsupported();
         return trace.finish(Outcome::TextureTraffic);
     }
     if((fpga3d::ffiiiIndexedTextures || fpga3d::antliaIndexedTextures) && fpga3d::textureTrafficGuard &&
-       FpgaFrame.allowIndexed && FpgaFrame.textures.size()*sizeof(u32)>rawBudget)
+       FpgaFrame.allowIndexed && FpgaFrame.textures.size()*sizeof(u32)>stagedLimit)
     {
         FpgaAdmission.unsupported();
         return trace.finish(Outcome::TextureTraffic);
@@ -8451,22 +8715,33 @@ bool SoftRenderer3D::TryFpgaFrame()
         }
         FpgaFrame.startStream(fieldHash);
         const bool cacheBeforeMap = FpgaSpanCacheEnabled;
-        MapEdgesActive=mapFrame || (centerRows && FpgaFrame.recyclePublished);
+        MapEdgesActive=mapFrame || ((centerRows || (denseEdges && bands) ||
+            (modelRows && independentRows && !needsToon)) &&
+            FpgaFrame.recyclePublished);
         const bool resolved = haveTextureList && index.resolve(textureUses, FpgaFrame.textureOffsets);
         PrepareFpgaSpanCache(mapFrame, resolved ? &index : nullptr);
         const bool grouped = independentRows && !mapFrame && FpgaFrame.recyclePublished &&
             !FpgaSpanCacheEnabled && UseScanlinePolygonLists;
+        // Keep edge pairs hot across more rows of an independent dense
+        // model. Preserve the normal grouping for other rendering modes.
+        const bool largeModel = (bands && denseEdges) ||
+            (modelRows && independentRows && !needsToon && !mapFrame);
+        const int height = largeModel && MapEdgesActive ? ModelStripHeight : StripHeight;
         for(int y=0;y<192 && FpgaFrame.valid && !FpgaFrame.transportError;y++)
         {
             if (grouped && FpgaFrame.active && FpgaFrame.packedCommands.empty() &&
-                y + StripHeight <= VisibleScanlines &&
-                std::none_of(&BackgroundReuse[y], &BackgroundReuse[y] + StripHeight,
+                y + height <= VisibleScanlines &&
+                std::none_of(&BackgroundReuse[y], &BackgroundReuse[y] + height,
                     [](auto reuse) { return bool(reuse); }))
             {
-                EmitPolygonStrip(y);
-                y += StripHeight - 1;
+                EmitPolygonStrip(y,height,bands && !FpgaFrame.prefixRows && FpgaFrame.segmented);
+                y += height - 1;
                 continue;
             }
+            // A non-grouped row still requires the conservative reserve.
+            if (bands && y && !FpgaFrame.prefixRows && FpgaFrame.segmented &&
+                FpgaFrame.published >= FpgaFrame.commandCapacity*3/4 &&
+                !FpgaFrame.nextBand(unsigned(y))) break;
             const auto offset=FirstPixelOffset+y*ScanlineWidth;
             FpgaFrame.append(fpga3d::clear(y,ColorBuffer[offset],DepthBuffer[offset],(AttrBuffer[offset]&16)!=0,
                 AttrBuffer[offset],EffectiveDispCnt));
@@ -8501,7 +8776,7 @@ bool SoftRenderer3D::TryFpgaFrame()
         std::fill_n(FinalPassMinX,VisibleScanlines,0);
         std::fill_n(FinalPassMaxX,VisibleScanlines,256);
         CancelRasterIfRequested();
-        return trace.finish(Outcome::Accepted,FpgaFrame.commandCount(),FpgaFrame.textures.size()*4,FpgaFrame.uploadUs,FpgaFrame.waitUs,FpgaFrame.copyUs);
+        return trace.finish(Outcome::Accepted,FpgaFrame.commandCount()+FpgaFrame.prefixCount,FpgaFrame.textures.size()*4,FpgaFrame.uploadUs,FpgaFrame.waitUs,FpgaFrame.copyUs);
     }
     // Command preparation advanced edge state. Reconstruct it before taking
     // the original renderer path. No framebuffer was modified on failure.
@@ -9172,13 +9447,17 @@ void SoftRenderer3D::RenderFrame()
     DeferredWhiteRaster = false;
     // A policy transition changes each cached layer's metadata stride.
     // Discard the previous layout before any new lookup or worker starts.
-    const bool trackOpacity = GPU3D.TextureOpacityEnabled() || GPU3D.VisibleTileSchedulingEnabled() ||
+    const bool trackOpacity = fpga3d::reuseJohtoModels || GPU3D.TextureOpacityEnabled() || GPU3D.VisibleTileSchedulingEnabled() ||
         (GPU3D.CoveredSpriteTilesEnabled() && !GPU3D.IntegralTextureSpansEnabled() && GPU3D.SpriteTilesForFrame(0));
     const bool cacheTints = GPU3D.TileTintCacheEnabled();
-    if (TextureCache.Loader().TrackOpacity != trackOpacity || TextureCache.Loader().CacheTileTints != cacheTints)
+    const bool trackCells = fpga3d::reuseJohtoModels;
+    if (TextureCache.Loader().TrackOpacity != trackOpacity ||
+        TextureCache.Loader().TrackCells != trackCells ||
+        TextureCache.Loader().CacheTileTints != cacheTints)
     {
         TextureCache.Reset();
         TextureCache.Loader().TrackOpacity = trackOpacity;
+        TextureCache.Loader().TrackCells = trackCells;
         TextureCache.Loader().CacheTileTints = cacheTints;
         TextureCache.Extra16x16HistoryBytes = cacheTints ? SoftTexcacheLoader::TileTintWords * sizeof(u32) : 0;
         GPU3D.RenderFrameIdentical = false;

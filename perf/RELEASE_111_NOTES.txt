@@ -3,6 +3,7 @@ NDS4MiSTer v1.1.1
 Performance improvements
 
 New Super Mario Bros. — smoother movement in the World 1 castle and on the World 2 map.
+Improved 3D openings and title animations in Pokémon HeartGold, SoulSilver, Black, White, Black 2 and White 2.
 Improved CIFS loading for the nine Pokémon games below. A small SD card cache lets repeat loads skip unused parts of the ROM.
 
 Pokémon results show rounded visible FPS on matching walks in earlier and later development builds.

@@ -1888,6 +1888,10 @@ private:
         nds_->GPU.GPU3D.SetCabinObjectMaskEnabled(cabin_views_);
         nds_->GPU.GPU3D.SetFieldHashEnabled(field_hash_);
         nds_->GPU.GPU3D.SetVectorWDepthEnabled(vector_w_depth_);
+        nds_->GPU.GPU3D.SetDenseModelGeometryEnabled(fpga3d::sequelBands);
+        // The two sequels share projection. Only White 2 gained
+        // smoothness from handling adjacent attribute words together.
+        nds_->GPU.GPU3D.GroupModelAttributes = fpga3d::sequelBands && fpga3d::white2Rows;
         nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(occluded_spans_);
         nds_->GPU.GPU3D.SetLinearColorSpansEnabled(linear_color_spans_);
         nds_->GPU.GPU3D.SetLinearDepthSpansEnabled(linear_color_spans_);
@@ -1927,6 +1931,8 @@ private:
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
         nds_->GPU.GPU3D.SetCompareSubmittedPolygons(lunar_knights_);
         nds_->GPU.GPU3D.SetRowDepthRectanglesEnabled(row_depth_rectangles_);
+        if (matched_display_test_ && fpga3d::sequelBands && !arm_video_engine_b_only_)
+            nds_->GPU.GPU3D.EnableDeferredModelOutput();
         nds_->GPU.TrackTextureUploadPages = lighting_result_reuse_;
         nds_->GPU.BatchSpritePriorities = lighting_result_reuse_ || strange_journey_profile_ || lunar_knights_;
         nds_->GPU.GPU3D.SetFilterUnchangedTextureBlocks(cop_street_renderer_ || lighting_result_reuse_);
@@ -2612,6 +2618,38 @@ private:
                     static_cast<std::uint32_t>(record.data));
                 continue;
             }
+#ifndef NDS4MISTER_GEOMETRY_REPEAT_OBSERVER
+            // Respect geometry run ends, the 256-command flush and every
+            // state-changing command. The header and clock range for this
+            // entire run have already been checked above.
+            if (fpga3d::sequelBands && count - record_index >= 2 &&
+                pending_geometry_commands_ <= GeometryRunBatch - 6 &&
+                frame_packet::packed_vertex_words(record)) {
+                const auto groups = static_cast<std::uint32_t>(std::min<std::size_t>(
+                    count - record_index, (GeometryRunBatch - pending_geometry_commands_) / 3));
+                const auto taken = nds_->GPU.GPU3D.WriteExternalVertexRun(groups,
+                    [first = records + record_index](std::uint32_t i, std::uint32_t& a,
+                            std::uint32_t& b, std::uint32_t& c) {
+                        const auto& r = first[i];
+                        if (frame_packet::record_kind(r) != frame_packet::RecordKind::GxPacked)
+                            return std::uint32_t{0};
+                        a = frame_packet::packed_gx_data(r, 0);
+                        b = frame_packet::packed_gx_data(r, 1);
+                        c = frame_packet::packed_gx_data(r, 2);
+                        return r.metadata >> 8;
+                    });
+                if (taken) {
+                    record_index += taken - 1;
+                    packet_timestamp_ += step * (3 * taken);
+                    pending_geometry_commands_ += 3 * taken;
+                    last_timestamp_ = packet_timestamp_;
+                    have_timestamp_ = true;
+                    if (pending_geometry_commands_ == GeometryRunBatch)
+                        flush_pending_geometry();
+                    continue;
+                }
+            }
+#endif
             // Preserve the proven 256-command flush. A complete packed record
             // can stay compact whenever all three commands fit on the current
             // side of that boundary; only the two possible straddling offsets
@@ -2639,6 +2677,20 @@ private:
     struct PendingMapRows {
         std::uint32_t frame = 0;
         unsigned count = 0;
+        bool modelCapture = false;
+
+        // A blend from engine A and LCDC bank D back into bank D must
+        // keep every row in order. Only geometry in the alternate bank
+        // may run ahead of those rows. The first register, memory access,
+        // readback, line 191 or idle queue drains them before proceeding.
+        static bool blendScene(bool sequel, bool enabled, unsigned capture,
+                               unsigned banks, unsigned display, unsigned control,
+                               unsigned polygons, unsigned flags) noexcept {
+            return sequel && enabled && (capture & 0xffff0000u) == 0xc0330000u &&
+                   (banks & 8u) && (display & 0x000f0108u) == 0x000e0108u &&
+                   (control & 0x4fefu) == 9u && polygons >= 500 && polygons <= 2048 &&
+                   (flags & 20u) == 4u;
+        }
         static bool johtoScene(unsigned display, unsigned control, unsigned polygons,
                                unsigned flags) noexcept {
             // A new 3D scene owns the latched bank. Only its first
@@ -2666,9 +2718,37 @@ private:
                 changed && repeat && display == 0x111718u && bottom == 0x11710u &&
                 control == 0x39u && polygons >= 900u && polygons <= 1400u;
         }
+        // A large list can be split over more than 16 short input packets.
+        // Render only a fresh bank within the original one-frame age bound.
+        // Use the original recovery rule outside these short queues.
+        static bool freshModel(unsigned control, unsigned polygons, bool repeat,
+                               unsigned skipped, unsigned latest, unsigned packet,
+                               unsigned queued, bool soulSilver) noexcept {
+            if ((control & 0x4fefu) != 9u || polygons < 200u || polygons > 2048u ||
+                queued <= 16u || skipped > 1u)
+                return false;
+            // A repeated bank may have never reached the screen. For
+            // HeartGold only, use the existing 32-packet field allowance
+            // once if the input head is still on this very same frame.
+            if (repeat)
+                return !soulSilver && skipped == 1u && latest == packet && queued <= 32u;
+            return std::uint32_t(latest - packet) <= 1u && queued <= 24u;
+        }
         static bool fieldScene(bool johto, unsigned display, unsigned control,
                                unsigned polygons, unsigned flags, unsigned retryQueue) noexcept {
-            if (johto) return johtoScene(display, control, polygons, flags);
+            if (johto) {
+                // While the renderer owns a newly latched 3D bank, feed the
+                // next list also in textured alpha-blend mode without edge
+                // marking. Capture, display writes and the row-191 boundary
+                // still drain pending rows before any observable change.
+                return johtoScene(display, control, polygons, flags) ||
+                    ((display & 8u) && (control & 0x4fefu) == 9u &&
+                     polygons >= 200u && polygons <= 2048u &&
+                     // A repeated submission may still be a new picture for
+                     // the renderer. Flags 5 means the first opportunity was
+                     // skipped and this bank has no matching retained image.
+                     ((flags & 21u) == 4u || flags == 5u));
+            }
             if (display != 0x111718u || control != 0x39u || polygons > 420u) return false;
             // A heavy field list can be admitted on its second refresh.
             // The 3D bank is unchanged but the last displayed revision is
@@ -2711,7 +2791,9 @@ private:
     } map_rows_;
 
     bool draw_pending_map_rows() {
-        if (field_lists_.active()) matched_3d_trace_flags_ |= map_rows_.count << 8;
+        if (field_lists_.active() || map_rows_.modelCapture)
+            matched_3d_trace_flags_ |= map_rows_.count << 8;
+        map_rows_.modelCapture = false;
         return map_rows_.drain(
             [this](unsigned line, std::uint32_t frame) {
                 return nds_->GPU.ApplyExternalRendererPhase(
@@ -2763,8 +2845,9 @@ private:
             const auto kind = frame_packet::record_kind(packet.records[index]);
             if (map_rows_.count && !geometry_record_kind(kind) &&
                 kind != frame_packet::RecordKind::HBlank &&
-                kind != frame_packet::RecordKind::GxReadbackFence &&
-                kind != frame_packet::RecordKind::GxRegister &&
+                (map_rows_.modelCapture ||
+                 (kind != frame_packet::RecordKind::GxReadbackFence &&
+                  kind != frame_packet::RecordKind::GxRegister)) &&
                 !draw_pending_map_rows()) return false;
             const auto kind_index =
                 static_cast<std::uint32_t>(kind) - 1u;
@@ -4481,6 +4564,33 @@ private:
                     std::uint32_t(latest - replay_packet_frame_) == 1u &&
                     main_display == 0x111718u && g3d.RenderDispCnt == 0x39u &&
                     g3d.RenderNumPolygons <= 420u;
+                // Black 2 can submit a complete new textured scene across
+                // more than 16 packets while replay is within one frame.
+                // After three missed refreshes let that bank start now. Keep
+                // every ordinary admission, row fence and capture operation.
+                const bool blend_due = !near_head && fpga3d::sequelBands && !fpga3d::white2Rows &&
+                    arm_video_skipped_frames_ >= 3u && matched_packet_limit_ == 16u &&
+                    queued > 16u && queued <= 24u &&
+                    std::uint32_t(latest - replay_packet_frame_) <= 1u &&
+                    new_geometry && !g3d.RenderFrameIdentical && matched_full_rate_ &&
+                    matched_reuse_3d_ && !matched_recovery_skip_enabled_ &&
+                    arm_video_frame_ready_ && arm_video_render_shadow_ &&
+                    !arm_video_engine_b_only_ && !late_blank_hold_ &&
+                    !pipeline_profile_enabled_ && !black_event_trace_enabled_ &&
+                    !golden_sun_display_ && (capture & 0xffff0000u) == 0xc0330000u &&
+                    (gpu.VRAMMap_LCDC & 8u) && (main_display & 0x000f0108u) == 0x000e0108u &&
+                    (g3d.RenderDispCnt & 0x4fefu) == 9u &&
+                    g3d.RenderNumPolygons >= 500u && g3d.RenderNumPolygons <= 2048u;
+                const bool model_due = !near_head && field_lists_.johto() &&
+                    field_vertices_ && matched_full_rate_ && matched_reuse_3d_ &&
+                    !matched_recovery_skip_enabled_ && arm_video_frame_ready_ &&
+                    arm_video_render_shadow_ && !arm_video_engine_b_only_ && !late_blank_hold_ &&
+                    !pipeline_profile_enabled_ && !black_event_trace_enabled_ && !golden_sun_display_ &&
+                    !gpu.CaptureEnable && !(capture & (1u << 31)) && (main_display & 8u) &&
+                    matched_packet_limit_ == 16u && new_geometry &&
+                    PendingMapRows::freshModel(g3d.RenderDispCnt, g3d.RenderNumPolygons,
+                        g3d.RenderFrameIdentical, arm_video_skipped_frames_,
+                        latest, replay_packet_frame_, queued, soulsilver_);
                 const bool field_due = !near_head && field_vertices_ && field_lists_.active() &&
                     matched_full_rate_ && !matched_recovery_skip_enabled_ && arm_video_frame_ready_ &&
                     new_geometry && (johto_first || johto_overlap || unova_first || (arm_video_skipped_frames_ &&
@@ -4506,7 +4616,7 @@ private:
                         replay_packet_frame_, latest, new_geometry, g3d.RenderFrameIdentical,
                         main_display, gpu.GPU2D_B.DispCnt, g3d.RenderDispCnt, g3d.RenderNumPolygons);
                 const bool allowed = golden_title ? capture_camera : menu_capture || prologue_camera ||
-                    !repeat_geometry && (center_retry || field_due || map_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
+                    !repeat_geometry && (center_retry || blend_due || model_due || field_due || map_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
                         matched_recovery_pacer_.can_draw(near_head) : near_head));
                 if (allowed && field_capture) last_field_capture_[bank] = display_frame;
                 if (cabin_views_) {
@@ -4623,6 +4733,8 @@ private:
                 gpu3d.RenderFrameIdentical = false;
             matched_3d_revision_ = gpu3d.RenderStateRevision;
             matched_3d_revision_valid_ = true;
+            // The latched list is immutable up to the existing line-192 fence.
+            gpu3d.PrepareModelOutput();
             nds_->GPU.GPU3D.AbortFrame = false;
             nds_->GPU.GetRenderer().Start3DRendering();
         }
@@ -4658,7 +4770,11 @@ private:
             arm_video_render_shadow_ && asynchronous_arm_video_replay_ &&
             !arm_video_engine_b_only_ && !pipeline_profile_enabled_ &&
             !black_event_trace_enabled_ && !golden_sun_display_ && !late_blank_hold_ &&
-            !nds_->GPU.CaptureEnable && !(nds_->GPU.CaptureCnt & (1u << 31)) &&
+            (PendingMapRows::blendScene(fpga3d::sequelBands,
+                nds_->GPU.CaptureEnable, nds_->GPU.CaptureCnt, nds_->GPU.VRAMMap_LCDC,
+                nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU3D.RenderDispCnt,
+                nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_) ||
+             (!nds_->GPU.CaptureEnable && !(nds_->GPU.CaptureCnt & (1u << 31)) &&
             ((bg_palette_ && nds_->GPU.GPU2D_A.DispCnt == 0xc821113du &&
               nds_->GPU.GPU2D_B.DispCnt == 0x11f10u &&
               nds_->GPU.GPU3D.RenderNumPolygons >= 500 &&
@@ -4669,7 +4785,8 @@ private:
                 matched_3d_trace_flags_)) ||
              (field_lists_.active() && PendingMapRows::fieldScene(field_lists_.johto(),
                 nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU3D.RenderDispCnt,
-                nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_, field_retry_queue)))) {
+                nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_, field_retry_queue)))))) {
+            map_rows_.modelCapture = nds_->GPU.CaptureEnable;
             map_rows_.frame = display_frame;
             map_rows_.count = 1;
             return true;
@@ -13715,12 +13832,16 @@ try {
                 // Large 8-bit textures reuse a converted 256-color palette per decode.
                 // The cache still validates VRAM and the palette at every invalidation.
                 ncolor8_palette_expansion |= infinite_space;
-                vector_w_depth = infinite_space;
+                // The sequels' large W-buffer scenes can exceed even the
+                // segmented arena. Enable the exact ARM raster paths for
+                // those cartridges, including fallback after admission.
+                column_runs |= sequel_field;
+                vector_w_depth = infinite_space || sequel_field;
                 field_words = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::WordFieldCartridges);
                 field_packed = depth_field || nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PackedFieldCartridges);
-                occluded_spans = infinite_space || golden_sun_display || strange_journey_profile ||
+                occluded_spans = sequel_field || infinite_space || golden_sun_display || strange_journey_profile ||
                     colored_quads || linear_color_spans;
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
@@ -13870,11 +13991,15 @@ try {
             fpga3d::prepareFieldWords = field_words;
             fpga3d::prepareDepthWords = johto || platinum_field || diamond_pearl_field || unova_field || sequel_field;
             fpga3d::unovaTextureReuse = unova_field || sequel_field;
+            fpga3d::unovaIndexedTextures = unova_field;
+            fpga3d::sequelBands = sequel_field;
+            fpga3d::reuseJohtoModels = johto;
             fpga3d::white2Rows = white2_rows;
             fpga3d::fieldSpanBytes = field_packed;
-            // A moving camera in Twinleaf can exceed the single command buffer.
-            // The transport checks both write combining and FPGA support.
-            if (quest_field_captures || platinum_field || diamond_pearl_field || unova_field || sequel_field)
+            // Johto's moving 3D models and Sinnoh's towns can exceed one
+            // command buffer. The transport checks write combining, FPGA
+            // support and the remaining command capacity after textures.
+            if (quest_field_captures || fpga3d::prepareDepthWords)
                 fpga3d::segmentedCommandsEnabled = true;
             fpga3d::antliaIndexedTextures = strange_journey_profile || quest_field_captures || direct_field_cache;
             fpga3d::retainPreparedBuffers = retain_staged;

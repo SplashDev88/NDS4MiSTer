@@ -1347,12 +1347,19 @@ class SoftTexcacheLoader
 {
 public:
     bool TrackOpacity = false;
+    bool TrackCells = false;
+    size_t CellWords(u32 width, u32 height) const noexcept
+    {
+        // Only 128-wide textures fit exactly in 32 columns of four.
+        return TrackCells && TrackOpacity && width == 128 && height >= 2 &&
+               height <= 256 && !(height & (height - 1)) ? height / 2 : 0;
+    }
     bool CacheTileTints = false;
     static constexpr size_t TileTintWords = 16 * 16 + 1;
     size_t LayerStride(u32 width, u32 height) const noexcept
     {
         const size_t original = size_t(width) * height + height + unsigned(TrackOpacity);
-        return original + ((CacheTileTints && width == 16 && height == 16) ? TileTintWords : 0u);
+        return original + CellWords(width, height) + ((CacheTileTints && width == 16 && height == 16) ? TileTintWords : 0u);
     }
     const u32* PrepareTinted16(const u32* pixels, u32 tint) const;
     u64 DecodedRevision() const noexcept { return Revision; }
@@ -1558,6 +1565,21 @@ private:
         // Within an active map edge the nine-bit weight is at most
         // 512. Compute floor(n / (2d)) with the bounded eight-bit
         // divider and recover the low bit from its exact remainder.
+        // With normalized 16-bit W and at most 192 display rows, the
+        // positive divisor is at most 192*32768. The perspective ratio
+        // never exceeds 512. Round the divisor down to its high ten bits.
+        // This can raise the quotient by at most one. The normalized
+        // numerator is below 524288 so the upward reciprocal error stays
+        // below 1/1023. One product test restores the exact result.
+        [[gnu::always_inline]] static inline u32 ModelRowWeight(u32 num, u32 den)
+        {
+            const u32 shift = 22u - __builtin_clz(den);
+            const u32 index = (den >> shift) - NDS4MiSTerPerspectiveMagicBase;
+            const u32 q = (u64(num >> shift) * NDS4MiSTerPerspectiveCeilMagic[index]) >> 32;
+            return q - (q * den > num);
+        }
+
+        template<bool Dense = false>
         [[gnu::always_inline]] inline void SetMapRow(s32 row)
         {
             static_assert(dir == 1);
@@ -1567,6 +1589,16 @@ private:
             const u32 den = pos * u32(w0d) + (u32(xdiff)-pos)*u32(w1d);
             if (den == 0 || den > 0x00ffff00u) return SetX(row);
             const u32 num = pos * u32(factor_numerator_step);
+            if constexpr (Dense)
+            {
+                if (den >= 512 && den <= 192u*32768u)
+                {
+                    x = s32(pos);
+                    yfactor = ModelRowWeight(num, den);
+                    factor_valid = false;
+                    return;
+                }
+            }
             const u32 even = NDS4MiSTerDivideFactorDeltaExact(num >> 1, den) << 1;
             x = s32(pos);
             yfactor = even + (num - even*den >= den);
@@ -2524,10 +2556,11 @@ private:
             Interp.SetX(row);
         }
 
+        template<bool Dense = false>
         [[gnu::always_inline]] inline s32 StepMap()
         {
             dx += Increment;
-            Interp.SetMapRow(++y);
+            Interp.SetMapRow<Dense>(++y);
             return XVal();
         }
 
@@ -2550,6 +2583,15 @@ private:
             if (ret < xmin) ret = xmin;
             else if (ret > xmax) ret = xmax;
             return ret;
+        }
+
+        // Non-AA rows still need the exact coverage interval. Only the
+        // coverage weights themselves are unused.
+        inline s32 OpaqueEdgeLength() const noexcept
+        {
+            if (!XMajor) return 1;
+            return side ^ Negative ? (dx >> 18) - ((dx-Increment) >> 18) :
+                   ((dx+Increment) >> 18) - (dx >> 18);
         }
 
         template<bool swapped>
@@ -2878,23 +2920,24 @@ private:
     void AdvancePolygonEdges(RendererPolygon* rp, s32 y) const;
     // Move to the next scanline without interpolating an edge that will
     // be replaced at that row. A continuing edge still takes one step.
+    template<bool Dense = false>
     inline void AdvanceMapRow(RendererPolygon* rp, s32 next) const
     {
         if (next < rp->NextEdgeY)
         {
-            rp->XL = rp->SlopeL.StepMap();
-            rp->XR = rp->SlopeR.StepMap();
+            rp->XL = rp->SlopeL.StepMap<Dense>();
+            rp->XR = rp->SlopeR.StepMap<Dense>();
             return;
         }
         const auto* p = rp->PolyData;
         if (rp->CurVL != p->VBottom && next >= p->Vertices[rp->NextVL]->FinalPosition[1])
             SetupPolygonLeftEdge(rp, next);
         else
-            rp->XL = rp->SlopeL.StepMap();
+            rp->XL = rp->SlopeL.StepMap<Dense>();
         if (rp->CurVR != p->VBottom && next >= p->Vertices[rp->NextVR]->FinalPosition[1])
             SetupPolygonRightEdge(rp, next);
         else
-            rp->XR = rp->SlopeR.StepMap();
+            rp->XR = rp->SlopeR.StepMap<Dense>();
         SetNextEdgeY(rp);
     }
 
@@ -3084,9 +3127,10 @@ private:
     std::array<u8,192> FieldFilledRows{};
     fpga3d::Frame FpgaFrame;
     static constexpr int StripHeight = 8;
-    std::array<std::vector<fpga3d::PackedCommand>, StripHeight> StripRows;
-    void EmitPolygonStrip(int first);
-    int EmitInteriorRows(RendererPolygon*, int y, int limit, int first);
+    static constexpr int ModelStripHeight = 2 * StripHeight;
+    std::array<std::vector<fpga3d::PackedCommand>, ModelStripHeight> StripRows;
+    void EmitPolygonStrip(int first, int height, bool split);
+    template<bool Cull, bool Dense=false> int EmitInteriorRows(RendererPolygon*, int y, int limit, int first, u8* depthBounds);
     fpga3d::CompactProducer FpgaCompact;
     fpga3d::Admission FpgaAdmission;
     fpga3d::Profile FpgaProfile;

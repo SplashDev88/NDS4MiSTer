@@ -11,6 +11,8 @@ inline bool adaptiveAdmission=false;
 inline bool textureTrafficGuard=false;
 inline bool ffiiiIndexedTextures=false;
 inline bool antliaIndexedTextures=false;
+inline bool unovaIndexedTextures=false;
+inline bool sequelBands=false;
 inline bool lightScene(unsigned polygons,unsigned projectedPixels){
  return polygons>=32 && projectedPixels<32768;
 }

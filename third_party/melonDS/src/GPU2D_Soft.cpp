@@ -930,6 +930,37 @@ static inline bool TransparentTextRow(const u8* vram, u32 mask,
     return !(diff & 0x0bff0bffu);
 }
 
+#if defined(__ARM_NEON)
+// In text mode on engine B with no sprites or windows, both layers
+// carry ordinary background or backdrop IDs. Blend each targeted pair
+// with the same RGB6 rounding, saturation and tag as ColorBlend4.
+static inline void BlendTextPairs(u32* dst, const u32* layers, u32 control, u8 eva, u8 evb)
+{
+    const auto first = vdupq_n_u32((control & 0x3fu) << 24);
+    const auto second = vdupq_n_u32((control & 0x3f00u) << 16);
+    const auto rgb = vdupq_n_u8(63);
+    const auto alpha = vdup_n_u8(eva);
+    const auto beta = vdup_n_u8(evb);
+    const auto mix = [=](uint8x8_t a, uint8x8_t b) {
+        const auto sum = vmlal_u8(vmull_u8(a, alpha), b, beta);
+        return vrshrn_n_u16(sum, 4);
+    };
+    for (unsigned x = 0; x < 256; x += 4)
+    {
+        const auto top = vld1q_u32(layers + x);
+        const auto bottom = vld1q_u32(layers + x + 256);
+        const auto use = vandq_u32(vtstq_u32(top, first), vtstq_u32(bottom, second));
+        const auto a = vandq_u8(vreinterpretq_u8_u32(top), rgb);
+        const auto b = vandq_u8(vreinterpretq_u8_u32(bottom), rgb);
+        const auto mixed = vcombine_u8(mix(vget_low_u8(a), vget_low_u8(b)),
+                                       mix(vget_high_u8(a), vget_high_u8(b)));
+        const auto result = vorrq_u32(vreinterpretq_u32_u8(vminq_u8(mixed, rgb)),
+                                      vdupq_n_u32(0xff000000u));
+        vst1q_u32(dst + x, vbslq_u32(use, result, top));
+    }
+}
+#endif
+
 void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
 {
 #if defined(__ARM_NEON)
@@ -959,6 +990,41 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
                 ((control & 0x3cu) << 12);
             return TransparentTextRow(GPU.VRAMFlat_ABG, 0x7ffffu, map, tiles, y);
         };
+        // Fully opaque BG0 hides text at the same or lower priority.
+        // Verify every foreground row against live VRAM and every 3D
+        // alpha before touching the destination. A single hole needs
+        // the ordinary compositor to expose the layers behind it.
+        if (fpga3d::reuseJohtoModels && !(display & (1u << 12)) &&
+            !(GPU2D.BGCnt[0] & 0x40u) && !(GPU2D.BlendCnt & 0x3f00u))
+        {
+            const auto behind = [&](unsigned bg) {
+                return (GPU2D.BGCnt[bg] & 3u) >= (GPU2D.BGCnt[0] & 3u) || empty(bg);
+            };
+            if (behind(1) && behind(2) && behind(3))
+            {
+                const auto opaque = vdupq_n_u32(0x1f000000u);
+                auto diff = vdupq_n_u32(0);
+                for (unsigned x = 0; x < 256; x += 8)
+                {
+                    const auto lo = veorq_u32(vld1q_u32(Parent.Output3D + x), opaque);
+                    const auto hi = veorq_u32(vld1q_u32(Parent.Output3D + x + 4), opaque);
+                    diff = vorrq_u32(diff, vorrq_u32(lo, hi));
+                }
+                const auto pair = vorr_u32(vget_low_u32(diff), vget_high_u32(diff));
+                if (!((vget_lane_u32(pair, 0) | vget_lane_u32(pair, 1)) & 0xff000000u))
+                {
+                    PrepareWindowMask();
+                    ApplySpriteMosaicX();
+                    CurBGXMosaicTable = MosaicTable[GPU2D.BGMosaicSize[0]].data();
+                    const auto tag = vdupq_n_u32(0x40000000u);
+                    for (unsigned x = 0; x < 256; x += 4)
+                        vst1q_u32(dst + x, vorrq_u32(vld1q_u32(Parent.Output3D + x), tag));
+                    if (Parent.StageProfileEnabled)
+                        ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+                    return;
+                }
+            }
+        }
         if (empty(1) && empty(2) && empty(3))
         {
             PrepareWindowMask();
@@ -1211,6 +1277,14 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
             ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
     }
 #if defined(__ARM_NEON)
+    else if (fpga3d::reuseJohtoModels && GPU2D.Num && !compositePassthrough &&
+             !(GPU2D.DispCnt & 0xf007u) && !(GPU2D.LayerEnable & 16u) && !NumSprites &&
+             (GPU2D.BlendCnt & 0xc0u) == 0x40u && GPU2D.EVA <= 16 && GPU2D.EVB <= 16)
+    {
+        BlendTextPairs(dst, BGOBJLine, GPU2D.BlendCnt, GPU2D.EVA, GPU2D.EVB);
+        if (Parent.StageProfileEnabled)
+            ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+    }
     else if (!compositePassthrough && !(GPU2D.DispCnt & 0xE000) &&
              GPU2D.EVY == 0 && (GPU2D.BlendCnt & 0xFFBFu) == 0x0081u)
     {

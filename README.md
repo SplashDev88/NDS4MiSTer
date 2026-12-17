@@ -11,6 +11,7 @@ Compatibility, speed and sound vary by game. Full speed is not guaranteed, and g
 ## What's new in 1.1.1
 
 * Improved performance in New Super Mario Bros. and nine Pokémon games.
+* Improved 3D openings and title animations in Pokémon HeartGold, SoulSilver, Black, White, Black 2 and White 2.
 * Improved loading from CIFS for those Pokémon games.
 * Added experimental save states with optional SD card storage.
 

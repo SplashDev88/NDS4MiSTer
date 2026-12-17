@@ -26,6 +26,7 @@ inline bool permitted=false,writeCombined=false,streaming=true;
 inline bool textureResidencyEnabled=false;
 inline bool preparedTexturesEnabled=false;
 inline bool retainPreparedBuffers=false;
+inline bool reuseJohtoModels=false;
 inline bool fastCommandsEnabled=false;
 inline bool segmentedCommandsEnabled=false;
 inline bool hashedTexturesEnabled=false;
@@ -78,8 +79,8 @@ inline void uploadTextures(volatile uint32_t* target,const std::vector<uint32_t>
  if(writeCombined){if(!data.empty())std::memcpy(const_cast<uint32_t*>(target),data.data(),data.size()*4);}
  else for(uint32_t w:data)*target++=w;
 }
-inline void copyOutput(uint32_t* destination,size_t stride){
- for(unsigned y=0;y<192;y++){
+inline void copyOutput(uint32_t* destination,size_t stride,unsigned first=0,unsigned end=192){
+ for(unsigned y=first;y<end;y++){
   if(writeCombined)std::memcpy(destination+y*stride,const_cast<const uint32_t*>(publication)+y*256,1024);
   else for(unsigned x=0;x<256;x++)destination[y*stride+x]=publication[y*256+x];
  }
@@ -130,12 +131,17 @@ struct Frame {
  uint64_t uploadUs=0,waitUs=0,copyUs=0;
  uint32_t frameSession=0,sequence=0,commandBase=Commands;
  size_t published=0,commandCapacity=MaxCommands;
+ std::vector<uint32_t> prefixPixels;
+ unsigned prefixRows=0;
+ size_t prefixCount=0;
+ uint64_t prefixUpload=0,prefixWait=0,prefixCopy=0;
  std::chrono::steady_clock::time_point started,deadline;
  volatile uint32_t* mailbox=nullptr;
  void reset(){
   // An abandoned producer must never reuse bytes still owned by the FPGA.
   if(active){poisonedSession=frameSession;++failedFrames;}
   failure=Outcome::SubmitFailed;commands.clear();packedCommands.clear();textures.clear();textureOffsets.clear();stencil=nullptr;valid=true;active=false;transportError=false;recyclePublished=false;
+  prefixRows=0;prefixCount=0;prefixUpload=prefixWait=prefixCopy=0;
   published=0;segmented=false;hashed=false;compact=false;commandCapacity=segmentedAvailable()?MaxSegmentedCommands:MaxCommands;uploadUs=waitUs=copyUs=0;allowIndexed=true;
   canonicalizedColors=0;uploadPreparedSet=false;emptyFieldTexture=nullptr;
  }
@@ -190,6 +196,55 @@ struct Frame {
   if(!textureOffsets.emplace(u.pixels,(Textures+uint32_t(textures.size()*4))|2u).second)
    return false;
   textures.insert(textures.end(),saved.staged.begin()+pos,saved.staged.begin()+pos+u.count/2);
+  return true;
+ }
+ // Moving models can hide and reveal individual textures between frames.
+ // Keep the complete layout while every source still belongs to this
+ // loader revision. Grow it only with lossless packed texels and leave
+ // the entire command reservation available. A new layout needs an upload.
+ bool reuseModelTextures(const std::vector<TextureUse>& uses,uint64_t revision,size_t budget,
+                         bool modelPalettes=false) {
+  auto& saved=preparedTextures;
+  if(active || !packedTexturesEnabled || !allowIndexed || !revision ||
+     !saved.ready || revision!=saved.sourceRevision || !saved.certifiedSizes.empty() ||
+     saved.bindings.size()!=saved.sources.size() || saved.bindings.empty() ||
+     saved.bindings.size()>64 || saved.staged.empty() || (saved.staged.size()&15) ||
+     budget>TextureBytes || saved.staged.size()>budget/4 || uses.empty())return false;
+  // Existing palette payloads remain immutable at their original offsets.
+  // Only extend with packed 16-bit data, as before.
+  unsigned palettes=0;
+  for(const auto& binding:saved.bindings)if(binding.second&1u){
+   if(!modelPalettes || ++palettes>8 || (binding.second&63u)!=1u)return false;
+   auto src=saved.sources.find(binding.first);
+   if(src==saved.sources.end() || src->second.size()<8192)return false;
+   const size_t offset=(binding.second&~1u)-Textures;
+   if(offset>saved.staged.size()*4 || src->second.size()+1024>saved.staged.size()*4-offset)return false;
+  }
+  // TextureUse entries are distinct and collected before the draw begins.
+  // Finish validation before modifying either the bindings or the payload.
+  std::vector<std::pair<const TextureUse*,std::vector<uint32_t>>> additions;
+  size_t words=saved.staged.size();
+  for(const auto& u:uses) {
+   const auto old=saved.sources.find(u.pixels);
+   if(old!=saved.sources.end()) {
+    if(old->second.size()!=u.count)return false;
+    continue;
+   }
+   if(!u.pixels || !u.count || (u.count&63) || u.count/2>budget/4-words ||
+      saved.bindings.size()+additions.size()>=64)return false;
+   additions.emplace_back(&u,std::vector<uint32_t>{});
+   if(!packTexture16(u.pixels,u.count,additions.back().second))return false;
+   words+=u.count/2;
+  }
+  if(!additions.empty()) {
+   ++saved.generation;
+   for(const auto& add:additions) {
+    const auto& u=*add.first;
+    saved.bindings.emplace(u.pixels,(Textures+uint32_t(saved.staged.size()*4))|2u);
+    saved.sources.emplace(u.pixels,std::vector<uint32_t>(u.pixels,u.pixels+u.count));
+    saved.staged.insert(saved.staged.end(),add.second.begin(),add.second.end());
+   }
+  }
   return true;
  }
  bool addTexture(const uint32_t* pixels,size_t count){
@@ -275,7 +330,8 @@ struct Frame {
  // Rebuild before starting the producer; cached spans subsequently rebind to
  // these fresh addresses and formats. The dedicated command arena preserves
  // full descriptor capacity when textures exceed the WC command threshold.
- void preferRawTextures(const std::vector<TextureUse>& uses,size_t budget=TextureBytes){
+ void preferRawTextures(const std::vector<TextureUse>& uses,size_t budget=TextureBytes,
+                        bool modelPalettes=false){
   if(active || !valid || budget>TextureBytes || textures.size()*4>budget)return;
   struct Binding {TextureUse use;uint32_t old;bool raw;size_t extra;std::vector<uint32_t> binary;};
   std::vector<Binding> bindings;bindings.reserve(uses.size());
@@ -295,7 +351,10 @@ struct Frame {
    return left!=right?left>right:a.old<b.old;
   });
   size_t bytes=textures.size()*4;bool changed=false;
-  for(auto& b:bindings)if(!b.raw && b.extra<=budget-bytes){b.raw=true;bytes+=b.extra;changed=true;}
+  const bool retainLarge=modelPalettes && std::count_if(bindings.begin(),bindings.end(),
+    [](const Binding& b){return !b.raw && b.use.count>=8192;})<=8;
+  for(auto& b:bindings)if(!b.raw && !(retainLarge && b.use.count>=8192) &&
+                          b.extra<=budget-bytes){b.raw=true;bytes+=b.extra;changed=true;}
   if(!changed)return;
   std::sort(bindings.begin(),bindings.end(),[](const Binding& a,const Binding& b){return a.old<b.old;});
   std::vector<uint32_t> packed;packed.reserve(bytes/4);
@@ -400,7 +459,20 @@ struct Frame {
   if(control[2]==frameSession && control[0]==0x31443348 && std::chrono::steady_clock::now()<=deadline)return true;
   poisonedSession=frameSession;transportError=true;active=false;++failedFrames;return false;
  }
- void publish(bool mapRow=false){
+ // The strip's final depth bounds can also hide an earlier command.
+ // Compare strictly at every pixel. A span cannot hide itself, since its
+ // own far endpoint is at least as deep as its near endpoint.
+ static inline bool behindSolid(const PackedCommand& p,const uint8_t* depth){
+  if((p[0]&7u)!=2u || (p[1]&((35u<<3)|(1u<<19)))!=(WBuffer<<3))return false;
+  const unsigned x=(p[0]>>3)&255u;
+  unsigned end=(p[0]>>11)&255u;
+  if(!end)end=256;
+  const unsigned z=std::min((p[2]>>6)&255u,((p[2]>>30)|(p[3]<<2))&255u);
+  if(x>=end || depth[x]>=z)return false;
+  for(unsigned i=x+1;i<end;i++)if(depth[i]>=z)return false;
+  return true;
+ }
+ void publish(bool mapRow=false,const uint8_t* depth=nullptr){
   if(compact)return;
   if(!active || !ownershipHealthy())return;
   if(mailbox[4]==sequence){transportError=true;return;}
@@ -417,7 +489,16 @@ struct Frame {
    // extent. Transfer the finished row in one copy, then publish the
    // same immutable prefix. Keep split and device mappings on their
    // per-descriptor paths. No change to the row publication cadence.
-   if(mapRow && writeCombined && !segmented && commandBase>=Textures &&
+   if(depth){
+    // Skip covered commands while copying to the existing contiguous
+    // stream. Keep the CPU list intact until the full row is checked.
+    size_t count=0;
+    for(const auto& p:packedCommands)if(!behindSolid(p,depth)){
+     uploadPackedCommand(target(published+count),p,writeCombined && commandBase!=Commands);
+     ++count;
+    }
+    published+=count;
+   }else if(mapRow && writeCombined && !segmented && commandBase>=Textures &&
       commandBase<0x3fe00000u && !packedCommands.empty() &&
       published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
       commandCapacity<=(0x3fe00000u-commandBase)/64){
@@ -427,7 +508,8 @@ struct Frame {
    }else{
     for(size_t i=0;i<packedCommands.size();i++)uploadPackedCommand(target(published+i),packedCommands[i],writeCombined && commandBase!=Commands);
    }
-   published+=packedCommands.size();packedCommands.clear();
+   if(!depth)published+=packedCommands.size();
+   packedCommands.clear();
   }else{
    for(;published<commands.size();published++)uploadCommand(target(published),commands[published],writeCombined && commandBase!=Commands);
   }
@@ -435,20 +517,56 @@ struct Frame {
   barrier();mailbox[2]=uint32_t(published);barrier();
   uploadUs+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-t).count();
  }
- bool submit(uint32_t* destination,size_t stride){
+ // Each job must close 192 lines. Empty lines are never copied out.
+ // Preserve command order and all geometry on the lines owned by the job.
+ void emptyRows(unsigned first,unsigned end){
+  for(unsigned y=first;y<end && valid;++y){
+   append(clear(y,0,0xffffff,false,0,9));
+   append(flush(y,0,0));
+  }
+ }
+ bool nextBand(unsigned cut){
+  if(!cut || cut>=192 || prefixRows || !active || !valid || transportError ||
+     !segmented || !recyclePublished || !packedCommands.empty() ||
+     published+2*(192-cut)>commandCapacity){
+   valid=false;failure=Outcome::CommandCapacity;return false;
+  }
+  const uint32_t session=frameSession;
+  prefixPixels.resize(cut*256);
+  emptyRows(cut,192);
+  if(!submit(prefixPixels.data(),256,cut)){
+   valid=false;return false;
+  }
+  // Only an acknowledged, successful submission releases the first
+  // command area. Its pixels are private until the second job succeeds.
+  if(!segmentedAvailable() || control[2]!=session){
+   valid=false;transportError=true;return false;
+  }
+  prefixRows=cut;prefixCount=published;
+  prefixUpload=uploadUs;prefixWait=waitUs;prefixCopy=copyUs;
+  published=0;recyclePublished=false;
+  startStream();
+  if(!active || !segmented || frameSession!=session){
+   valid=false;transportError=true;return false;
+  }
+  emptyRows(0,cut);
+  publish();
+  return valid && !transportError;
+ }
+ bool submit(uint32_t* destination,size_t stride,unsigned end=192){
   if(!active && (!valid || commands.empty() || !start()))return false;
   publish();
   if(!active)return false;
   // Always close and drain a started producer, including a late capacity or
   // span-admission failure. The partial output is never copied on failure.
   barrier();mailbox[2]=0x80000000u|uint32_t(published);barrier();
-  return finishSubmission(destination,stride);
+  return finishSubmission(destination,stride,end);
  }
  bool submitCompact(const std::vector<uint32_t>& words,uint32_t* destination,size_t stride){
   if(!start(&words))return false;
   return finishSubmission(destination,stride);
  }
- bool finishSubmission(uint32_t* destination,size_t stride){
+ bool finishSubmission(uint32_t* destination,size_t stride,unsigned end=192){
   const auto waiting=std::chrono::steady_clock::now();
   while(mailbox[4]!=sequence){
    if(!ownershipHealthy())return false;
@@ -464,15 +582,20 @@ struct Frame {
   if(control[2]!=frameSession){++failedFrames;return false;}
   if(!valid && !transportError)return false;
   if(transportError || mailbox[5]){++failedFrames;return false;}
-  const auto rendered=std::chrono::steady_clock::now();copyOutput(destination,stride);
-  if(stencil){
+  const auto rendered=std::chrono::steady_clock::now();
+  for(unsigned y=0;y<prefixRows;++y)std::memcpy(destination+y*stride,prefixPixels.data()+y*256,1024);
+  copyOutput(destination,stride,prefixRows,end);
+  if(stencil && end==192){
    auto source=publication+(StencilOutput-Output)/4;
    for(unsigned i=0;i<128;i++){const uint32_t value=source[i];for(unsigned j=0;j<4;j++)stencil[4*i+j]=(value>>(8*j))&3u;}
   }
   const auto copied=std::chrono::steady_clock::now();
   waitUs=std::chrono::duration_cast<std::chrono::microseconds>(rendered-waiting).count();
   copyUs=std::chrono::duration_cast<std::chrono::microseconds>(copied-rendered).count();
-  ++completedFrames;
+  if(prefixRows){
+   uploadUs+=prefixUpload;waitUs+=prefixWait;copyUs+=prefixCopy;
+  }
+  if(end==192)++completedFrames;
   residentSession=frameSession;residentSequence=sequence;
   residentPreparedGeneration=uploadPreparedSet && preparedTextures.ready ? preparedTextures.generation : 0;
   residentValid=textureResidencyEnabled || residentPreparedGeneration!=0;
@@ -483,7 +606,7 @@ struct Frame {
   mailbox[8]=uploadUs;mailbox[9]=waitUs;mailbox[10]=copyUs;
   mailbox[11]=uint32_t(completedFrames);mailbox[12]=uint32_t(failedFrames);mailbox[13]=frameSession;
   barrier();mailbox[14]=sequence;
-  if(completedFrames==1 || completedFrames%600==0)
+  if(end==192 && (completedFrames==1 || completedFrames%600==0))
    std::fprintf(stderr,"FPGA3D completed=%llu failures=%llu commands=%zu texture_bytes=%zu upload_us=%llu wait_us=%llu copy_us=%llu session=%u prepared_hits=%llu requested_bytes=%llu uploaded_bytes=%llu\n",
     (unsigned long long)completedFrames,(unsigned long long)failedFrames,commandCount(),textures.size()*4,
     (unsigned long long)uploadUs,(unsigned long long)waitUs,(unsigned long long)copyUs,
