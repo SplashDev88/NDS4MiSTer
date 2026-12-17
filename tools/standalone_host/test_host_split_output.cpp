@@ -70,10 +70,10 @@ struct HostTest {
       for(unsigned i=1;i<8;++i)assert(reloaded.full_status[i]==words[i]);
       h.screen_peek=false;assert(h.liveStatus()==saved);
       h.cursor=2;h.draw();
-      assert(h.osd_rows[3]==h.frame.renderRow(3,
+      assert(h.osd_rows[7]==h.frame.renderRow(7,
           optionLabel(saved,{5,2,4,"Digital Layout",{"Side-by-side","Top/bottom","Main","Touch"}}),
           true,nds_osd::arrow_right));
-      assert(h.osd_rows[11]==h.frame.renderRow(11," Reset",false,nds_osd::arrow_right));
+      assert(h.osd_rows[14]==h.frame.renderRow(14," Reset",false,nds_osd::arrow_right));
       for(int cursor : {8,Host::SPLIT_CURSOR}) {
         h.cursor=cursor;h.action(2);assert(h.status==saved);
       }
@@ -88,7 +88,7 @@ struct HostTest {
     h.cursor=2;h.draw();
     assert(((h.status>>5)&3)==1);
     assert(h.mainMenuRow(Host::ANALOG_CURSOR)<0);
-    assert(h.osd_rows[11]==h.frame.renderRow(11," Reset",false,nds_osd::arrow_right));
+    assert(h.osd_rows[14]==h.frame.renderRow(14," Reset",false,nds_osd::arrow_right));
     h.cursor=Host::DISPLAY_CURSOR;h.action(1);assert(h.cursor==Host::TOUCH_RANGE_CURSOR);
     h.action(1);assert(h.cursor==Host::TOUCHPAD_SENSITIVITY_CURSOR);
     h.action(1);assert(h.cursor==Host::LID_CURSOR);

@@ -70,7 +70,8 @@ struct HostTest {
         h.native_firmware=note==1;
         if (note==2) h.game.clear(); else h.game="fixture.nds";
         assert(h.stateMenu()==(note==0));
-        if (h.stateMenu()) {
+        assert(h.showStateRows());
+        {
           auto prior = h.message;
           h.message="Test notice";
           h.draw();
@@ -79,6 +80,21 @@ struct HostTest {
           assert(h.osd_rows[6]==h.frame.renderRow(6,"",false,nds_osd::arrow_right));
           assert(h.osd_rows[2]==h.frame.renderRow(2,"Test notice",false,nds_osd::arrow_right));
           assert(h.osd_rows[14]==h.frame.renderRow(14," Reset",false,nds_osd::arrow_right));
+          if (note!=0) {
+            assert(h.osd_rows[3]==h.frame.renderRow(3,"\v Save state (Alt-F1)",false,nds_osd::arrow_right));
+            assert(h.osd_rows[4]==h.frame.renderRow(4,"\v Load state (F1)",false,nds_osd::arrow_right));
+            assert(h.osd_rows[5]==h.frame.renderRow(5,"\v Save to SDCard: Immediately",false,nds_osd::arrow_right));
+            h.cursor=1;
+            key(KEY_DOWN); assert(h.cursor==2);
+            key(KEY_UP); assert(h.cursor==1);
+            capture(); key(KEY_F1); assert(h.menu && !h.slot_cmd);
+            for (int item : {Host::SAVE_STATE_CURSOR,Host::LOAD_STATE_CURSOR,Host::SAVE_SD_CURSOR}) {
+              assert(h.mainMenuRow(item)<0);
+              h.cursor=item;
+              key(KEY_ENTER);
+              assert(h.menu && !h.slot_cmd && h.sd_policy==Host::SDPolicy::Immediately);
+            }
+          }
           h.message=prior;
         }
         h.cursor=0;

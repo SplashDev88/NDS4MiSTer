@@ -370,8 +370,11 @@ class Host {
                        LAST_MAIN_CURSOR = SAVE_SD_CURSOR;
   enum class SDPolicy : unsigned { Off, OnOpen, Immediately };
   SDPolicy sd_policy = SDPolicy::Immediately;
+  bool showStateRows() const {
+    return independent_outputs_supported && !display_menu;
+  }
   bool stateMenu() const {
-    return independent_outputs_supported && !display_menu && !game.empty() && !native_firmware;
+    return showStateRows() && !game.empty() && !native_firmware;
   }
   bool stateSelectable(int item) const {
     return stateMenu() && !lid_closed && !slot_cmd && !storage_job &&
@@ -386,21 +389,20 @@ class Host {
         0, 1, 3, 4, 5, 6, 7, 8, 9, 12, 13, 15, -1, 11, -1, -1, 2, -1, -1, 10, -1};
     static constexpr std::array<int, LAST_MAIN_CURSOR + 1> crt{
         0, 1, 9, 3, 4, 5, 6, 7, 8, 12, 13, 15, -1, 11, -1, -1, 2, -1, -1, 10, -1};
+    // Keep the main layout fixed. Disabled state rows are drawn but skipped by navigation.
     static constexpr std::array<int, LAST_MAIN_CURSOR + 1> independent{
-        0, 1, 3, -1, -1, -1, -1, -1, -1, 9, 11, 15, -1, 4, -1, 5, 7, -1, -1, 8, -1};
-    static constexpr std::array<int, LAST_MAIN_CURSOR + 1> in_game{
         0, 1, 7, -1, -1, -1, -1, -1, -1, 12, 14, 15, -1, 8, -1, 9, 10, -1, -1, 11, -1, 3, 4, 5};
     static constexpr std::array<int, LAST_MAIN_CURSOR + 1> display{
         -1, -1, -1, 1, 2, 3, 4, 5, -1, -1, -1, 15, -1, -1, 7, -1, -1, 9, 10, -1, 11};
     if (item < 0 || item > LAST_MAIN_CURSOR) return -1;
-    if (item == SAVE_SD_CURSOR) return stateMenu() ? in_game[item] : -1;
+    if (item == SAVE_SD_CURSOR) return stateMenu() ? independent[item] : -1;
     if (item == SAVE_STATE_CURSOR || item == LOAD_STATE_CURSOR)
-      return stateSelectable(item) ? in_game[item] : -1;
+      return stateSelectable(item) ? independent[item] : -1;
     if (item == DV_TARGET_CURSOR && !(video_flags & (1u << 10))) return -1;
     if (item == PIXEL_GRID_CURSOR && !pixel_grid_available) return -1;
     if (independent_outputs_supported) {
       if (item == ANALOG_CURSOR && (video_flags & (1u << 2))) return -1;
-      const int row = (display_menu ? display : stateMenu() ? in_game : independent)[item];
+      const int row = (display_menu ? display : independent)[item];
       // Collapse the hidden Direct Video group, leaving one blank row after FPS.
       if (display_menu && !(video_flags & (1u << 10)) &&
           (item == AA_CURSOR || item == RESOLUTION_CURSOR || item == PIXEL_GRID_CURSOR))
@@ -1687,13 +1689,14 @@ class Host {
       if (!display_menu) {
         rows[0] = " " + std::string(LOAD_LABEL);
         rows[1] = " Boot DS firmware";
-        if (stateMenu()) {
+        if (showStateRows()) {
           rows[3] = stateSelectable(SAVE_STATE_CURSOR) ?
               " Save state (Alt-F1)" : "\v Save state (Alt-F1)";
-          rows[5] = optionLabel(uint16_t(sd_policy),
-              {0, 2, 3, "Save to SDCard", {"Off", "On Open OSD", "Immediately"}});
           rows[4] = stateSelectable(LOAD_STATE_CURSOR) ?
               " Load state (F1)" : "\v Load state (F1)";
+          rows[5] = optionLabel(uint16_t(sd_policy),
+              {0, 2, 3, "Save to SDCard", {"Off", "On Open OSD", "Immediately"}});
+          if (!stateMenu()) rows[5].insert(0, 1, '\v');
         }
       }
       for (size_t i = 0; i < CORE_OPTIONS.size(); i++) {
@@ -1744,9 +1747,8 @@ class Host {
         rows[mainMenuRow(LID_CURSOR)] = lid_closed ? " Lid: Closed (Open)" : " Lid: Open (Close)";
       if (mainMenuRow(RESET_CURSOR) >= 0)
         rows[mainMenuRow(RESET_CURSOR)] = " Reset";
-      // In game, leave row 6 blank below the state controls. Reset now
-      // occupies row 14, so show notices just above the state controls.
-      rows[stateMenu() ? 2 : 14] = message;
+      // Keep row 6 blank below the state controls and row 14 available for Reset.
+      rows[showStateRows() ? 2 : 14] = message;
       rows[15] = (display_menu) ? "            back" : "            exit";
       selected = mainMenuRow(cursor);
       if (independent_outputs_supported && !display_menu)

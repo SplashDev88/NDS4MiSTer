@@ -17,6 +17,7 @@ struct HostTest {
       Host h(kit.string(), (sd/"games/NDS").string(), sd);
       assert(!h.anti_alias && !reader.antiAlias());
       h.independent_outputs_supported = true;
+      h.video_flags = 1u << 10; // Direct Video keeps the extra rows above AA.
       h.cursor = Host::DISPLAY_CURSOR; h.action(2);
       while (h.cursor != Host::AA_CURSOR) h.action(1);
       h.draw();
