@@ -20,7 +20,7 @@ Pokémon results show rounded visible FPS on matching walks in earlier and later
 
 ## New features
 
-* Experimental save states. Load a ROM to enable the grayed-out controls. Use **Save state (Alt-F1)** and **Load state (F1)** in the NDS menu.
+* Experimental save states. After loading a ROM, use **Save state (Alt-F1)** and **Load state (F1)** in the NDS menu.
 * **Save to SDCard** lets you keep the state in memory only (**Off**), write it when you next open the menu (**On Open OSD**), or write it **Immediately**.
 
 Keep using in-game saves. After upgrading, start from your in-game save and create a new state.

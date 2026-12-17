@@ -26,7 +26,7 @@ struct HostTest {
     const auto status=h.status;
     // Installed hooks and enabled defaults must not add another menu page.
     h.independent_outputs_supported=true;
-    const std::vector<int> order{0,1,2,Host::ANALOG_CURSOR,Host::DISPLAY_CURSOR,
+    const std::vector<int> order{0,1,Host::SAVE_SD_CURSOR,2,Host::ANALOG_CURSOR,Host::DISPLAY_CURSOR,
       Host::TOUCH_RANGE_CURSOR,Host::TOUCHPAD_SENSITIVITY_CURSOR,Host::LID_CURSOR,Host::RESET_CURSOR,Host::EXIT_CURSOR};
     h.cursor=0;
     for(unsigned i=1;i<=order.size();++i){h.action(1);assert(h.cursor==order[i%order.size()]);}

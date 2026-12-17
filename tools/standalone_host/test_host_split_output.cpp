@@ -78,7 +78,7 @@ struct HostTest {
         h.cursor=cursor;h.action(2);assert(h.status==saved);
       }
     }
-    const std::array<int,10> order{0,1,2,13,Host::DISPLAY_CURSOR,Host::TOUCH_RANGE_CURSOR,Host::TOUCHPAD_SENSITIVITY_CURSOR,9,10,11};
+    const std::array<int,11> order{0,1,Host::SAVE_SD_CURSOR,2,13,Host::DISPLAY_CURSOR,Host::TOUCH_RANGE_CURSOR,Host::TOUCHPAD_SENSITIVITY_CURSOR,9,10,11};
     h.cursor=0;
     for(unsigned i=1;i<=order.size();++i){h.action(1);assert(h.cursor==order[i%order.size()]);}
     for(unsigned i=1;i<=order.size();++i){h.action(0);assert(h.cursor==order[(order.size()-i)%order.size()]);}

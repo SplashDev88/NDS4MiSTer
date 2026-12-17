@@ -79,7 +79,8 @@ struct HostTest {
         assert(h.spi.history.back().words==std::vector<uint16_t>{0x5941});
       }
     // Main keeps quick selectors; Direct Video Target lives in Display options.
-    h.cursor=1;h.action(1);assert(h.cursor==2);
+    h.cursor=1;h.action(1);assert(h.cursor==Host::SAVE_SD_CURSOR);
+    h.action(1);assert(h.cursor==2);
     h.action(1);assert(h.cursor==Host::ANALOG_CURSOR);
     h.action(1);assert(h.cursor==Host::DISPLAY_CURSOR);
     h.action(2);assert(h.display_menu && h.cursor==3);

@@ -395,7 +395,7 @@ class Host {
     static constexpr std::array<int, LAST_MAIN_CURSOR + 1> display{
         -1, -1, -1, 1, 2, 3, 4, 5, -1, -1, -1, 15, -1, -1, 7, -1, -1, 9, 10, -1, 11};
     if (item < 0 || item > LAST_MAIN_CURSOR) return -1;
-    if (item == SAVE_SD_CURSOR) return stateMenu() ? independent[item] : -1;
+    if (item == SAVE_SD_CURSOR) return showStateRows() ? independent[item] : -1;
     if (item == SAVE_STATE_CURSOR || item == LOAD_STATE_CURSOR)
       return stateSelectable(item) ? independent[item] : -1;
     if (item == DV_TARGET_CURSOR && !(video_flags & (1u << 10))) return -1;
@@ -1696,7 +1696,6 @@ class Host {
               " Load state (F1)" : "\v Load state (F1)";
           rows[5] = optionLabel(uint16_t(sd_policy),
               {0, 2, 3, "Save to SDCard", {"Off", "On Open OSD", "Immediately"}});
-          if (!stateMenu()) rows[5].insert(0, 1, '\v');
         }
       }
       for (size_t i = 0; i < CORE_OPTIONS.size(); i++) {
