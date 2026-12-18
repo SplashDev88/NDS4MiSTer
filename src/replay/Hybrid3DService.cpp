@@ -2244,7 +2244,11 @@ private:
         nds_->GPU.GPU3D.SetSolidSpansEnabled(solid_spans_);
         nds_->GPU.GPU3D.SetNiNoKuniRenderer(nino_renderer_);
         nds_->GPU.GPU3D.SetTextureRangeHashReuseEnabled(texture_range_hash_reuse_ || lighting_result_reuse_);
-        nds_->GPU.GPU3D.SetCompressedPaletteRangeEnabled(compressed_palette_range_);
+        // Spirit Tracks animates nearby palettes while large compressed
+        // scenery textures remain in view. Track the color range read by
+        // their selectors. Selector and texel changes still invalidate them.
+        nds_->GPU.GPU3D.SetCompressedPaletteRangeEnabled(compressed_palette_range_ ||
+            (fpga3d::spiritShadowStrips && matched_display_test_));
         nds_->GPU.GPU3D.SetTextureOpacityEnabled(texture_opacity_);
         nds_->GPU.GPU3D.SetNColor8PaletteExpansionEnabled(ncolor8_palette_expansion_);
         nds_->GPU.GPU3D.SetRectangleTextureXEnabled(rectangle_texture_x_);
