@@ -12,6 +12,14 @@ namespace fpga3d { constexpr bool unovaIndexedTextures=false; }
 @rows
 int main(){
   using P = PendingMapRows;
+  constexpr unsigned race=0x40011c05u;
+  for(unsigned n:{0u,128u,129u,2048u,2049u})for(unsigned flags=0;flags<32;flags++) {
+    bool ok=n>128 && n<=2048 && !(flags&17u);
+    assert(P::kartScene(8,race,race,13,n,flags)==ok);
+    assert(!P::kartScene(0,race,race,13,n,flags));
+    assert(!P::kartScene(8,race^1,race,13,n,flags));
+    assert(!P::kartScene(8,race,race,12,n,flags));
+  }
   for (int d=0;d<2;d++) {
     unsigned ctrl=d?0x80330010u:0x80320010u, dest=d?8u:4u, display=d?0x19118u:0x11118u;
     for(unsigned bank=0;bank<16;bank++)for(unsigned f=0;f<32;f++)
@@ -37,4 +45,4 @@ with tempfile.TemporaryDirectory() as d:
     exe=Path(d)/'test'
     subprocess.run([os.getenv('CXX','clang++'),'-O2','-std=c++17','-fsanitize=address,undefined','-fno-sanitize-recover=all','-x','c++','-','-o',exe],input=test.replace('@rows',row).encode(),check=True)
     subprocess.run([exe],check=True)
-    print('PASS 28672 camera cases plus wrong bank, display and layer controls and all row drains')
+    print('PASS Kart race guards, 28672 camera cases plus wrong bank, display and layer controls and all row drains')
