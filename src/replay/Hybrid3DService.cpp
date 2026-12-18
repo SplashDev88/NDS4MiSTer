@@ -2263,11 +2263,14 @@ private:
         nds_->GPU.GPU3D.SetCabinObjectMaskEnabled(cabin_views_);
         nds_->GPU.GPU3D.SetFieldHashEnabled(field_hash_);
         nds_->GPU.GPU3D.SetVectorWDepthEnabled(vector_w_depth_);
-        // Both Unova pairs repeatedly transform long model
-        // lists. Keep all GX commands and finish derived screen output
-        // only when the corresponding bank is actually displayed.
+        // In Spirit Tracks and Unova, a newer bank can replace the
+        // previous one before display. Keep every geometry command and
+        // finish the derived screen coordinates when a bank is used.
         const bool unovaModels = fpga3d::sequelBands || fpga3d::unovaIndexedTextures;
-        nds_->GPU.GPU3D.SetDenseModelGeometryEnabled(unovaModels);
+        const bool deferredModels = unovaModels ||
+            (fpga3d::spiritShadowStrips && matched_display_test_ &&
+             !arm_video_engine_b_only_ && !matched_recovery_skip_enabled_);
+        nds_->GPU.GPU3D.SetDenseModelGeometryEnabled(deferredModels);
         // Adjacent texture coordinates and vertices can use the
         // two-command path without changing their order or GX cycles.
         nds_->GPU.GPU3D.GroupModelAttributes = fpga3d::unovaIndexedTextures ||
@@ -2311,7 +2314,7 @@ private:
             sprite_raster_spans_ || raster_only_sprite_spans_ || row_depth_rectangles_);
         nds_->GPU.GPU3D.SetCompareSubmittedPolygons(lunar_knights_);
         nds_->GPU.GPU3D.SetRowDepthRectanglesEnabled(row_depth_rectangles_);
-        if (matched_display_test_ && unovaModels && !arm_video_engine_b_only_)
+        if (matched_display_test_ && deferredModels && !arm_video_engine_b_only_)
             nds_->GPU.GPU3D.EnableDeferredModelOutput();
         nds_->GPU.TrackTextureUploadPages = lighting_result_reuse_;
         nds_->GPU.BatchSpritePriorities = lighting_result_reuse_ || strange_journey_profile_ || lunar_knights_;
