@@ -1145,6 +1145,78 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
     ApplySpriteMosaicX();
     CurBGXMosaicTable = MosaicTable[GPU2D.BGMosaicSize[0]].data();
 
+    // Spirit Tracks alternates the camera captured into LCDC C/D. Engine
+    // A contains only the 3D plane on sprite-free rows. On engine B all
+    // sprites win priority over an unscaled, direct-color BG3 (ties too).
+    // Use the same prepared VRAM, window and mosaic state as ordinary rows.
+    const auto trainLine = [&]() {
+        if (!fpga3d::spiritShadowStrips || !GPU.CaptureEnable ||
+            !GPU.ScreensEnabled || GPU.GPU2D_B.DispCnt != 0x40211835u ||
+            !((GPU.CaptureCnt == 0x80320010u && GPU.GPU2D_A.DispCnt == 0x11118u) ||
+              (GPU.CaptureCnt == 0x80330010u && GPU.GPU2D_A.DispCnt == 0x19118u)) ||
+            NDS4MiSTer::Trace2DEnabled() || NDS4MiSTer::CompositeLineEnabled() ||
+            NDS4MiSTer::CompositeLineBypassEnabled())
+            return false;
+        const u32 backdrop = BGOBJLine[0];
+        if (!GPU2D.Num)
+        {
+            if (NumSprites || GPU2D.LayerEnable != 0x11u || opaqueSeeded || backmost3D ||
+                (GPU2D.BlendCnt != 0x850u && GPU2D.BlendCnt != 0x3f40u) ||
+                GPU.GPU3D.NarrowOverlaySpansEnabled())
+                return false;
+            const bool blend = GPU2D.BlendCnt & 0x2000u;
+            for (unsigned x=0; x<256; ++x)
+            {
+                const u32 c = Parent.Output3D[x];
+                const u32 top = c | 0x40000000u;
+                dst[x] = !(c >> 24) ? backdrop :
+                    (blend && (c >> 24) != 31 ? ColorBlend5(top, backdrop) : top);
+            }
+            return true;
+        }
+        if (GPU2D.LayerEnable != 0x18u || GPU2D.BlendCnt != 0x3f40u ||
+            GPU2D.BGCnt[3] != 0x4087u || GPU2D.BGRotA[1] != 256 ||
+            GPU2D.BGRotC[1] || GPU2D.BGXRefInternal[1] ||
+            u32(GPU2D.BGYRefInternal[1]) >= 0x10000u)
+            return false;
+        const auto* bg = reinterpret_cast<const u16*>(GPU.VRAMFlat_BBG) +
+            (GPU2D.BGYRefInternal[1] & 0xff00);
+        const auto* palette = reinterpret_cast<const u16*>(&GPU.Palette[0x600]);
+        const auto* extended = GPU2D.GetOBJExtPal();
+        const auto expand = [](u32 c) {
+            return ((c & 31u) << 1) | ((c & 0x3e0u) << 4) |
+                   ((c & 0x7c00u) << 7) | ((c & 0x8000u) >> 7);
+        };
+        for (unsigned x=0; x<256; ++x)
+        {
+            const u32 obj = NumSprites ? OBJLine[x] : 0u;
+            // A direct bitmap sprite at alpha 16 replaces the second target.
+            if ((obj & (0xff000000u | OBJ_IsOpaque | OBJ_DirectColor)) ==
+                       (0xd0000000u | OBJ_IsOpaque | OBJ_DirectColor))
+            {
+                dst[x] = 0xff000000u | expand(obj & 0x7fffu);
+                continue;
+            }
+            const u32 raw = bg[x];
+            const u32 below = (raw & 0x8000u) ? 0x08000000u | expand(raw & 0x7fffu) : backdrop;
+            if (!(obj & OBJ_IsOpaque))
+            {
+                dst[x] = below;
+                continue;
+            }
+            const u16 c = (obj & OBJ_DirectColor) ? (obj & 0x7fffu) :
+                (obj & OBJ_StandardPal) ? palette[obj & 0xffu] : extended[obj & 0xfffu];
+            dst[x] = ColorComposite(x, (obj & 0xff000000u) | expand(c), below);
+        }
+        return true;
+    };
+    if (trainLine())
+    {
+        if (Parent.StageProfileEnabled)
+            ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+        return;
+    }
+
     if (SpritePriorityIndex && (GPU2D.LayerEnable & (1<<4)) && NumSprites)
         IndexSpritePriorities();
 
