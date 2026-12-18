@@ -15,14 +15,17 @@ static uint32_t addressOracle(uint32_t tail,size_t i){
 }
 int main()try{
  constexpr uint32_t guard=0x76543210;
+ for(unsigned batch:{31u,16383u})
+ for(bool kart:{false,true})
  for(unsigned textureBytes:{0u,64u,TextureBytes-64,TextureBytes}){
   std::vector<uint32_t> ctl(0x100000/4,guard),pub(0x300000/4,guard),dst(256*192+16,guard);
   ctl[0]=0x31443348;ctl[2]=17;auto mailbox=ctl.data()+(Mailbox-0x3fc00000)/4;mailbox[6]=SegmentedMagic;mailbox[7]=17;
   poisonedSession=0;segmentedCommandsEnabled=true;bind(ctl.data(),pub.data(),true,true);
+  kartTextureBanks=kart;
   Frame f;f.reset();f.textures.resize(textureBytes/4,0);f.startStream();
   const uint32_t tail=Textures+textureBytes;const size_t capacity=std::min<size_t>(16383,8128+(TextureBytes-textureBytes)/64);
   require(f.active && f.segmented && f.commandCapacity==capacity,"segmented stream capacity");
-  for(size_t i=0;i<capacity;++i){PackedCommand command{};for(unsigned k=0;k<16;++k)command[k]=uint32_t(i*37+k+1);f.appendPacked(command);if(i%31==30)f.publish();}
+  for(size_t i=0;i<capacity;++i){PackedCommand command{};for(unsigned k=0;k<16;++k)command[k]=uint32_t(i*37+k+1);f.appendPacked(command);if((i+1)%batch==0)f.publish();}
   require(f.valid && f.commandCount()==capacity,"publication cumulative count");
   require(f.submit(dst.data()+8,256) && !f.active && !f.transportError,"mock completion handoff");
   for(size_t i=0;i<capacity;++i){const uint32_t a=addressOracle(tail,i);require(a>=Output && uint64_t(a)+64<=0x40000000u,"oracle range");

@@ -618,8 +618,8 @@ struct Frame {
    // history through the shared Cortex-A9 cache on every frame.
    // NSMB map descriptors follow the staged textures in a single WC
    // extent. Transfer the finished row in one copy, then publish the
-   // same immutable prefix. Keep split and device mappings on their
-   // per-descriptor paths. No change to the row publication cadence.
+   // same immutable prefix. Keep device mappings on the per-descriptor
+   // path. The segmented Kart case below splits at each address jump.
    if(depth){
     // Skip covered commands while copying to the existing contiguous
     // stream. Keep the CPU list intact until the full row is checked.
@@ -629,6 +629,24 @@ struct Frame {
      ++count;
     }
     published+=count;
+   }else if(kartTextureBanks && segmented && writeCombined &&
+            published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
+            commandCapacity<=segmentedCapacity(commandBase)){
+    // One row can span multiple display planes. Each plane has 64 KiB
+    // of padding, with 4 KiB reserved in the first one. After the last
+    // plane the remaining commands form one run behind the textures.
+    // Publish only once, after every piece of the row has been copied.
+    static_assert(sizeof(PackedCommand)==64);
+    size_t copied=0;
+    while(copied<packedCommands.size()){
+     const size_t index=published+copied;
+     const size_t remaining=packedCommands.size()-copied;
+     const size_t count=index<MaxCommands ?
+        std::min(remaining, size_t(1024)-((index+64)&1023)) : remaining;
+     std::memcpy(const_cast<uint32_t*>(target(index)),packedCommands.data()+copied,
+                 count*sizeof(PackedCommand));
+     copied+=count;
+    }
    }else if(mapRow && writeCombined && !segmented && commandBase>=Textures &&
       commandBase<0x3fe00000u && !packedCommands.empty() &&
       published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
