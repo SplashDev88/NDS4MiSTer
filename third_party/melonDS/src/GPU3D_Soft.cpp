@@ -3716,6 +3716,14 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
                     if (y+1 < polygon->YBottom)
                         AdvanceMapRow(rp, y+1);
                 }
+                else if (fpga3d::spiritShadowStrips && polygon->WBuffer)
+                {
+                    // Each edge row needs only its perspective
+                    // quotient. Use the exact bounded W divider, retaining
+                    // SetX for endpoints and degenerate edges.
+                    rp->XL=rp->SlopeL.StepMap<true>();
+                    rp->XR=rp->SlopeR.StepMap<true>();
+                }
                 else
                 {
                     rp->XL=rp->SlopeL.Step();
@@ -6273,6 +6281,11 @@ template<bool Cull, bool Dense, bool Outdoor>
         if (Outdoor || MapEdgesActive)
         {
             if (y + 1 < p.YBottom) AdvanceMapRow<Dense || Outdoor>(rp, y + 1);
+        }
+        else if (fpga3d::spiritShadowStrips)
+        {
+            rp->XL = l.StepMap<true>();
+            rp->XR = r.StepMap<true>();
         }
         else
         {

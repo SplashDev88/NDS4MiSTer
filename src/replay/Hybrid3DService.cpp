@@ -3110,12 +3110,19 @@ private:
         }
         // The train cameras capture engine A to alternating LCDC banks.
         // Reuse the ordered capture path. Geometry can run on the other
-        // bank but register access, readback and VRAM must drain the rows.
+        // bank. GX status and matrices only observe ordered geometry.
+        // All register writes and VRAM accesses still drain the rows.
         static bool trainScene(unsigned capture, unsigned banks, unsigned display,
                                unsigned sub, unsigned control, unsigned polygons,
                                unsigned flags) noexcept {
+            // The other camera can have a small, unchanged list after
+            // the LCD bank flips. Its retained output is no longer valid.
+            // While it redraws, process the next bank's geometry with the
+            // same readback, register and VRAM fences as the large view.
+            const bool smallRedraw = polygons > 0 && flags == 5u;
             return sub == 0x40211835u && (control & ~16u) == 0x5a9u &&
-                   polygons >= 128 && polygons <= 2048 && (flags & 20u) == 4u &&
+                   (polygons >= 128 || smallRedraw) && polygons <= 2048 &&
+                   (flags & 20u) == 4u &&
                    ((display == 0x11118u && capture == 0x80320010u && (banks & 4u)) ||
                     (display == 0x19118u && capture == 0x80330010u && (banks & 8u)));
         }
@@ -3293,7 +3300,12 @@ private:
             const auto kind = frame_packet::record_kind(packet.records[index]);
             if (map_rows_.count && !geometry_record_kind(kind) &&
                 kind != frame_packet::RecordKind::HBlank &&
-                (map_rows_.modelCapture ||
+                // A train camera's captured pixels cannot affect a matrix
+                // reply. Keep the normal ordered geometry flush and reply,
+                // without first waiting for the captured rows to finish.
+                ((map_rows_.modelCapture &&
+                  !(fpga3d::spiritShadowStrips && !fpga3d::sequelBands &&
+                    kind == frame_packet::RecordKind::GxReadbackFence)) ||
                  (kind != frame_packet::RecordKind::GxReadbackFence &&
                   kind != frame_packet::RecordKind::GxRegister)) &&
                 !draw_pending_map_rows()) return false;
