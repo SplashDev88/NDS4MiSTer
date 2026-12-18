@@ -3716,7 +3716,8 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
                     if (y+1 < polygon->YBottom)
                         AdvanceMapRow(rp, y+1);
                 }
-                else if (fpga3d::spiritShadowStrips && polygon->WBuffer)
+                else if (polygon->WBuffer && (fpga3d::spiritShadowStrips ||
+                    (Grouped && fpga3d::kartTextureBanks && EffectiveDispCnt == 0x0d)))
                 {
                     // Each edge row needs only its perspective
                     // quotient. Use the exact bounded W divider, retaining
@@ -6116,7 +6117,8 @@ template<bool Cull, bool Dense, bool Outdoor>
     // With AA and edge marking off, keep the opaque fill rules from
     // RenderPolygonScanlineImpl. Translucent edges still fill on both sides.
     static_assert(!Outdoor || (Cull && !Dense));
-    const bool clipped = !Outdoor && EffectiveDispCnt == 9 && rp->PixelState.PolyAlpha == 31;
+    const bool clipped = !Outdoor && (EffectiveDispCnt == 9 || EffectiveDispCnt == 0x0d) &&
+        rp->PixelState.PolyAlpha == 31;
     const auto& ps=rp->PixelState;
     const bool opaque=Cull && ps.PolyAlpha == 31 && ps.CachedModulate &&
         ps.TexturePixels[ps.TextureWidth*ps.TextureHeight+ps.TextureHeight]!=0;
@@ -6282,7 +6284,8 @@ template<bool Cull, bool Dense, bool Outdoor>
         {
             if (y + 1 < p.YBottom) AdvanceMapRow<Dense || Outdoor>(rp, y + 1);
         }
-        else if (fpga3d::spiritShadowStrips)
+        else if (fpga3d::spiritShadowStrips ||
+                 (fpga3d::kartTextureBanks && EffectiveDispCnt == 0x0d))
         {
             rp->XL = l.StepMap<true>();
             rp->XR = r.StepMap<true>();
@@ -6361,13 +6364,19 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
     const bool incomingMask = PrevIsShadowMask;
     unsigned prefixRows = 0;
     int suffix = CurrentPolygonCount;
+    // Mario Kart races have the same opaque fill rules as mode 9.
+    // Reuse the W-buffer edge pair only in the regular part of the strip.
+    // Shadow masks and every polygon after them stay in scanline order.
+    const bool kartInterior = fpga3d::kartTextureBanks && EffectiveDispCnt == 0x0d &&
+        !MapEdgesActive && !zCover;
+    const bool modelInterior = EffectiveDispCnt == 9 &&
+        (fpga3d::sequelBands || (fpga3d::reuseJohtoModels && MapEdgesActive));
     auto emit = [&](int i) {
         const int last = std::min(end, int(PolygonEndScanline[i]));
         auto* rp = PolygonList + i;
         if (rp->PolyData->Attr & (1u<<11)) finalBounds = false;
         const bool prepared = FieldCommandsActive &&
-            ((EffectiveDispCnt & 0x30u) || ((fpga3d::sequelBands || (fpga3d::reuseJohtoModels && MapEdgesActive)) &&
-                EffectiveDispCnt == 9 &&
+            ((EffectiveDispCnt & 0x30u) || ((kartInterior || modelInterior) &&
                 !rp->PixelState.Wireframe && !rp->PolyData->IsShadow && !rp->PolyData->IsShadowMask)) &&
             !FpgaFrame.emptyFieldTexture && rp->PolyData->WBuffer &&
             (FieldCommands[i].flags & (fpga3d::WBuffer << 3));
@@ -8808,11 +8817,20 @@ bool SoftRenderer3D::TryFpgaFrame()
         !mapFrame && !compactFrame && FpgaFrame.allowIndexed && sourceRevision &&
         fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
         fpga3d::segmentedAvailable();
-    if (cameraTextures && !preparedHit && !shortLayout)
+    const bool kartMaterials = kartRows && preparedEligible && !mapFrame && !compactFrame &&
+        fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
+        fpga3d::segmentedAvailable();
+    if (kartMaterials && fpga3d::profileEnabled && FpgaFrame.preparedAttempts%120==0)
+        std::fprintf(stderr,"FPGA3D_KART_MATERIALS imports=%llu\n",(unsigned long long)FpgaFrame.kartImports);
+    if ((cameraTextures || kartMaterials) && !preparedHit && !shortLayout)
     {
         for(const auto& use : textureUses)
         {
-            if (FpgaFrame.importMapTexture(use,sourceRevision)) continue;
+            if (FpgaFrame.importMapTexture(use,sourceRevision,kartMaterials))
+            {
+                if (kartMaterials) ++FpgaFrame.kartImports;
+                continue;
+            }
             if (!FpgaFrame.addTexture(use.pixels,use.count))
             {
                 FpgaAdmission.unsupported();

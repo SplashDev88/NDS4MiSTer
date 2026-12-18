@@ -116,7 +116,7 @@ struct Frame {
  TextureResidency residentTextures;
  PreparedTextures preparedTextures;
  PreparedTextures alternateTextures;
- uint64_t alternateHits=0;
+ uint64_t alternateHits=0,kartImports=0;
  // After the first miss, try the other screen's prepared set. A miss
  // also rotates the older slot into place for the next remember().
  // Each slot has its own generation counter, so changing slots always
@@ -175,10 +175,19 @@ struct Frame {
  // Move a complete palette+indices or packed payload to its fresh
  // address on a panning map. The loader certifies the old bytes only
  // until the next decoded cache mutation. Otherwise encode normally.
- bool importMapTexture(const TextureUse& u,uint64_t revision) {
+ bool importMapTexture(const TextureUse& u,uint64_t revision,bool compareSource=false) {
   const auto& saved=preparedTextures;
   if(active || !u.pixels || !u.count || u.count>TextureBytes || (u.count&63) ||
-     !saved.certified(u.pixels,u.count,revision))return false;
+     !saved.ready)return false;
+  if(!saved.certified(u.pixels,u.count,revision)){
+   // Kart keeps decoded copies to survive palette updates. Reuse a
+   // single payload on a layout miss only when its bytes still match.
+   if(!compareSource)return false;
+   const auto old=saved.sources.find(u.pixels);
+   if(old==saved.sources.end() || old->second.size()!=u.count ||
+      ((!revision || revision!=saved.sourceRevision) &&
+       std::memcmp(old->second.data(),u.pixels,u.count*4)))return false;
+  }
   const auto addr=saved.bindings.find(u.pixels);
   const unsigned type=allowIndexed?1u:2u;
   if((type==2 && !packedTexturesEnabled) || addr==saved.bindings.end() ||
@@ -609,8 +618,8 @@ struct Frame {
    // history through the shared Cortex-A9 cache on every frame.
    // NSMB map descriptors follow the staged textures in a single WC
    // extent. Transfer the finished row in one copy, then publish the
-   // same immutable prefix. Keep split and device mappings on their
-   // per-descriptor paths. No change to the row publication cadence.
+   // same immutable prefix. Keep device mappings on the per-descriptor
+   // path. The segmented Kart case below splits at each address jump.
    if(depth){
     // Skip covered commands while copying to the existing contiguous
     // stream. Keep the CPU list intact until the full row is checked.
@@ -620,6 +629,24 @@ struct Frame {
      ++count;
     }
     published+=count;
+   }else if(kartTextureBanks && segmented && writeCombined &&
+            published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
+            commandCapacity<=segmentedCapacity(commandBase)){
+    // One row can span multiple display planes. Each plane has 64 KiB
+    // of padding, with 4 KiB reserved in the first one. After the last
+    // plane the remaining commands form one run behind the textures.
+    // Publish only once, after every piece of the row has been copied.
+    static_assert(sizeof(PackedCommand)==64);
+    size_t copied=0;
+    while(copied<packedCommands.size()){
+     const size_t index=published+copied;
+     const size_t remaining=packedCommands.size()-copied;
+     const size_t count=index<MaxCommands ?
+        std::min(remaining, size_t(1024)-((index+64)&1023)) : remaining;
+     std::memcpy(const_cast<uint32_t*>(target(index)),packedCommands.data()+copied,
+                 count*sizeof(PackedCommand));
+     copied+=count;
+    }
    }else if(mapRow && writeCombined && !segmented && commandBase>=Textures &&
       commandBase<0x3fe00000u && !packedCommands.empty() &&
       published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&

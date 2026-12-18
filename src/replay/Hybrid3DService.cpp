@@ -1768,6 +1768,12 @@ public:
 #endif
         dump_plane_samples();
         dump_full_video_samples();
+        if (mkds_b_batch_ && fpga3d::profileEnabled)
+            std::cerr << "H3D_KART_ROWS draws=" << kart_deferred_draws_
+                << " rows=" << kart_deferred_rows_
+                << " replay_peak=" << replay_queue_high_water_.load(std::memory_order_relaxed)
+                << " replay_full=" << replay_queue_full_polls_.load(std::memory_order_relaxed)
+                << " capacity=" << ReplayQueueCapacity << '\n';
         if (mkds_b_batch_) std::cerr << "H3D_MKDS_B_BATCH completed=" << mkds_b_batch_->completed
             << " committed=" << mkds_b_batch_->committed << " coalesced=" << mkds_b_batch_->coalesced
             << " fallbacks=" << mkds_b_batch_->fallbacks << '\n';
@@ -3103,6 +3109,16 @@ private:
         unsigned count = 0;
         bool modelCapture = false;
 
+        // A fresh race view uses the latched polygon bank. Allow geometry
+        // for the other bank to advance while the first LCD row is pending.
+        static bool kartScene(unsigned display, unsigned sub, unsigned raceDisplay,
+                              unsigned control, unsigned polygons, unsigned flags) noexcept {
+            // This register still includes the game's AA bit. The host
+            // applies its effect mask later in the raster worker.
+            return display == 0x1f108u && sub == raceDisplay && control == 0x1du &&
+                polygons > 128u && polygons <= 2048u && (flags & 17u) == 0;
+        }
+
         // A blend from engine A and LCDC bank D back into bank D must
         // keep every row in order. Only geometry in the alternate bank
         // may run ahead of those rows. The first register, memory access,
@@ -3250,7 +3266,12 @@ private:
         }
     } map_rows_;
 
+    std::uint64_t kart_deferred_draws_ = 0, kart_deferred_rows_ = 0;
     bool draw_pending_map_rows() {
+        if (mkds_b_batch_ && fpga3d::profileEnabled) {
+            ++kart_deferred_draws_;
+            kart_deferred_rows_ += map_rows_.count;
+        }
         if (field_lists_.active() || map_rows_.modelCapture)
             matched_3d_trace_flags_ |= map_rows_.count << 8;
         map_rows_.modelCapture = false;
@@ -5364,7 +5385,12 @@ private:
                 nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU3D.RenderDispCnt,
                 nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_) ||
              (!nds_->GPU.CaptureEnable && !(nds_->GPU.CaptureCnt & (1u << 31)) &&
-            ((bg_palette_ && nds_->GPU.GPU2D_A.DispCnt == 0xc821113du &&
+            ((mkds_b_batch_ && fpga3d::kartTextureBanks && matched_full_rate_ &&
+              !matched_recovery_skip_enabled_ && nds_->GPU.ScreensEnabled &&
+              PendingMapRows::kartScene(nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU2D_B.DispCnt,
+                nds4mister::replay::MkdsBUpdateBatch::RaceDisplay, nds_->GPU.GPU3D.RenderDispCnt,
+                nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_)) ||
+             (bg_palette_ && nds_->GPU.GPU2D_A.DispCnt == 0xc821113du &&
               nds_->GPU.GPU2D_B.DispCnt == 0x11f10u &&
               nds_->GPU.GPU3D.RenderNumPolygons >= 500 &&
               nds_->GPU.GPU3D.RenderNumPolygons <= 1024) ||
