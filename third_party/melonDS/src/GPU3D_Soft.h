@@ -3129,7 +3129,7 @@ private:
     static constexpr int StripHeight = 8;
     static constexpr int ModelStripHeight = 2 * StripHeight;
     std::array<std::vector<fpga3d::PackedCommand>, ModelStripHeight> StripRows;
-    void EmitPolygonStrip(int first, int height, bool split, bool edgeBands, bool zCover);
+    void EmitPolygonStrip(int first, int height, bool split, bool edgeBands, bool zCover, bool shadowRows);
     template<bool Cull, bool Dense=false, bool Outdoor=false> int EmitInteriorRows(RendererPolygon*, int y, int limit, int first, u8* depthBounds);
     fpga3d::CompactProducer FpgaCompact;
     fpga3d::Admission FpgaAdmission;

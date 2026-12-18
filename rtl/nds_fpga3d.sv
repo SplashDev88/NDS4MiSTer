@@ -186,7 +186,7 @@ module nds_fpga3d #(
  wire [31:0] edge_attr,edge_depth,edge_color;
  logic [31:0] edge_center_attr,edge_center_depth,edge_center_color;
  logic edge_hit;
- wire edge_border=(edge_phase==0 && x==0) || (edge_phase==1 && x==255) ||
+ wire edge_border=(edge_phase==0 && x==255) || (edge_phase==1 && x==0) ||
      (edge_phase==2 && output_y==0) || (edge_phase==3 && output_y==191);
  wire [31:0] neighbor_attr=edge_border?edge_border_attr:edge_attr;
  wire [31:0] neighbor_depth=edge_border?edge_border_depth:edge_depth;
@@ -196,14 +196,27 @@ module nds_fpga3d #(
      2'd0,expand5(edge_rgb555[9:5]),2'd0,expand5(edge_rgb555[4:0])};
  always_comb begin
   edge_bank=output_bank;edge_x=x[7:0];
-  if(state==EDGE_CENTER)edge_x=x[7:0]-8'd1;
+  // A single synchronous read serves both cases. For an unmarked pixel
+  // it fetches the next center. Otherwise it fetches the right neighbor.
+  // The selector never depends on the attribute RAM output.
+  if(state==EDGE_CENTER || state==EDGE_APPLY)edge_x=x[7:0]+8'd1;
   else if(state==EDGE_NEIGHBOR)case(edge_phase)
-   0:edge_x=x[7:0]+8'd1;
+   0:edge_x=x[7:0]-8'd1;
    1:edge_bank=prev_bank(output_bank);
    2:edge_bank=next_bank(output_bank);
    default:begin end
   endcase
  end
+ // In both cases x+1 is already being read. Never consume the speculative
+ // result past the right boundary, including a clipped or single-pixel row.
+ task automatic advance_edge_pixel;
+  begin
+   if(x+9'd1==output_end)begin
+    x<=output_first;
+    state<=(output_config[4] || output_config[7])?RESOLVE_RUN:FLUSH_LOAD;
+   end else begin x<=x+1'b1;state<=EDGE_CENTER;end
+  end
+ endtask
  logic [1:0] resolve_mode;
  wire pixels_pending,p_depth_pass,top_fog_possible;
  // The lower layer can still contribute when AA is enabled.
@@ -449,7 +462,7 @@ module nds_fpga3d #(
   .clk,.reset(reset || (!enable && !flush_inflight)),
   .bank(output_active?output_bank:render_bank),
   .color_bank(output_active?output_y[0]:line_y[0]),
-  .edge_read(enable && !reset && (state==EDGE_READ || state==EDGE_CENTER || (state==EDGE_NEIGHBOR && edge_phase<3))),
+  .edge_read(enable && !reset && (state==EDGE_READ || state==EDGE_CENTER || state==EDGE_APPLY || (state==EDGE_NEIGHBOR && edge_phase<3))),
   .edge_bank,.edge_x,.edge_attr,.edge_depth,.edge_color,
   .edge_write(enable && !reset && state==EDGE_APPLY && edge_hit && edge_center_attr[3:0]!=0),
   .edge_write_x(x[7:0]),.edge_write_color(edge_result),
@@ -701,16 +714,17 @@ module nds_fpga3d #(
     EDGE_READ:state<=EDGE_CENTER;
     EDGE_CENTER:begin
      edge_center_attr<=edge_attr;edge_center_depth<=edge_depth;edge_center_color<=edge_color;
-     edge_phase<=0;edge_hit<=0;state<=EDGE_NEIGHBOR;
+     edge_phase<=0;edge_hit<=0;
+     if(edge_attr[3:0]!=0)state<=EDGE_NEIGHBOR;
+     else advance_edge_pixel();
     end
     EDGE_NEIGHBOR:begin
-     if(edge_center_attr[31:24]!=neighbor_attr[31:24] && edge_center_depth<neighbor_depth)edge_hit<=1;
-     if(edge_phase==3)state<=EDGE_APPLY;else edge_phase<=edge_phase+1'b1;
+     // Right, left, above, below. A single hit determines the entire result.
+     if(edge_center_attr[31:24]!=neighbor_attr[31:24] && edge_center_depth<neighbor_depth)begin
+      edge_hit<=1;state<=EDGE_APPLY;
+     end else if(edge_phase==3)state<=EDGE_APPLY;else edge_phase<=edge_phase+1'b1;
     end
-    EDGE_APPLY:begin
-     if(x+9'd1==output_end)begin x<=output_first;state<=(output_config[4] || output_config[7])?RESOLVE_RUN:FLUSH_LOAD;end
-     else begin x<=x+1'b1;state<=EDGE_READ;end
-    end
+    EDGE_APPLY:advance_edge_pixel();
     RESOLVE_RUN:begin
      if(x<output_end)x<=x+1'b1;
      else if(!pixels_pending)begin

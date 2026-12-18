@@ -193,7 +193,7 @@ begin
       swap(x"023FFFD8");
       assert locked_reads = lr+1 and locked_writes = lw+1
          report "maintenance writeback inherited a pending SWP lock" severity failure;
-      assert writes = wr+9 report "expected eight writeback words and one SWP write" severity failure;
+      assert writes = wr+5 report "expected four writeback words and one SWP write" severity failure;
       transfer(x"02400400",x"A55A3CC3",'1','0','0','0');
       report "PASS: dirty maintenance, pending SWP, and backing-memory contents";
 

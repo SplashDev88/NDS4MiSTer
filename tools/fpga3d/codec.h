@@ -103,6 +103,8 @@ struct FieldWords {
  }
 };
 inline bool prepareFieldWords=false;
+inline bool kartTextureBanks=false;
+inline bool spiritShadowStrips=false;
 inline bool prepareDepthWords=false;
 inline bool unovaTextureReuse=false;
 inline bool white2Rows=false;

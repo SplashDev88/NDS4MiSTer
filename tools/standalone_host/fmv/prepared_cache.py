@@ -286,12 +286,12 @@ def _read_ahead(records):
             record = pending.result()
 
 
-def replay(source, entry, emit, image_size=None, work=None, contiguous=False):
+def replay(source, entry, emit, image_size=None, work=None, contiguous=False, ahead=False):
     from contextlib import closing
     f, meta = entry
     image_size = source.size if image_size is None else image_size
     records = _records(f, meta, image_size, contiguous)
-    if contiguous and image_size == (256 << 20):
+    if contiguous and (ahead or image_size == (256 << 20)):
         records = _read_ahead(records)
     # Join before recovery, including on a failed host write.
     with closing(records):

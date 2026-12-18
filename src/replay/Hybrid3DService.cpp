@@ -1,3 +1,8 @@
+#include <algorithm>
+#include <cstdint>
+#include <array>
+#include <cstdio>
+#include <cstring>
 #include "replay/MkdsBUpdateBatch.h"
 #include "../common/GraphicsControl.h"
 #include "Args.h"
@@ -1145,6 +1150,346 @@ public:
     }
 };
 
+// Static Phantom Hourglass map geometry. Only the temporary cartridge receives
+// substitutions. Unrecognized lists, animated objects and queries are untouched.
+namespace phantom_geo {
+using Word = std::uint32_t;
+using Bytes = std::vector<std::uint8_t>;
+constexpr Word Magic=0x31474850u, Token=0xd54a0000u, RestoredBytes=256;
+constexpr unsigned MaxMaps=512, MaxModels=4096, MaxInput=16u<<20;
+inline Word le(const std::uint8_t* p) {
+    Word v;
+    std::memcpy(&v,p,4);
+    return v;
+}
+inline Word checksum(const std::uint8_t* data, std::size_t n) {
+    static const auto lut=[] {
+        std::array<Word,256> t{};
+        for (Word a=0; a<t.size(); ++a) {
+            Word v=a;
+            for (unsigned i=0; i<8; ++i)
+                v=(v>>1)^((v&1) ? 0xedb88320u : 0);
+            t[a]=v;
+        }
+        return t;
+    }();
+    Word crc=~0u;
+    for (std::size_t i=0; i<n; ++i)
+        crc=(crc>>8)^lut[(crc^data[i])&255];
+    return ~crc;
+}
+struct Four { Word a,b,c,d; };
+static_assert(sizeof(Four)==16);
+struct Reader {
+    const Bytes& bytes;
+    std::size_t pos=0;
+    bool next(void* p, std::size_t n) {
+        if (n>bytes.size()-pos) return false;
+        std::memcpy(p,bytes.data()+pos,n);
+        pos+=n;
+        return true;
+    }
+    bool take(Four& w){return next(&w,sizeof w);}
+};
+static bool unpack(const std::uint8_t* p,unsigned n,Bytes& dst,unsigned want) {
+    // Map object models are uncompressed Nitro archives. Accept only exact extents.
+    if (n>=32 && n<=0x100000u && n==want && le(p)==0x4352414eu && le(p+8)==n) {
+        dst.assign(p,p+n);
+        return true;
+    }
+    if (n<4 || le(p)!=(16u|(want<<8)) || want>0x100000 || want<32) return false;
+    dst.resize(want);
+    unsigned in=4, out=0;
+    while(out<want) {
+        if(in>=n)return false;
+        unsigned mask=p[in++];
+        for(unsigned bit=128;bit && out<want;bit>>=1) {
+            if(in>=n)return false;
+            unsigned a=p[in++];
+            if(!(mask&bit)) {dst[out++]=a; continue;}
+            if(in>=n)return false;
+            unsigned back=1+((a&15)<<8)+p[in++], length=(a>>4)+3;
+            if(back>out || length>want-out)return false;
+            for(unsigned j=0;j<length;++j,++out) dst[out]=dst[out-back];
+        }
+    }
+    return true;
+}
+static bool map_ok(Four m,Word last,Word end) {
+    return m.a>=last && m.a<end && m.b>=16 && m.b<=0x100000 &&
+           m.b<=end-m.a && m.c>=32 && m.c<=0x100000 &&
+           m.d>0 && m.d<=512 && ((m.a|m.b)&3u)==0;
+}
+static bool shape_ok(Four s,unsigned n) {
+    return s.a<n && s.b>=s.a+16 && s.b<n && s.c>=RestoredBytes &&
+           s.c<=n-s.b && ((s.a|s.b|s.c)&3u)==0;
+}
+static int pack10(const uint8_t *src,int len,uint8_t *dest,int cap,int depth){
+ if(len<=0||len>0xffffff||cap<4+len+(len+7)/8||depth<=0)return -1;
+ std::array<int,16384> first;first.fill(-1);
+ std::array<int,4096> older;
+ auto hash=[&](int p){return ((src[p]*251u+src[p+1])*251u+src[p+2])&16383u;};
+ dest[0]=16;dest[1]=len;dest[2]=len>>8;dest[3]=len>>16;
+ int p=0,o=4;
+ while(p<len){
+  int marker=o++;dest[marker]=0;
+  for(int mask=128;p<len&&mask;mask>>=1){
+   int best=0,ref=0,last=std::min(18,len-p);
+   if(last>=3){
+    int cnt=depth;
+    for(int prev=first[hash(p)];prev>=0 && p-prev<=4096 && cnt-->0;prev=older[prev&4095]){
+     if(p-prev<2||src[prev+best]!=src[p+best])continue;
+     int k=0;while(k<last&&src[prev+k]==src[p+k])++k;
+     if(k>best){best=k;ref=prev;if(k==last)break;}
+    }
+   }
+   if(best>=3){int delta=p-ref-1;dest[marker]|=mask;dest[o++]=((best-3)<<4)|(delta>>8);dest[o++]=delta;}
+   else{dest[o++]=src[p];best=1;}
+   while(best--){
+    if(p+2<len){int key=hash(p);older[p&4095]=first[key];first[key]=p;}++p;
+   }
+  }
+ }
+ return o;
+}
+
+// One invocation on a cold load. The parent checks full input and output SHA-256.
+static int prepare() {
+    Bytes input;
+    std::array<std::uint8_t,16384> chunk{};
+    while(auto n=std::fread(chunk.data(),1,chunk.size(),stdin)) {
+        if(input.size()+n>MaxInput)return 2;
+        input.insert(input.end(),chunk.begin(),chunk.begin()+n);
+    }
+    if(std::ferror(stdin))return 2;
+    Reader read{input};
+    Four h{};
+    if(!read.take(h)||h.a!=Magic||!h.b||h.b>MaxMaps||!h.c||h.c>MaxModels)return 2;
+    std::size_t start=(1+h.b+h.c)*sizeof(Four);
+    if(start>=input.size())return 2;
+    std::size_t from=start;
+    Bytes table,plain,packed;
+    auto append=[&](const void* p,unsigned n) {
+        auto* b=static_cast<const std::uint8_t*>(p);
+        table.insert(table.end(),b,b+n);
+    };
+    table.reserve(start+RestoredBytes*h.c);
+    append(&h,sizeof h);
+    unsigned id=0,last=512;
+    for(unsigned i=0;i<h.b;++i) {
+        Four m{};
+        if(!read.take(m)||!map_ok(m,last,h.d)||m.b>input.size()-from)return 2;
+        if(!unpack(input.data()+from,m.b,plain,m.c))return 2;
+        last=m.a+m.b;
+        from+=m.b;
+        append(&m,sizeof m);
+        for (unsigned k=0;k<m.d;++k) {
+            Four s{};
+            if(!read.take(s)||!shape_ok(s,m.c)||id>=h.c)return 2;
+            auto *tag=plain.data()+s.a,*data=plain.data()+s.b;
+            if(le(tag)!=0x00100000u || le(tag+8)!=s.b-s.a || le(tag+12)!=s.c ||
+               checksum(data,s.c)!=s.d)return 2;
+            append(&s,sizeof s);
+            append(data,RestoredBytes);
+            Word n=8, pair[2]={32,Token|id++};
+            std::memcpy(tag+12,&n,4);
+            std::memset(data,0,RestoredBytes);
+            std::memcpy(data,pair,8);
+        }
+        if(m.b==m.c && le(input.data()+from-m.b)==0x4352414eu) {
+            if(std::fwrite(plain.data(),1,m.b,stdout)!=m.b)return 3;
+            continue;
+        }
+        packed.resize(std::max(m.b,2*m.c+16));
+        int sz=pack10(plain.data(),m.c,packed.data(),packed.size(),96);
+        if(sz<=0 || unsigned(sz)>m.b)return 2;
+        std::fill(packed.begin()+sz,packed.begin()+m.b,0);
+        if(std::fwrite(packed.data(),1,m.b,stdout)!=m.b)return 3;
+    }
+    if(id!=h.c || read.pos!=start || from!=input.size())return 2;
+    if(std::fwrite(table.data(),1,table.size(),stdout)!=table.size())return 3;
+    return std::fflush(stdout)==0 ? 0:3;
+}
+struct Profile { Word header, start, size, digest; };
+constexpr Profile Profiles[]={
+    {0xd9eace40u, 0x03e50000u, 750816u, 0x4cc87118u},
+    {0x55ad1cdfu, 0x0449c000u, 755744u, 0xa1e10260u},
+    {0x56565e54u, 0x037af000u, 745536u, 0xd7d640a7u},
+    {0xa5496126u, 0x03785000u, 746640u, 0xcf96d716u}
+};
+class Mapping {
+    void* base_=MAP_FAILED;
+    std::size_t len_=0;
+public:
+    Mapping(const std::string& path,Word length):len_(length) {
+        int fd=::open(path.c_str(),O_RDONLY|O_SYNC|O_CLOEXEC);
+        if(fd<0)return;
+        base_=::mmap(nullptr,len_,PROT_READ,MAP_SHARED,fd,0x30000000);
+        ::close(fd);
+    }
+    Mapping(const Mapping&)=delete;
+    Mapping& operator=(const Mapping&)=delete;
+    ~Mapping(){if(base_!=MAP_FAILED)::munmap(base_,len_);}
+    bool read(Word addr,Word size,Bytes& out)const {
+        if(base_==MAP_FAILED || (addr|size)%4 || addr>len_ || size>len_-addr)return false;
+        out.resize(size);
+        const auto* p=static_cast<volatile const Word*>(base_)+addr/4;
+        nds4mister::h3d::device_barrier();
+        for(unsigned j=0;j<size;j+=4){
+            Word x=*p++;
+            std::memcpy(out.data()+j,&x,4);
+        }
+        nds4mister::h3d::device_barrier();
+        return true;
+    }
+};
+class Models {
+    using Record=frame_packet::Record;
+    using Kind=frame_packet::RecordKind;
+    using List=std::vector<Record>;
+    std::vector<List> models_;
+    List work_;
+    // Intake ranges last for a single packet. Only the immutable model table
+    // is shared with replay. The packet owns its indices until it is retired.
+    struct Range { std::size_t start, count; unsigned events, id; };
+    std::vector<Range> ranges_;
+    std::vector<unsigned> events_;
+    unsigned hits_=0;
+    static constexpr unsigned MaxExpansion=262144;
+    static bool commands(const std::uint8_t* data,unsigned n,List& list) {
+        if(n%4 || n<8 || n>64*1024)return false;
+        Record group[3]{};
+        unsigned pending=0;
+        auto emit=[&](Word tag,Word value) {
+            group[pending++]={1u|(tag<<8),0,value};
+            if(pending==3) {
+                list.push_back(frame_packet::pack_gx_commands(group[0],group[1],group[2]));
+                pending=0;
+            }
+        };
+        unsigned at=0;
+        while(at<n) {
+            Word batch=le(data+at); at+=4;
+            if(!batch)emit(0,0);
+            for(unsigned i=0;i<4;++i){
+                unsigned op=(batch>>(8*i))&255;
+                if(!op)continue;
+                if(op==0x41){emit(op,0);continue;}
+                if(op!=0x40 && (op<0x21 || op>0x28))return false;
+                for(unsigned j=0;j<(op==0x23 ? 2u : 1u);++j){
+                    if(at>=n)return false;
+                    emit(op,le(data+at));at+=4;
+                }
+            }
+        }
+        for(unsigned i=0;i<pending;++i)list.push_back(group[i]);
+        unsigned events=FieldLists::prefix_events(list);
+        return events && events<=6144;
+    }
+    static bool is_token(unsigned tag,Word value) {
+        return tag==0x20 && (value&0xfffff000u)==Token;
+    }
+    static bool tagged(const Record& r){
+        if(frame_packet::record_kind(r)==Kind::GxCommand)
+            return r.metadata==0x2001u && !r.address_or_aux && !(r.data>>32) && is_token(32,Word(r.data));
+        if(frame_packet::record_kind(r)!=Kind::GxPacked)return false;
+        for(unsigned j=0;j<3;++j)
+            if(is_token(frame_packet::packed_gx_tag(r,j),frame_packet::packed_gx_data(r,j)))return true;
+        return false;
+    }
+public:
+    bool active()const{return !models_.empty();}
+    bool load(const std::string& path, Word header) {
+        models_.clear();ranges_.clear();events_.clear();hits_=0;
+        const Profile* profile=nullptr;
+        for(const auto& v:Profiles)if(v.header==header)profile=&v;
+        if(!profile)return true;
+        const auto& prof=*profile;
+        Mapping rom(path,prof.start+prof.size);
+        Bytes table;
+        if(!rom.read(prof.start,4,table))return false;
+        if(le(table.data())!=Magic)return true;
+        if(!rom.read(prof.start,prof.size,table) || checksum(table.data(),prof.size)!=prof.digest)return false;
+        Reader r{table};
+        Four h{};
+        if(!r.take(h)||h.a!=Magic||h.b>MaxMaps||!h.b||!h.c||h.c>MaxModels||h.d!=prof.start)return false;
+        std::vector<List> decoded(h.c);
+        Bytes plain,raw;
+        unsigned last=512,id=0;
+        std::size_t records=0;
+        for(unsigned i=0;i<h.b;++i) {
+            Four m{};
+            if(!r.take(m)||!map_ok(m,last,h.d)||!rom.read(m.a,m.b,raw)||!unpack(raw.data(),m.b,plain,m.c))return false;
+            last=m.a+m.b;
+            for(unsigned j=0;j<m.d;++j){
+                Four s{};
+                if(!r.take(s)||!shape_ok(s,m.c)||id>=h.c)return false;
+                auto *tag=plain.data()+s.a,*data=plain.data()+s.b;
+                if(le(tag)!=0x00100000u||le(tag+8)!=s.b-s.a||le(tag+12)!=8||
+                   le(data)!=32||le(data+4)!=(Token|id))return false;
+                if(!r.next(data,RestoredBytes)||checksum(data,s.c)!=s.d||!commands(data,s.c,decoded[id]))return false;
+                records+=decoded[id].size();
+                if(records>1024*1024)return false;
+                ++id;
+            }
+        }
+        if(id!=h.c || r.pos!=table.size())return false;
+        for(const auto& list:decoded)events_.push_back(FieldLists::prefix_events(list));
+        models_.swap(decoded);
+        std::fprintf(stderr,"PHANTOM_GEOMETRY maps=%u shapes=%u records=%zu\n",h.b,id,records);
+        return true;
+    }
+    std::size_t start(unsigned i) const {
+        return i<ranges_.size()?ranges_[i].start:std::size_t(-1);
+    }
+    const Range& range(unsigned i) const { return ranges_[i]; }
+    const List& model(unsigned id) const { return models_[id]; }
+    unsigned model_events(unsigned id) const { return events_[id]; }
+    bool expand(List& packet,FieldLists::Links* links=nullptr) {
+        if(links)links->clear();
+        std::size_t omitted=0;
+        ranges_.clear();
+        if(!active())return true;
+        auto at=std::find_if(packet.cbegin(),packet.cend(),tagged);
+        if(at==packet.cend())return true;
+        if(packet.size()>MaxExpansion)return false;
+        work_.assign(packet.cbegin(),at);
+        for(;at!=packet.cend();++at){
+            const auto& rec=*at;
+            if(!tagged(rec)){
+                if(work_.size()+omitted>=MaxExpansion)return false;
+                work_.push_back(rec);continue;
+            }
+            const bool packed=frame_packet::record_kind(rec)==Kind::GxPacked;
+            for(unsigned j=0;j<(packed?3u:1u);++j){
+                const Record q=packed?frame_packet::unpack_gx_command(rec,j):rec;
+                if(!tagged(q)){
+                    if(work_.size()+omitted>=MaxExpansion)return false;
+                    work_.push_back(q);continue;
+                }
+                const auto id=unsigned(q.data)&4095u;
+                if(id>=models_.size()||models_[id].size()>MaxExpansion-work_.size()-omitted)return false;
+                const auto& list=models_[id];
+                // Enforce the original expanded limit, including packed records
+                // before, after, and between references.
+                if(links && events_[id]){
+                    links->push_back({unsigned(work_.size()),id});
+                    ranges_.push_back({work_.size(),1,events_[id],id});
+                    work_.push_back(q);
+                    omitted+=list.size()-1;
+                }else{
+                    ranges_.push_back({work_.size(),list.size(),events_[id],id});
+                    work_.insert(work_.end(),list.begin(),list.end());
+                }
+                if((hits_++ & 32767u)==0)std::fprintf(stderr,"PHANTOM_GEOMETRY references=%u\n",hits_);
+            }
+        }
+        packet.swap(work_);
+        return true;
+    }
+};
+} // namespace phantom_geo
+
 class Hybrid3DService {
     SlotFadeMirror slot_fades_;
 public:
@@ -1293,6 +1638,9 @@ public:
     void configure_cop_street_renderer(bool enabled) { cop_street_renderer_ = enabled; }
     void configure_lunar_knights(bool enabled) { lunar_knights_ = enabled; }
     void configure_fixed_w_clip_reject(bool enabled) { fixed_w_clip_reject_ = enabled; }
+    bool configure_phantom(const std::string& path,unsigned crc) {
+        return phantom_models_.load(path,crc);
+    }
     bool configure_field_lists(const std::string& path, bool johto, bool center, bool regional_center,
                                FieldLists::Outdoor outdoor) {
         return field_lists_.load(path, johto, center, regional_center, outdoor);
@@ -2205,6 +2553,12 @@ private:
         // Keep diagnostics on the expanded stream. The queue can reference a
         // model only with a checked cartridge table and complete shape grammar.
         packet.field_links.clear();
+        const bool use_phantom_links = phantom_models_.active() && matrix_prefix_mode_ &&
+            !field_lists_.active() && !gx_capture_ && !pipeline_profile_enabled_ &&
+            texture_trace_path_.empty();
+        if(phantom_models_.active() && !phantom_models_.expand(packet.records,
+                use_phantom_links ? &packet.field_links : nullptr))
+            return fail_result(FaultBadEvent,"Invalid Phantom Hourglass geometry");
         const bool link_models = linked_field_models_ && field_lists_.active() &&
             matrix_prefix_mode_ && !gx_capture_ && !pipeline_profile_enabled_ &&
             texture_trace_path_.empty();
@@ -2261,6 +2615,10 @@ private:
                     frame_packet::RecordKind::GxReadbackFence ?
                 input_started : std::chrono::steady_clock::time_point {};
         bool saw_swap = false;
+        // The existing list verifier requires complete BEGIN/END pairs,
+        // no matrix writes and no incomplete VTX_16 parameters.
+        unsigned phantom_index=0;
+        auto next_phantom=use_phantom_links ? phantom_models_.start(0) : std::size_t(-1);
         unsigned slice_index=0;
         auto next_slice=field_vertices_ ? field_lists_.next_slice(0) : std::size_t(-1);
         for (std::size_t index = 0; index < packet.records.size(); ++index) {
@@ -2282,6 +2640,28 @@ private:
                     trace(TimelineLane::Intake, TimelineKind::InputLcd,
                         packet_header_.packet_sequence, timeline_input_lcd_,
                         timeline_input_line_, packet_header_.frame);
+            }
+            if (index==next_phantom) {
+                const auto& range=phantom_models_.range(phantom_index);
+                next_phantom=phantom_models_.start(++phantom_index);
+                // BEGIN latches the current polygon attributes. Only an idle
+                // prefix can summarize the intervening vertex-only commands.
+                if (range.events && matrix_prefix_.valid() &&
+                    !(matrix_prefix_.status() & 0x08000000u)) {
+                    query_priority.checkpoint();
+                    matrix_prefix_.command(0x40,0);
+                    events_applied_+=range.events;
+                } else {
+                    // Do not summarize an outstanding swap, test, or partial vertex.
+                    unsigned offset=0;
+                    for (const auto& command : phantom_models_.model(range.id)) {
+                        if ((offset++ & 63u)==0) query_priority.checkpoint();
+                        if (!apply_matrix_prefix(command,packet)) return PollResult::Fault;
+                    }
+                    events_applied_+=range.events;
+                }
+                heartbeat();
+                continue;
             }
             if (index==next_slice) {
                 const auto& block=field_lists_.slice(slice_index);
@@ -2888,9 +3268,11 @@ private:
                 // Do not flush at a model boundary. The existing 256-command
                 // batch and timestamps span all adjacent geometry runs.
                 const auto id = packet.field_links[link++].id;
-                const auto& model = field_lists_.model(id);
-                if (!apply_replay_geometry_run(model.data(), model.size(),
-                                               field_lists_.model_events(id)))
+                const bool phantom = phantom_models_.active() && !field_lists_.active();
+                const auto& model = phantom ? phantom_models_.model(id) : field_lists_.model(id);
+                const auto events = phantom ? phantom_models_.model_events(id) :
+                                              field_lists_.model_events(id);
+                if (!apply_replay_geometry_run(model.data(), model.size(), events))
                     return false;
                 ++index;
                 next_link = limit();
@@ -7479,6 +7861,7 @@ private:
     bool linear_color_spans_ = false;
     bool summon_hud_ = false;
     FieldLists field_lists_;
+    phantom_geo::Models phantom_models_;
     bool field_vertices_ = false;
     bool linked_field_models_ = false;
     bool soulsilver_ = false;
@@ -13475,6 +13858,8 @@ void usage()
 
 int main(int argc, char** argv)
 try {
+    if (argc == 2 && std::string_view(argv[1]) == "--prepare-phantom")
+        return phantom_geo::prepare();
     if (argc == 4 && std::string_view(argv[1]) == "--replay-gx-trace")
         return run_gx_trace_replay(argv[2], argv[3]);
     // Packaging and launch validation must inspect the executable itself;
@@ -13829,6 +14214,10 @@ try {
             bool player_four = false;
             bool bg_palette = false;
             bool two_query_groups = false;
+            bool spirit_field = false;
+            bool kart_textures = false;
+            bool zelda_field = false;
+            unsigned phantom_header = 0;
             bool johto = false;
             bool soulsilver = false;
             bool platinum_field = false;
@@ -13885,6 +14274,9 @@ try {
                 // Enable this new shortcut only for measured Dawn identities.
                 dawn_damage_probe = nds4mister::replay::dawn_lighting_result_reuse_profile(selected);
                 paired_texcoords = nds4mister::replay::mkds_paired_texcoord_profile(selected);
+                // Same four retail IDs as the texture coordinate path. This only
+                // selects renderer features. Guest and timing policies stay separate.
+                kart_textures = paired_texcoords;
 #if NDS4MISTER_LOGIC_MARKERS
                 logic_marker_identity = nds4mister::replay::mkds_logic_marker_profile(selected);
 #endif
@@ -13985,7 +14377,11 @@ try {
                 if (sequel_field)
                     outdoor = white2_rows ? FieldLists::Outdoor::White2 : FieldLists::Outdoor::Black2;
                 linked_field_models |= outdoor != FieldLists::Outdoor::None;
-                const bool depth_field = johto || platinum_field || diamond_pearl_field || unova_field || sequel_field;
+                zelda_field = nds4mister::replay::matches_game_cartridge(
+                    selected, nds4mister::replay::ZeldaFieldCartridges);
+                spirit_field = zelda_field && selected.identity.code[0] == 'B';
+                if(zelda_field) phantom_header=selected.identity.header_crc32;
+                const bool depth_field = kart_textures || zelda_field || johto || platinum_field || diamond_pearl_field || unova_field || sequel_field;
                 retain_staged = depth_field || nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::RetainPreparedCartridges);
                 inactive_blend = nds4mister::replay::matches_game_cartridge(
@@ -14063,6 +14459,9 @@ try {
                     << " background_span_reuse=" << background_row_reuse
                     << " golden_sun_display=" << golden_sun_display
                     << " draw_position_reuse=" << draw_position_reuse
+                    << " spirit_shadow_strips=" << spirit_field
+                    << " kart_textures=" << kart_textures
+                    << " zelda_field=" << zelda_field
                     << " johto=" << johto
                     << " platinum_field=" << platinum_field
                     << " diamond_pearl_field=" << diamond_pearl_field
@@ -14153,7 +14552,8 @@ try {
             fpga3d::ffiiiIndexedTextures = ffiii_display;
             fpga3d::fieldPackedChannels = field_packed;
             fpga3d::prepareFieldWords = field_words;
-            fpga3d::prepareDepthWords = johto || platinum_field || diamond_pearl_field || unova_field || sequel_field;
+            fpga3d::spiritShadowStrips = spirit_field;
+            fpga3d::prepareDepthWords = kart_textures || zelda_field || johto || platinum_field || diamond_pearl_field || unova_field || sequel_field;
             fpga3d::unovaTextureReuse = unova_field || sequel_field;
             fpga3d::unovaIndexedTextures = unova_field;
             fpga3d::sequelBands = sequel_field;
@@ -14168,6 +14568,15 @@ try {
             fpga3d::antliaIndexedTextures = strange_journey_profile || quest_field_captures || direct_field_cache;
             fpga3d::retainPreparedBuffers = retain_staged;
             if (ffiii_display || strange_journey_profile || quest_field_captures || direct_field_cache) fpga3d::preparedTexturesEnabled = true;
+            fpga3d::kartTextureBanks = kart_textures;
+            if (kart_textures) {
+                fpga3d::segmentedCommandsEnabled = true;
+                // Allow the existing lossless palette encoder to try the larger
+                // set. Preserve the capacity checks and normal ARM fallback.
+                fpga3d::antliaIndexedTextures = true;
+                fpga3d::preparedTexturesEnabled = true;
+                fpga3d::retainPreparedBuffers = true;
+            }
             candidate->configure_ffiii_display(ffiii_display);
             candidate->configure_draw_position_reuse(draw_position_reuse);
             candidate->configure_pinball_2d(pinball_2d);
@@ -14193,6 +14602,8 @@ try {
             if ((field_lists || johto_lists || sequel_models) &&
                 !candidate->configure_field_lists(memory_path, johto_lists, sequel_models, regional_center, outdoor))
                 throw std::runtime_error("Invalid field table");
+            if(phantom_header && !candidate->configure_phantom(memory_path,phantom_header))
+                throw std::runtime_error("Invalid Phantom Hourglass map data");
             candidate->configure_field_poll(field_lists, white_pending);
             candidate->configure_colored_quads(colored_quads);
             candidate->configure_lunar_knights(lunar_knights);

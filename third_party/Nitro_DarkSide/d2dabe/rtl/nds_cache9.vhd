@@ -8,7 +8,7 @@
 --
 --   * I-cache: read-allocate on cachable code fetches.
 --   * D-cache: read-allocate, write-back. Write hit updates the line and
---     marks it dirty; write miss goes straight to memory (no allocate).
+--     marks its 16-byte half dirty; write miss goes straight to memory (no allocate).
 --     Dirty victims are written back before the fill.
 --   * Uncachable accesses bypass both caches entirely (like the real PU:
 --     changing a region's cachability without cleaning gives stale aliases,
@@ -27,7 +27,7 @@
 -- All four tags for both selected sets are read in parallel. Valid, dirty and RR
 -- state remain as small flop arrays so invalidate-all stays atomic. Cacheable
 -- requests and address-based maintenance gain one cycle; associativity,
--- replacement and write-back behavior are unchanged. WB_PREP lets the first
+-- replacement and write-hit timing are unchanged. WB_PREP lets the first
 -- data beat's registered read land before a writeback starts.
 
 library IEEE;
@@ -121,7 +121,10 @@ architecture arch of nds_cache9 is
    signal irr     : t_rr6 := (others => "00");
 
    signal dvalid  : std_logic_vector(127 downto 0) := (others => '0');
-   signal ddirty  : std_logic_vector(127 downto 0) := (others => '0');
+   -- Bit 0 covers words 0..3. Bit 1 covers words 4..7.
+   type t_dirty is array (0 to 127) of std_logic_vector(1 downto 0);
+   signal ddirty : t_dirty := (others => "00");
+   signal wb_upper : std_logic := '0';  -- include words 4..7 in this writeback
    signal drr     : t_rr5 := (others => "00");
 
    -- One tag RAM per way, with the two cache tag spaces packed by depth.
@@ -563,7 +566,7 @@ begin
             state       <= IDLE;
             ivalid      <= (others => '0');
             dvalid      <= (others => '0');
-            ddirty      <= (others => '0');
+            ddirty      <= (others => "00");
             op_pending  <= '0';
             op_active   <= '0';
             req_pending <= '0';
@@ -618,7 +621,7 @@ begin
 
                         when "0010" =>                    -- invalidate D all
                            dvalid <= (others => '0');
-                           ddirty <= (others => '0');
+                           ddirty <= (others => "00");
                            state  <= OP_FINISH;
 
                         when "0011" | "0100" | "0101" | "0110" | "0111" | "1000" =>
@@ -679,7 +682,9 @@ begin
                         dwr_addr <= dset*8 + to_integer(unsigned(req_addr(4 downto 2)));
                         dwr_be <= req_be;
                         dwr_data <= req_wdata;
-                        ddirty(dhway_c*32 + dset) <= '1';
+                        if req_be /= "0000" then
+                           ddirty(dhway_c*32 + dset)(to_integer(unsigned(req_addr(4 downto 4)))) <= '1';
+                        end if;
                         resp_use_i <= '0'; resp_use_d <= '0';
                         state <= HIT_RESP;
                      elsif (spec_ok = '1' and req_pending = '0' and
@@ -765,7 +770,9 @@ begin
                            dwr_addr <= dset*8 + to_integer(unsigned(r_addr(4 downto 2)));
                            dwr_be   <= r_be;
                            dwr_data <= r_wdata;
-                           ddirty(hway*32 + dset) <= '1';
+                           if r_be /= "0000" then
+                              ddirty(hway*32 + dset)(to_integer(unsigned(r_addr(4 downto 4)))) <= '1';
+                           end if;
                            resp_use_i <= '0';
                            resp_use_d <= '0';
                            state    <= HIT_RESP;
@@ -775,11 +782,17 @@ begin
                      else
                         hway     := to_integer(drr(dset));
                         fill_way <= hway;
-                        beat     <= (others => '0');
-                        if (dvalid(hway*32 + dset) = '1' and ddirty(hway*32 + dset) = '1') then
+                        if (dvalid(hway*32 + dset) = '1' and ddirty(hway*32 + dset) /= "00") then
                            wb_line       <= hway*32 + dset;
                            wb_way        <= hway;
-                           wb_raddr      <= dset*8;
+                           wb_upper <= ddirty(hway*32 + dset)(1);
+                           if ddirty(hway*32 + dset)(0) = '1' then
+                              beat <= "000";
+                              wb_raddr <= dset*8;
+                           else
+                              beat <= "100";
+                              wb_raddr <= dset*8 + 4;
+                           end if;
                            wb_addrbase   <= dt_q(hway)(11 downto 0) & r_addr(9 downto 5);
                            after_wb_fill <= '1';
                            state         <= WB_PREP;
@@ -821,9 +834,9 @@ begin
                         state <= OP_FINISH;
                      elsif (r_op = "0011" or r_op = "0100") then
                         dvalid(dline) <= '0';
-                        ddirty(dline) <= '0';
+                        ddirty(dline) <= "00";
                         state <= OP_FINISH;
-                     elsif (ddirty(dline) = '0') then
+                     elsif (ddirty(dline) = "00") then
                         if (r_op = "0111" or r_op = "1000") then
                            dvalid(dline) <= '0';
                         end if;
@@ -831,9 +844,15 @@ begin
                      else
                         wb_line       <= dline;
                         wb_way        <= hway;
-                        wb_raddr      <= dset * 8;
+                        wb_upper <= ddirty(dline)(1);
+                        if ddirty(dline)(0) = '1' then
+                           beat <= "000";
+                           wb_raddr <= dset*8;
+                        else
+                           beat <= "100";
+                           wb_raddr <= dset*8 + 4;
+                        end if;
                         wb_addrbase   <= dt_q(hway)(11 downto 0) & std_logic_vector(to_unsigned(dset, 5));
-                        beat          <= (others => '0');
                         after_wb_fill <= '0';
                         op_invalidate_after <= '0';
                         if (r_op = "0111" or r_op = "1000") then
@@ -880,7 +899,7 @@ begin
                   end if;
 
                when WB_PREP =>
-                  -- beat 0's registered read (wb_raddr on port A) lands here
+                  -- first dirty beat's registered read (wb_raddr on port A) lands here
                   state <= WB_BEAT;
 
                when WB_BEAT =>
@@ -908,8 +927,8 @@ begin
 
                when WB_WAIT =>
                   if (mem_done = '1') then
-                     if (beat = 7) then
-                        ddirty(wb_line) <= '0';
+                     if (beat = 7 or (beat = 3 and wb_upper = '0')) then
+                        ddirty(wb_line) <= "00";
                         if (after_wb_fill = '1') then
                            beat     <= unsigned(r_addr(4 downto 3)) & '0';
                            fill_cnt <= (others => '0');
@@ -974,7 +993,7 @@ begin
                      else
                         dset := to_integer(unsigned(r_addr(9 downto 5)));
                         dvalid(fill_way*32 + dset) <= '1';
-                        ddirty(fill_way*32 + dset) <= '0';
+                        ddirty(fill_way*32 + dset) <= "00";
                         drr(dset) <= drr(dset) + 1;
                      end if;
                      -- The response already went out with the critical word,

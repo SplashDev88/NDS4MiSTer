@@ -6286,7 +6286,7 @@ template<bool Cull, bool Dense, bool Outdoor>
 // Process each polygon's clipped vertical interval in one pass. The masks
 // select the union of all rows in the strip. Each polygon has a contiguous
 // [first,end) interval (including horizontal lines) from the ordinary schedule.
-void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool edgeBands, bool zCover)
+void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool edgeBands, bool zCover, bool shadowRows)
 {
     const int end = first + height;
     auto& work = FpgaFrame.packedCommands;
@@ -6337,6 +6337,9 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
     // Edge-marked frames keep the ordinary publication path and both
     // border rows. Only prior opaque pixels can reject work in this mode.
     bool finalBounds = cull && !outdoor;
+    const bool incomingMask = PrevIsShadowMask;
+    unsigned prefixRows = 0;
+    int suffix = CurrentPolygonCount;
     auto emit = [&](int i) {
         const int last = std::min(end, int(PolygonEndScanline[i]));
         auto* rp = PolygonList + i;
@@ -6348,6 +6351,8 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
             !FpgaFrame.emptyFieldTexture && rp->PolyData->WBuffer &&
             (FieldCommands[i].flags & (fpga3d::WBuffer << 3));
         int y = std::max(first, int(PolygonFirstScanline[i]));
+        if (shadowRows && y < last)
+            prefixRows |= ((1u << (last - y)) - 1u) << (y - first);
         while (y < last)
         {
             if (prepared && y < rp->NextEdgeY && FpgaFrame.valid)
@@ -6376,6 +6381,12 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
         {
             const int i = 32*w + __builtin_ctz(active);
             active &= active-1;
+            if (shadowRows && (PolygonList[i].PolyData->IsShadowMask ||
+                               PolygonList[i].PolyData->IsShadow))
+            {
+                suffix = i;
+                break;
+            }
             auto* next = PolygonList + i;
             __builtin_prefetch(next);
             __builtin_prefetch(&next->SlopeL);
@@ -6385,8 +6396,42 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
             if (pending >= 0) emit(pending);
             pending = i;
         }
+        if (suffix != CurrentPolygonCount) break;
     }
     if (pending >= 0) emit(pending);
+    if (shadowRows)
+    {
+        // A nonempty regular prefix always clears the previous-mask flag.
+        // Empty rows inherit the preceding row's final state, including
+        // across strip boundaries. The mask renderer emits stencil clears
+        // into the selected private row, exactly as in RenderScanline.
+        PrevIsShadowMask = incomingMask;
+        for (int y = first; y < end; ++y)
+        {
+            if (prefixRows & (1u << (y - first))) PrevIsShadowMask = false;
+            if (suffix == CurrentPolygonCount) continue;
+            auto& row = StripRows[y - first];
+            work.swap(row);
+            for (int word = suffix / 32; word < ActivePolygonMaskWords; ++word)
+            {
+                u32 active = ActivePolygonMask[word];
+                if (word == suffix / 32) active &= ~0u << (suffix & 31);
+                while (active)
+                {
+                    const int i = word * 32 + __builtin_ctz(active);
+                    active &= active - 1;
+                    if (y < PolygonFirstScanline[i] || y >= PolygonEndScanline[i]) continue;
+                    auto* rp = PolygonList + i;
+                    if (rp->PolyData->IsShadowMask)
+                        RenderShadowMaskScanline(rp, y, PrevIsShadowMask, StencilBuffer, 0, 256);
+                    else
+                        RenderFpgaPolygonScanline(rp, y, PrevIsShadowMask, StencilBuffer,
+                            0, 256, FinalPassMinX, FinalPassMaxX);
+                }
+            }
+            work.swap(row);
+        }
+    }
     expire(first + 1, end);
 
     // Preserve the stream's original row order and validate capacity across
@@ -8470,6 +8515,15 @@ bool SoftRenderer3D::TryFpgaFrame()
     // fully rendered rows with no shadow/stencil operations.
     bool independentRows = !compactFrame && FullFrameCompletion && !AlternateRows &&
         !BackgroundSpansActive && UseScanlinePolygonLists;
+    // Spirit Tracks uses shadows over an ordinary W-buffered environment.
+    // Keep the original row traversal from the first shadow in each strip.
+    // The Kart racing view has a W-buffered regular prefix and a shadow
+    // suffix. Keep the mask and every dependent polygon in scanline order.
+    const bool kartRows = fpga3d::kartTextureBanks && EffectiveDispCnt == 0x0d;
+    const bool canSplitShadows = independentRows &&
+        ((fpga3d::spiritShadowStrips && (EffectiveDispCnt & 0x30u)) || kartRows) &&
+        fpga3d::prepareDepthWords && fpga3d::adaptiveAdmission && !Quarter && !Tiny &&
+        !BackgroundRowsPrepared && CurrentPolygonCount > 128;
     // StepMap needs a W-buffer pair, independent rows, and the normal
     // polygon traversal. It interpolates attributes before the material
     // lookup, including solid colors with no bound texture.
@@ -8566,7 +8620,11 @@ bool SoftRenderer3D::TryFpgaFrame()
         !Quarter && !Tiny && !BackgroundRowsPrepared && fpga3d::segmentedAvailable();
     constexpr size_t bandBudget = 512u * 1024u;
     static_assert(fpga3d::segmentedCapacity(fpga3d::Textures + bandBudget) >= 12224);
-    const size_t stagedLimit = bands ? bandBudget : extendedUnova ? unovaBudget : rawBudget;
+    // On Kart, only grow the budget if the command area can be split.
+    // The transport checks the final texture and descriptor extents.
+    const bool extraSpace = bands || (fpga3d::kartTextureBanks &&
+        !compactFrame && !mapFrame && fpga3d::segmentedAvailable());
+    const size_t stagedLimit = extraSpace ? bandBudget : extendedUnova ? unovaBudget : rawBudget;
     if(fpga3d::adaptiveAdmission)
     {
         // Raw texels avoid per-span palette reloads. Prefer them when every
@@ -8586,7 +8644,7 @@ bool SoftRenderer3D::TryFpgaFrame()
             std::count_if(textureUses.begin(), textureUses.end(),
                 [](const auto& tex){return tex.count == 32768;}) >= 2;
         const size_t preflightBudget=mapFrame?(largeMap ? 704u*1024u : mapBudget):compactFrame?4*rawBudget:
-            bands ? 4*bandBudget : extendedUnova ? 4*unovaBudget :
+            extraSpace ? 4*bandBudget : extendedUnova ? 4*unovaBudget :
             fpga3d::antliaIndexedTextures ? 3*rawBudget :
             fpga3d::ffiiiIndexedTextures ? 2*rawBudget : rawBudget;
         size_t bytes=0;
@@ -8830,8 +8888,10 @@ bool SoftRenderer3D::TryFpgaFrame()
             FpgaFrame.recyclePublished);
         const bool resolved = haveTextureList && index.resolve(textureUses, FpgaFrame.textureOffsets);
         PrepareFpgaSpanCache(mapFrame, resolved ? &index : nullptr);
-        const bool grouped = independentRows && !mapFrame && FpgaFrame.recyclePublished &&
-            !FpgaSpanCacheEnabled && UseScanlinePolygonLists;
+        const bool shadowRows = !independentRows && canSplitShadows && FieldCommandsActive &&
+            !MapEdgesActive && !bands && !edgeBands;
+        const bool grouped = (independentRows || shadowRows) && !mapFrame &&
+            FpgaFrame.recyclePublished && !FpgaSpanCacheEnabled && UseScanlinePolygonLists;
         // Keep edge pairs hot across more rows of an independent dense
         // model. Preserve the normal grouping for other rendering modes.
         const bool largeModel = (bands && denseEdges) ||
@@ -8847,7 +8907,7 @@ bool SoftRenderer3D::TryFpgaFrame()
             {
                 const bool firstBand = !FpgaFrame.prefixRows && FpgaFrame.segmented;
                 EmitPolygonStrip(y,height,bands && firstBand,edgeBands && firstBand,
-                    zCover && !MapEdgesActive && FieldCommandsActive);
+                    !shadowRows && zCover && !MapEdgesActive && FieldCommandsActive, shadowRows);
                 y += height - 1;
                 continue;
             }

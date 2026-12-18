@@ -62,6 +62,19 @@ struct GameQuerySelection {
     std::uint32_t image_crc32 = 0; // Only needed by the two Japanese rev 1 releases.
 };
 
+// Phantom Hourglass and Spirit Tracks. Header matches only enable renderer options.
+inline constexpr GameQueryIdentity ZeldaFieldCartridges[] = {
+    {{{'A','Z','E','E'}}, 0, 0xd9eace40u},
+    {{{'A','Z','E','J'}}, 0, 0x56565e54u},
+    {{{'A','Z','E','K'}}, 0, 0xa5496126u},
+    {{{'A','Z','E','P'}}, 0, 0x55ad1cdfu},
+    {{{'B','K','I','E'}}, 0, 0xbaafed9du},
+    {{{'B','K','I','E'}}, 1, 0x38026984u},
+    {{{'B','K','I','J'}}, 0, 0x41401e07u},
+    {{{'B','K','I','P'}}, 0, 0x02c7aba6u},
+    {{{'B','K','I','P'}}, 1, 0x36725a49u},
+};
+
 // Original USA revision 0 and the prepared street-position-test image.
 inline constexpr GameQueryIdentity CopStreetCartridges[] = {
     {{{'B','D','U','E'}}, 0, 0x496d8bb7u},
