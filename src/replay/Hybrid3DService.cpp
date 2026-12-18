@@ -3108,6 +3108,17 @@ private:
                    (control & 0x4fefu) == 9u && polygons >= 500 && polygons <= 2048 &&
                    (flags & 20u) == 4u;
         }
+        // The train cameras capture engine A to alternating LCDC banks.
+        // Reuse the ordered capture path. Geometry can run on the other
+        // bank but register access, readback and VRAM must drain the rows.
+        static bool trainScene(unsigned capture, unsigned banks, unsigned display,
+                               unsigned sub, unsigned control, unsigned polygons,
+                               unsigned flags) noexcept {
+            return sub == 0x40211835u && (control & ~16u) == 0x5a9u &&
+                   polygons >= 128 && polygons <= 2048 && (flags & 20u) == 4u &&
+                   ((display == 0x11118u && capture == 0x80320010u && (banks & 4u)) ||
+                    (display == 0x19118u && capture == 0x80330010u && (banks & 8u)));
+        }
         static bool johtoScene(unsigned display, unsigned control, unsigned polygons,
                                unsigned flags) noexcept {
             // A new 3D scene owns the latched bank. Only its first
@@ -5322,7 +5333,14 @@ private:
             arm_video_render_shadow_ && asynchronous_arm_video_replay_ &&
             !arm_video_engine_b_only_ && !pipeline_profile_enabled_ &&
             !black_event_trace_enabled_ && !golden_sun_display_ && !late_blank_hold_ &&
-            (PendingMapRows::blendScene(fpga3d::sequelBands,
+            ((fpga3d::spiritShadowStrips && matched_full_rate_ &&
+              !matched_recovery_skip_enabled_ && nds_->GPU.ScreensEnabled &&
+              nds_->GPU.CaptureEnable && PendingMapRows::trainScene(
+                nds_->GPU.CaptureCnt, nds_->GPU.VRAMMap_LCDC,
+                nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU2D_B.DispCnt,
+                nds_->GPU.GPU3D.RenderDispCnt, nds_->GPU.GPU3D.RenderNumPolygons,
+                matched_3d_trace_flags_)) ||
+             PendingMapRows::blendScene(fpga3d::sequelBands,
                 nds_->GPU.CaptureEnable, nds_->GPU.CaptureCnt, nds_->GPU.VRAMMap_LCDC,
                 nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU3D.RenderDispCnt,
                 nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_) ||
