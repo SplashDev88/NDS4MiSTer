@@ -8786,7 +8786,28 @@ bool SoftRenderer3D::TryFpgaFrame()
             FpgaFrame.failure=fpga3d::Outcome::SubmitFailed;
         }
     }
-    if(!preparedHit && mapTextures && indexed && !FpgaFrame.allowIndexed &&
+    // A camera pan may replace only a few materials. On a layout miss,
+    // renew every binding in draw order, but copy an existing indexed
+    // encoding if this loader still owns exactly the same decoded pixels.
+    // The loader changes revision on writes and destruction. Zero (wrap)
+    // always takes the original comparison and encoding path.
+    const bool cameraTextures = fpga3d::spiritShadowStrips && preparedEligible &&
+        !mapFrame && !compactFrame && FpgaFrame.allowIndexed && sourceRevision &&
+        fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
+        fpga3d::segmentedAvailable();
+    if (cameraTextures && !preparedHit && !shortLayout)
+    {
+        for(const auto& use : textureUses)
+        {
+            if (FpgaFrame.importMapTexture(use,sourceRevision)) continue;
+            if (!FpgaFrame.addTexture(use.pixels,use.count))
+            {
+                FpgaAdmission.unsupported();
+                return trace.finish(FpgaFrame.failure);
+            }
+        }
+    }
+    else if(!preparedHit && mapTextures && indexed && !FpgaFrame.allowIndexed &&
        FpgaFrame.preparedTextures.ready)
     {
         for(const auto& use:textureUses)
@@ -8830,7 +8851,12 @@ bool SoftRenderer3D::TryFpgaFrame()
     if(preparedEligible && !preparedHit)
     {
         const bool retain = mapTextures || (fpga3d::retainPreparedBuffers && fpga3d::antliaIndexedTextures);
-        FpgaFrame.preparedTextures.remember(textureUses,FpgaFrame.textures,FpgaFrame.textureOffsets,sourceRevision,retain,shortLayout);
+        // Large sets already exceed the normal promotion budget. Retain
+        // their encodings plus the loader revision instead of duplicating
+        // every decoded texel for a later byte comparison.
+        const bool cameraLayout = cameraTextures && FpgaFrame.textures.size() > rawBudget / sizeof(u32);
+        FpgaFrame.preparedTextures.remember(textureUses,FpgaFrame.textures,FpgaFrame.textureOffsets,
+            sourceRevision,retain,shortLayout || cameraLayout);
         if (retain && FpgaFrame.preparedTextures.ready)
             preparedBuffers.retainOnExit(FpgaFrame);
     }
