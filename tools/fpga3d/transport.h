@@ -116,7 +116,7 @@ struct Frame {
  TextureResidency residentTextures;
  PreparedTextures preparedTextures;
  PreparedTextures alternateTextures;
- uint64_t alternateHits=0;
+ uint64_t alternateHits=0,kartImports=0;
  // After the first miss, try the other screen's prepared set. A miss
  // also rotates the older slot into place for the next remember().
  // Each slot has its own generation counter, so changing slots always
@@ -175,10 +175,19 @@ struct Frame {
  // Move a complete palette+indices or packed payload to its fresh
  // address on a panning map. The loader certifies the old bytes only
  // until the next decoded cache mutation. Otherwise encode normally.
- bool importMapTexture(const TextureUse& u,uint64_t revision) {
+ bool importMapTexture(const TextureUse& u,uint64_t revision,bool compareSource=false) {
   const auto& saved=preparedTextures;
   if(active || !u.pixels || !u.count || u.count>TextureBytes || (u.count&63) ||
-     !saved.certified(u.pixels,u.count,revision))return false;
+     !saved.ready)return false;
+  if(!saved.certified(u.pixels,u.count,revision)){
+   // Kart keeps decoded copies to survive palette updates. Reuse a
+   // single payload on a layout miss only when its bytes still match.
+   if(!compareSource)return false;
+   const auto old=saved.sources.find(u.pixels);
+   if(old==saved.sources.end() || old->second.size()!=u.count ||
+      ((!revision || revision!=saved.sourceRevision) &&
+       std::memcmp(old->second.data(),u.pixels,u.count*4)))return false;
+  }
   const auto addr=saved.bindings.find(u.pixels);
   const unsigned type=allowIndexed?1u:2u;
   if((type==2 && !packedTexturesEnabled) || addr==saved.bindings.end() ||

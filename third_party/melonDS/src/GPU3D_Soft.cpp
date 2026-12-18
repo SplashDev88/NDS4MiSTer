@@ -8817,11 +8817,20 @@ bool SoftRenderer3D::TryFpgaFrame()
         !mapFrame && !compactFrame && FpgaFrame.allowIndexed && sourceRevision &&
         fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
         fpga3d::segmentedAvailable();
-    if (cameraTextures && !preparedHit && !shortLayout)
+    const bool kartMaterials = kartRows && preparedEligible && !mapFrame && !compactFrame &&
+        fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
+        fpga3d::segmentedAvailable();
+    if (kartMaterials && fpga3d::profileEnabled && FpgaFrame.preparedAttempts%120==0)
+        std::fprintf(stderr,"FPGA3D_KART_MATERIALS imports=%llu\n",(unsigned long long)FpgaFrame.kartImports);
+    if ((cameraTextures || kartMaterials) && !preparedHit && !shortLayout)
     {
         for(const auto& use : textureUses)
         {
-            if (FpgaFrame.importMapTexture(use,sourceRevision)) continue;
+            if (FpgaFrame.importMapTexture(use,sourceRevision,kartMaterials))
+            {
+                if (kartMaterials) ++FpgaFrame.kartImports;
+                continue;
+            }
             if (!FpgaFrame.addTexture(use.pixels,use.count))
             {
                 FpgaAdmission.unsupported();
