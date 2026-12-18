@@ -8620,9 +8620,10 @@ bool SoftRenderer3D::TryFpgaFrame()
         !Quarter && !Tiny && !BackgroundRowsPrepared && fpga3d::segmentedAvailable();
     constexpr size_t bandBudget = 512u * 1024u;
     static_assert(fpga3d::segmentedCapacity(fpga3d::Textures + bandBudget) >= 12224);
-    // On Kart, only grow the budget if the command area can be split.
-    // The transport checks the final texture and descriptor extents.
-    const bool extraSpace = bands || (fpga3d::kartTextureBanks &&
+    // The Spirit Tracks train and Kart both have large scenery textures.
+    // Only expand the budget when the command area can be split. The
+    // transport still checks the final texture and descriptor extents.
+    const bool extraSpace = bands || ((fpga3d::kartTextureBanks || fpga3d::spiritShadowStrips) &&
         !compactFrame && !mapFrame && fpga3d::segmentedAvailable());
     const size_t stagedLimit = extraSpace ? bandBudget : extendedUnova ? unovaBudget : rawBudget;
     if(fpga3d::adaptiveAdmission)

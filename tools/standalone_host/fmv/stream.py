@@ -44,6 +44,11 @@ def send_original(output_fd, image, size):
         send(output_fd, block)
 
 
+# The Japanese retail release and reissue have identical headers. Defer
+# their selection until the transfer itself has supplied the full digest.
+KART_CATALOG = object()
+
+
 def field_plan(source, env):
     """Only the normal release catalog can select this transfer path."""
     if env.get('NDS_ROM_STREAM_PATCHES') != '1' or env.get('NDS_GUEST_PATCH_IDS') != '@catalog':
@@ -54,7 +59,14 @@ def field_plan(source, env):
     if source.size != mib << 20:
         return None
     plain = game in (b'ADA', b'APA')
-    if plain:
+    if (mib == 32 and head[30] == 0 and
+            head[12:16] in (b'AMCE', b'AMCP', b'AMCJ', b'AMCK')):
+        path = Path(env.get('NDS_GUEST_PATCH_MANIFEST', ''))
+        if (path.parent.resolve() != Path(__file__).resolve().parent or
+                path.name not in ('guest_catalog.json', 'guest_catalog_perf1.json', 'guest_catalog_perf3.json')):
+            return None
+        manifest, ids, digest = KART_CATALOG, [path.name], env.get('NDS_GUEST_PATCH_SHA256')
+    elif plain:
         if mib not in (64, 128):
             return None
         if env.get('NDS_GUEST_PATCH_FALLBACK_FMV') != '1':
@@ -194,7 +206,7 @@ def field_entry(store, size, count, manifest):
     f, meta = entry
     try:
         with f:
-            if meta['bytes'] > 1024**2:
+            if meta['bytes'] > (2 if manifest is KART_CATALOG else 1) << 20:
                 raise ValueError('oversized field cache')
             records = []
             for at, data, _ in _records(f, meta, size, False):
@@ -213,14 +225,14 @@ def field_entry(store, size, count, manifest):
         return None
 
 
-def save_field(store, mask, identity, edits):
+def save_field(store, mask, identity, edits, maximum=1 << 20):
     # A synchronous MiSTer SD mount makes a second copy of the game an
     # expensive first load. Only persist the verified layout and edits.
     from prepared_cache import Writer, log
     writer = None
     try:
         store.invalidate()
-        writer = Writer(store, 1024**2, buffer_size=512*1024)
+        writer = Writer(store, maximum, buffer_size=512*1024)
         writer.append(0, identity+mask)
         for at, data in edits:
             writer.append(at, data)
@@ -239,6 +251,7 @@ def transfer_field(source, plan, env, emit, work):
     from prepared_cache import DEFAULT_ROOT, Store, _read_ahead, cache_key, loader_identity, log
     from stream_load import transfer_limit
     manifest, ids, digest, size, header = plan
+    kart = manifest is KART_CATALOG
     limit = transfer_limit(size)
     to_read = min(source.size, limit)
     count = (to_read + CHUNK - 1) // CHUNK
@@ -282,7 +295,7 @@ def transfer_field(source, plan, env, emit, work):
         defer = not entry and size != source.size
         if not defer:
             frame(size, 0, 9)
-        view = FieldSource(source, manifest) if manifest and not entry else None
+        view = FieldSource(source, None if kart else manifest) if manifest and not entry else None
         start = 600 if not entry and source.size > limit else 0
         end = 7600 if defer else 9300
         checksum = hashlib.sha256()
@@ -323,19 +336,28 @@ def transfer_field(source, plan, env, emit, work):
                 for _ in range(to_read, source.size, CHUNK):
                     checksum.update(ff)
                 source._sha256 = checksum.hexdigest()
-                image, report = assemble_guest(view, manifest, ids)
+                if kart:
+                    from guest_byte_patch import from_environment
+                    image, report = from_environment(view, env)
+                else:
+                    image, report = assemble_guest(view, manifest, ids)
+                    report.update(catalog_version=1, manifest_sha256=digest,
+                                  selected_identity={k: manifest[k] for k in ('game_code', 'revision', 'header_sha1')})
                 verified = report['state'] == 'applied_to_virtual_image'
-                report.update(catalog_version=1, manifest_sha256=digest,
-                              selected_identity={k: manifest[k] for k in ('game_code', 'revision', 'header_sha1')})
                 print('GUEST_PATCH_RESULT '+json.dumps(report, sort_keys=True), file=sys.stderr, flush=True)
             if image.size != size:
                 if defer:
                     return False
                 raise ValueError('Prepared cartridge size differs')
             edits = image.patches
+            if kart:
+                # Expanded ARM9 binaries exceed both the single-write limit
+                # and the usual 1 MiB field cache. Keep all records bounded.
+                edits = [(at + i, data[i:i + CHUNK]) for at, data in edits
+                         for i in range(0, len(data), CHUNK)]
             if store and verified:
                 source.unchanged()
-                save_field(store, mask, identity, edits)
+                save_field(store, mask, identity, edits, (2 if kart else 1) << 20)
             if defer:
                 frame(size, 0, 9)
                 at = 0

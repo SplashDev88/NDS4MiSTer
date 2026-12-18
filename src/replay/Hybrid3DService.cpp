@@ -14569,7 +14569,7 @@ try {
             fpga3d::retainPreparedBuffers = retain_staged;
             if (ffiii_display || strange_journey_profile || quest_field_captures || direct_field_cache) fpga3d::preparedTexturesEnabled = true;
             fpga3d::kartTextureBanks = kart_textures;
-            if (kart_textures) {
+            if (kart_textures || spirit_field) {
                 fpga3d::segmentedCommandsEnabled = true;
                 // Allow the existing lossless palette encoder to try the larger
                 // set. Preserve the capacity checks and normal ARM fallback.

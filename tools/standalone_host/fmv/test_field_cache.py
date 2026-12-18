@@ -124,3 +124,53 @@ class FieldCacheTests(unittest.TestCase):
         self.env['NDS_ROM_CACHE_DIR'] = 'off'
         self.assertIsNone(self.run_load())
         self.assertFalse(self.cache.exists())
+
+    def test_kart_revisions_and_catalog_selection(self):
+        from stream import KART_CATALOG
+        catalog = Path(__file__).resolve().with_name('guest_catalog.json')
+        self.env.update(NDS_GUEST_PATCH_MANIFEST=str(catalog), NDS_GUEST_PATCH_SHA256='0' * 64)
+        with self.rom.open('wb') as f:
+            f.truncate(32 << 20)
+
+        def select(code, revision=0):
+            with self.rom.open('r+b') as f:
+                f.seek(12)
+                f.write(code)
+                f.seek(30)
+                f.write(bytes([revision]))
+                f.flush()
+                return field_plan(Source(f.fileno()), self.env)
+
+        for code in (b'AMCE', b'AMCP', b'AMCJ', b'AMCK'):
+            self.assertIs(select(code)[0], KART_CATALOG)
+            self.assertIsNone(select(code, 1))
+        for code in (b'AM3P', b'A39E', b'A39J', b'AMCX'):
+            self.assertIsNone(select(code))
+        self.env['NDS_GUEST_PATCH_MANIFEST'] = str(self.folder / catalog.name)
+        self.assertIsNone(select(b'AMCE'))
+
+    def test_expanded_arm9_cache_and_recovery(self):
+        from stream import KART_CATALOG
+        # An expanded program crosses the normal 1 MiB cache bound and
+        # requires multiple writes to the reset-held cartridge.
+        data = b'x' * (4 * CHUNK + 88)
+        self.rom.write_bytes(self.original[:CHUNK] + b'\xff' * (5 * CHUNK))
+        plan = (KART_CATALOG, ['guest_catalog.json'], 'pinned', 6 * CHUNK, 'header')
+        expected = b'HEAD' + self.original[4:CHUNK] + data + b'\xff' * (5 * CHUNK - len(data))
+
+        def prepare(source, env):
+            self.assertEqual(source.sha256(), hashlib.sha256(self.rom.read_bytes()).hexdigest())
+            img = VirtualRom(source, source.size)
+            img.add(0, b'HEAD')
+            img.add(CHUNK, data)
+            return img.finish(), {'state': 'applied_to_virtual_image'}
+
+        with patch('guest_byte_patch.from_environment', side_effect=prepare) as prepare_call:
+            self.assertEqual(self.run_load(plan), expected)
+            self.assertEqual(self.run_load(plan), expected)
+            self.assertEqual(prepare_call.call_count, 1)
+            cache, = self.cache.glob('*.data')
+            cache.write_bytes(cache.read_bytes()[:-1])
+            self.assertEqual(self.run_load(plan), expected)
+            self.assertEqual(prepare_call.call_count, 2)
+            self.assertEqual(self.run_load(plan, network=False), expected)

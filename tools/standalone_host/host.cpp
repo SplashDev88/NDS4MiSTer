@@ -21,6 +21,7 @@
 #include "recent_files.h"
 #include "rom_mapping.h"
 #include "rom_reader.h"
+#include "kart_blz.h"
 #include "fmv_castlevania.h"
 #include "storage_job.h"
 #include "storage_locations.h"
@@ -3690,6 +3691,8 @@ public:
   }
 };
 int main(int argc, char **argv) {
+  if (argc == 2 && !std::strcmp(argv[1], "--expand-kart-arm9"))
+    return expandKartArm9();
   signal(SIGTERM, stop);
   signal(SIGINT, stop);
   signal(SIGHUP, SIG_IGN);

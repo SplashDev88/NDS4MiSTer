@@ -633,6 +633,21 @@ def field_image(source, spec, center=False):
     return image.finish()
 
 
+def decode_arm9(raw, manifest):
+    # Only called after the ROM and ARM9 have passed the catalog hashes.
+    # Keep the portable reader available to older kits and desktop tests.
+    if (manifest.get('delivery') == 'relocated_arm9' and
+            manifest.get('game_code') in ('AMCE', 'AMCP', 'AMCJ', 'AMCK')):
+        import subprocess
+        host = Path(__file__).resolve().parents[1] / 'nds_standalone_host'
+        try:
+            return subprocess.run([str(host), '--expand-kart-arm9'], input=raw,
+                                  stdout=subprocess.PIPE, check=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return codeCompression.decompress(raw)
+
+
 def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
     requested = set(patch_ids)
     report = {'state': 'unchanged', 'requested': sorted(requested), 'applied': [], 'reason': None}
@@ -701,7 +716,7 @@ def assemble(source, manifest, patch_ids=(), progress=lambda n: None):
         if manifest.get('delivery') in ('qualified_arm9_blz', 'relocated_arm9'):
             recipe = manifest['patches'][0]
             require(len(manifest['patches']) == 1 and requested == {recipe['id']}, 'Incomplete BLZ profile')
-            decoded = bytearray(codeCompression.decompress(raw))
+            decoded = bytearray(decode_arm9(raw, manifest))
             for edit in recipe['edits']:
                 at = edit['offset']
                 old, new = bytes.fromhex(edit['before']), bytes.fromhex(edit['after'])
