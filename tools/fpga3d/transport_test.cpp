@@ -14,13 +14,15 @@ int main(){
  std::vector<Command> cmds(MaxCommands);for(unsigned i=0;i<cmds.size();i++){
   for(auto& w:cmds[i])w=rng();cmds[i][0]=i%5==4?99:i%5+1;
  }
+ // Short commands also write word 15. Keep guard words past the full
+ // payload even when the base pointer is deliberately unaligned.
  for(unsigned offset:{32u,33u}){
-  std::vector<uint32_t> buffer((MaxCommands+2)*16,guard);
+  std::vector<uint32_t> buffer(offset+MaxCommands*16+16,guard);
   uploadCommands(buffer.data()+offset,cmds);barrier();
   for(unsigned i=0;i<buffer.size();i++){
    uint32_t expected=guard;
    if(i>=offset && (i-offset)/16<cmds.size()){
-    auto& c=cmds[(i-offset)/16];if((i-offset)%16<commandWords(c))expected=pack(c)[(i-offset)%16];
+    auto& c=cmds[(i-offset)/16];if((i-offset)%16<commandWords(c) || (i-offset)%16==15)expected=pack(c)[(i-offset)%16];
    }
    check(buffer[i]==expected);
   }
@@ -32,7 +34,7 @@ int main(){
   const auto packed=pack(c);
   uploadCommand(a+2,c,wc);uploadPackedCommand(b+2,packed,wc);
   for(unsigned i=0;i<20;i++){
-   const uint32_t expected=i>=2 && i<2+(wc?16:commandWords(c))?packed[i-2]:guard;
+   const uint32_t expected=i>=2 && (i<2+(wc?16:commandWords(c)) || i==17)?packed[i-2]:guard;
    check(a[i]==expected && b[i]==expected);
   }
  }

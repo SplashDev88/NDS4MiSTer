@@ -115,6 +115,20 @@ struct Frame {
  std::vector<uint32_t> textures;
  TextureResidency residentTextures;
  PreparedTextures preparedTextures;
+ PreparedTextures alternateTextures;
+ uint64_t alternateHits=0;
+ // After the first miss, try the other screen's prepared set. A miss
+ // also rotates the older slot into place for the next remember().
+ // Each slot has its own generation counter, so changing slots always
+ // breaks the DDR ownership chain, even with equal generation numbers.
+ bool rotateTextures(const std::vector<TextureUse>& uses,uint64_t revision){
+  if(active || !preparedTextures.ready)return false;
+  const bool hit=alternateTextures.matches(uses,revision);
+  std::swap(preparedTextures,alternateTextures);
+  residentValid=false;
+  alternateHits+=hit;
+  return hit;
+ }
  uint64_t preparedAttempts=0,preparedHits=0;
  bool residentValid=false,uploadPreparedSet=false;
  uint64_t residentPreparedGeneration=0;
@@ -635,7 +649,11 @@ struct Frame {
  }
  // Edge marking reads one neighbor above and below. In that mode the
  // first job already has the extra row and the caller replays two rows.
- bool nextBand(unsigned cut, const Command* edgeSettings=nullptr){
+ // If there are shadows, seed the second job from the first one's
+ // final stencil. The two replayed neighbor rows must be independent
+ // of their incoming stencil or explicitly clear it before first use.
+ bool nextBand(unsigned cut, const Command* edgeSettings=nullptr,
+               const std::array<Command,3>* fogAndToon=nullptr){
   const bool neighbors=edgeSettings!=nullptr;
   if(!cut || cut>=192 || prefixRows || !active || !valid || transportError ||
      !segmented || !recyclePublished || !packedCommands.empty() ||
@@ -657,7 +675,21 @@ struct Frame {
   prefixUpload=uploadUs;prefixWait=waitUs;prefixCopy=copyUs;
   published=0;recyclePublished=false;
   if(edgeSettings) append(*edgeSettings);
+  if(fogAndToon)for(const auto& setup:*fogAndToon)append(setup);
+  // A failed second job must leave the original software stencil intact.
+  // The acknowledged first job owns its output until the next start.
+  uint8_t carry[512];
+  auto* original=stencil;
+  if(fogAndToon){
+   auto src=publication+(StencilOutput-Output)/4;
+   for(unsigned i=0;i<128;++i){
+    const auto v=src[i];
+    for(unsigned j=0;j<4;++j)carry[4*i+j]=(v>>(8*j))&3u;
+   }
+   stencil=carry;
+  }
   startStream();
+  stencil=original;
   if(!active || !segmented || frameSession!=session){
    valid=false;transportError=true;return false;
   }

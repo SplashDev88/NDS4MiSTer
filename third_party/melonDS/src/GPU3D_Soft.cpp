@@ -6283,6 +6283,14 @@ template<bool Cull, bool Dense, bool Outdoor>
     return y;
 }
 
+static fpga3d::Command FogCommand(const GPU3D& gpu)
+{
+    const u32 raw = gpu.RenderFogColor;
+    auto expand=[](u32 v){v&=31;return (v<<1)|(v!=0);};
+    const u32 color=expand(raw)|(expand(raw>>5)<<8)|(expand(raw>>10)<<16)|(((raw>>16)&31)<<24);
+    return fpga3d::fog(color, gpu.RenderFogOffset, gpu.RenderFogShift, gpu.RenderFogDensityTable);
+}
+
 // Process each polygon's clipped vertical interval in one pass. The masks
 // select the union of all rows in the strip. Each polygon has a contiguous
 // [first,end) interval (including horizontal lines) from the ordinary schedule.
@@ -6479,8 +6487,22 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
     // In an edge-marked Unova panorama the previous and next row both
     // contribute to the final pixel. Preserve the two rows around the
     // seam before the streaming encoder recycles the private buffers.
+    // In Spirit Tracks every stencil command addresses the parity of
+    // its own scanline. The overlapping pair covers each parity once.
+    // Replaying is exact when each row either leaves its incoming mask
+    // alone or clears it before the first shadow read or write.
+    const bool scenery = edgeBands && fpga3d::spiritShadowStrips;
+    const auto replayable = [](const auto& row) {
+        for (const auto& cmd : row)
+        {
+            if (cmd[0] == 5) return true;
+            if ((cmd[0] & 7u) == 2 && fpga3d::get<496,1>(cmd)) return false;
+        }
+        return true;
+    };
     const bool overlap = edgeBands && height >= 2 && end < 192 && !finalBounds &&
-        total >= FpgaFrame.commandCapacity * 7 / 8 &&
+        total >= FpgaFrame.commandCapacity * (scenery ? 6 : 7) / 8 &&
+        (!scenery || (replayable(StripRows[height-2]) && replayable(StripRows[height-1]))) &&
         total + 2 * (193 - end) <= FpgaFrame.commandCapacity;
     std::vector<fpga3d::PackedCommand> seam;
     if (overlap)
@@ -6511,7 +6533,14 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
     }
     if (!overlap) return;
     const auto edge = fpga3d::edge(DepthBuffer[0],AttrBuffer[0],GPU3D.RenderEdgeTable);
-    if (FpgaFrame.nextBand(unsigned(end - 1), &edge))
+    std::array<fpga3d::Command,3> tables;
+    if (scenery)
+    {
+        tables[0] = FogCommand(GPU3D);
+        tables[1] = fpga3d::toon(0, GPU3D.RenderToonTable);
+        tables[2] = fpga3d::toon(1, GPU3D.RenderToonTable);
+    }
+    if (FpgaFrame.nextBand(unsigned(end - 1), &edge, scenery ? &tables : nullptr))
     {
         if (FpgaFrame.published + seam.size() > FpgaFrame.commandCapacity)
         {
@@ -8703,6 +8732,8 @@ bool SoftRenderer3D::TryFpgaFrame()
     if (modelPalettes) FpgaFrame.allowIndexed = true;
     const bool preparedHit=preparedEligible &&
         (FpgaFrame.preparedTextures.matches(textureUses,sourceRevision) ||
+         (fpga3d::spiritShadowStrips && !mapFrame && fpga3d::retainPreparedBuffers &&
+          fpga3d::antliaIndexedTextures && FpgaFrame.rotateTextures(textureUses,sourceRevision)) ||
          (fpga3d::reuseJohtoModels && textureRuns && fpga3d::antliaIndexedTextures &&
           fpga3d::retainPreparedBuffers && fpga3d::segmentedAvailable() &&
           FpgaFrame.reuseModelTextures(textureUses,sourceRevision,rawBudget,modelPalettes)));
@@ -8718,6 +8749,9 @@ bool SoftRenderer3D::TryFpgaFrame()
     if(preparedEligible && ++FpgaFrame.preparedAttempts%120==0 && fpga3d::profileEnabled)
         std::fprintf(stderr,"FPGA3D_PREPARED attempts=%llu hits=%llu\n",
             (unsigned long long)FpgaFrame.preparedAttempts,(unsigned long long)FpgaFrame.preparedHits);
+    if (fpga3d::profileEnabled && fpga3d::spiritShadowStrips && preparedEligible &&
+        FpgaFrame.preparedAttempts%120==0)
+        std::fprintf(stderr,"FPGA3D_ALTERNATE hits=%llu\n",(unsigned long long)FpgaFrame.alternateHits);
     // Reject unsupported frames before copying any decoded textures. Shadow
     // polygons commonly sort after opaque geometry, so a single combined pass
     // would copy most of a frame's textures before selecting software fallback.
@@ -8803,12 +8837,7 @@ bool SoftRenderer3D::TryFpgaFrame()
     FpgaFrame.uploadPreparedSet = (mapTextures || fpga3d::antliaIndexedTextures) && preparedEligible && FpgaFrame.preparedTextures.ready;
     trace.next(fpga3d::Stage::Emit);
     if(EffectiveDispCnt & (1u<<7))
-    {
-        const u32 raw=GPU3D.RenderFogColor;
-        auto expand=[](u32 v){v&=31;return (v<<1)|(v!=0);};
-        const u32 color=expand(raw)|(expand(raw>>5)<<8)|(expand(raw>>10)<<16)|(((raw>>16)&31)<<24);
-        FpgaFrame.append(fpga3d::fog(color,GPU3D.RenderFogOffset,GPU3D.RenderFogShift,GPU3D.RenderFogDensityTable));
-    }
+        FpgaFrame.append(FogCommand(GPU3D));
     if(EffectiveDispCnt & (1u<<5))
         FpgaFrame.append(fpga3d::edge(DepthBuffer[0],AttrBuffer[0],GPU3D.RenderEdgeTable));
     if(needsToon)for(unsigned half=0;half<2;half++)
@@ -8891,6 +8920,10 @@ bool SoftRenderer3D::TryFpgaFrame()
         PrepareFpgaSpanCache(mapFrame, resolved ? &index : nullptr);
         const bool shadowRows = !independentRows && canSplitShadows && FieldCommandsActive &&
             !MapEdgesActive && !bands && !edgeBands;
+        // Only split a complete, segmented view with ordinary scanline
+        // ordering and all environmental tables available on both jobs.
+        const bool sceneryBands = fpga3d::spiritShadowStrips && EffectiveDispCnt == 0x5a9 &&
+            canSplitShadows && !MapEdgesActive && !mapFrame && FpgaFrame.segmented;
         const bool grouped = (independentRows || shadowRows) && !mapFrame &&
             FpgaFrame.recyclePublished && !FpgaSpanCacheEnabled && UseScanlinePolygonLists;
         // Keep edge pairs hot across more rows of an independent dense
@@ -8907,7 +8940,7 @@ bool SoftRenderer3D::TryFpgaFrame()
                     [](auto reuse) { return bool(reuse); }))
             {
                 const bool firstBand = !FpgaFrame.prefixRows && FpgaFrame.segmented;
-                EmitPolygonStrip(y,height,bands && firstBand,edgeBands && firstBand,
+                EmitPolygonStrip(y,height,bands && firstBand,(edgeBands || sceneryBands) && firstBand,
                     !shadowRows && zCover && !MapEdgesActive && FieldCommandsActive, shadowRows);
                 y += height - 1;
                 continue;

@@ -2400,6 +2400,7 @@ private:
         arm_video_renderer_started_ = false;
         arm_video_render_in_flight_ = false;
         arm_video_render_this_frame_ = false;
+        last_spirit_capture_ = {};
         arm_video_skipped_frames_ = 0;
         matched_recovery_pacer_.reset();
         last_upper_polygons_ = 0;
@@ -5138,10 +5139,26 @@ private:
                     PendingMapRows::centerRetry(matched_packet_limit_, queued, arm_video_skipped_frames_,
                         replay_packet_frame_, latest, new_geometry, g3d.RenderFrameIdentical,
                         main_display, gpu.GPU2D_B.DispCnt, g3d.RenderDispCnt, g3d.RenderNumPolygons);
+                // The two Spirit Tracks cameras alternate 3D captures
+                // between C and D. Expensive views may never reach the
+                // normal queue threshold even with recent geometry. Serve
+                // an overdue camera after the other one has caught up.
+                // Keep the packet and age limits even while catching up.
+                const bool spirit_pair = fpga3d::spiritShadowStrips && gpu.ScreensEnabled &&
+                    matched_full_rate_ && matched_reuse_3d_ && !matched_recovery_skip_enabled_ &&
+                    !arm_video_engine_b_only_ && !late_blank_hold_ &&
+                    gpu.GPU2D_B.DispCnt == 0x40211835u &&
+                    ((main_display == 0x11118u && capture == 0x80320010u) ||
+                     (main_display == 0x19118u && capture == 0x80330010u));
+                const auto other_age = display_frame - last_spirit_capture_[1u-bank];
+                const bool spirit_due = spirit_pair && !near_head && new_geometry &&
+                    display_frame - last_spirit_capture_[bank] >= 8u && other_age < 6u &&
+                    std::uint32_t(latest - replay_packet_frame_) <= 4u && queued <= 80u;
                 const bool allowed = golden_title ? capture_camera : menu_capture ||
                     (unova_backdrop_enabled_ && unova_room_capture()) || prologue_camera ||
-                    !repeat_geometry && (outdoor_fresh || center_retry || blend_due || model_due || field_due || map_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
+                    !repeat_geometry && (spirit_due || outdoor_fresh || center_retry || blend_due || model_due || field_due || map_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
                         matched_recovery_pacer_.can_draw(near_head) : near_head));
+                if (spirit_pair && allowed) last_spirit_capture_[bank] = display_frame;
                 if (allowed && field_capture) last_field_capture_[bank] = display_frame;
                 if (cabin_views_) {
                     if (!field_capture) last_upper_polygons_ = 0;
@@ -7840,6 +7857,7 @@ private:
     bool strange_journey_profile_ = false;
     // Indexed by the capture destination, C or D, in the dual-camera field.
     std::array<std::uint32_t, 2> last_field_capture_ {};
+    std::array<std::uint32_t, 2> last_spirit_capture_ {};
     bool infinite_space_priority_ = false;
     bool quest_field_captures_ = false;
     bool window_row_reuse_ = false;
