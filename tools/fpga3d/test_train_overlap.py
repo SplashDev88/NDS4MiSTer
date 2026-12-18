@@ -15,10 +15,10 @@ int main(){
   constexpr unsigned race=0x40011c05u;
   for(unsigned n:{0u,128u,129u,2048u,2049u})for(unsigned flags=0;flags<32;flags++) {
     bool ok=n>128 && n<=2048 && !(flags&17u);
-    assert(P::kartScene(8,race,race,13,n,flags)==ok);
-    assert(!P::kartScene(0,race,race,13,n,flags));
-    assert(!P::kartScene(8,race^1,race,13,n,flags));
-    assert(!P::kartScene(8,race,race,12,n,flags));
+    assert(P::kartScene(0x1f108u,race,race,0x1d,n,flags)==ok);
+    assert(!P::kartScene(0,race,race,0x1d,n,flags));
+    assert(!P::kartScene(0x1f108u,race^1,race,0x1d,n,flags));
+    assert(!P::kartScene(0x1f108u,race,race,0x0d,n,flags));
   }
   for (int d=0;d<2;d++) {
     unsigned ctrl=d?0x80330010u:0x80320010u, dest=d?8u:4u, display=d?0x19118u:0x11118u;

@@ -3113,7 +3113,9 @@ private:
         // for the other bank to advance while the first LCD row is pending.
         static bool kartScene(unsigned display, unsigned sub, unsigned raceDisplay,
                               unsigned control, unsigned polygons, unsigned flags) noexcept {
-            return (display & 8u) && sub == raceDisplay && control == 0x0du &&
+            // This register still includes the game's AA bit. The host
+            // applies its effect mask later in the raster worker.
+            return display == 0x1f108u && sub == raceDisplay && control == 0x1du &&
                 polygons > 128u && polygons <= 2048u && (flags & 17u) == 0;
         }
 
