@@ -185,7 +185,11 @@ module nds_fpga3d #(
  logic [7:0] edge_x;
  wire [31:0] edge_attr,edge_depth,edge_color;
  logic [31:0] edge_center_attr,edge_center_depth,edge_center_color;
- logic edge_hit;
+ logic edge_hit,edge_left_hit;
+ // After the first center, the previous center still holds the left ID
+ // and depth. Edge writes affect neither. A partial row must actually
+ // read its first left neighbor, even if its x coordinate isn't zero.
+ wire need_left_read=(x==output_first);
  wire edge_border=(edge_phase==0 && x==255) || (edge_phase==1 && x==0) ||
      (edge_phase==2 && output_y==0) || (edge_phase==3 && output_y==191);
  wire [31:0] neighbor_attr=edge_border?edge_border_attr:edge_attr;
@@ -201,10 +205,12 @@ module nds_fpga3d #(
   // The selector never depends on the attribute RAM output.
   if(state==EDGE_CENTER || state==EDGE_APPLY)edge_x=x[7:0]+8'd1;
   else if(state==EDGE_NEIGHBOR)case(edge_phase)
-   0:edge_x=x[7:0]-8'd1;
+   0:if(need_left_read)edge_x=x[7:0]-8'd1;
+     else edge_bank=prev_bank(output_bank);
    1:edge_bank=prev_bank(output_bank);
    2:edge_bank=next_bank(output_bank);
-   default:begin end
+   // Fetch the next center alongside the last neighbor comparison.
+   default:edge_x=x[7:0]+8'd1;
   endcase
  end
  // In both cases x+1 is already being read. Never consume the speculative
@@ -458,18 +464,36 @@ module nds_fpga3d #(
   for(integer k=0;k<5;k=k+1)sums[k]={1'b0,rems[k]}+{1'b0,rsteps[k]};
   zsum={1'b0,zrem}+{1'b0,zrstep};
  end
+ // With edge configuration, row y flushes while y+1 is the current
+ // rendered line. The next line y+2 will reuse y's color bank and
+ // y-1's top metadata bank. Both are free at each retiring pixel pair.
+ // Beat j retires pixels 2j and 2j+1. Write pixel j, behind the read.
+ // With no edge table, finish each row before rendering the next.
+ // In that case we can reuse color bank 0 on every line, and write
+ // the next line's top metadata in the usual rotating bank.
+ wire prepare_pixel=state==FLUSH_WRITE && line_y<191 &&
+                   write_accepted && !reset;
+ logic [31:0] clear_c,clear_z,clear_a;
+ wire [31:0] incoming_a=cmd[5]|(cmd[3][0]?32'd16:32'd0);
+ // Compare the full next clear before allowing a shorter sweep.
+ wire same_clear=(line_y>=2 || (!edge_configured && line_y==1)) &&
+                 clear_c==cmd[1] && clear_z==cmd[2] && clear_a==incoming_a;
+ always_ff @(posedge clk)if(state==DECODE && cmd[0]==1)begin
+  clear_c<=cmd[1];clear_z<=cmd[2];clear_a<=incoming_a;
+ end
  nds_fpga3d_pixels #(.RASTER_DELAY(3)) pixels(
   .clk,.reset(reset || (!enable && !flush_inflight)),
-  .bank(output_active?output_bank:render_bank),
-  .color_bank(output_active?output_y[0]:line_y[0]),
-  .edge_read(enable && !reset && (state==EDGE_READ || state==EDGE_CENTER || state==EDGE_APPLY || (state==EDGE_NEIGHBOR && edge_phase<3))),
+  .bank(state==FLUSH_WRITE?next_bank(render_bank):output_active?output_bank:render_bank),
+  .color_bank(edge_configured && (output_active?output_y[0]:line_y[0])),
+  .edge_read(enable && !reset && (state==EDGE_READ || state==EDGE_CENTER || state==EDGE_APPLY || state==EDGE_NEIGHBOR)),
   .edge_bank,.edge_x,.edge_attr,.edge_depth,.edge_color,
   .edge_write(enable && !reset && state==EDGE_APPLY && edge_hit && edge_center_attr[3:0]!=0),
   .edge_write_x(x[7:0]),.edge_write_color(edge_result),
   .edge_write_attr((edge_center_attr&32'hffffe0ff)|32'h00001000),
   .ce(p_ce || (state==RESOLVE_RUN && enable && !reset)),
-  .clear_we(state==CLEAR_LINE && enable && !reset),.clear_x(x[7:0]),
-  .clear_color(cmd[1]),.clear_depth(cmd[2]),.clear_attr(cmd[5]|(cmd[3][0]?32'd16:32'd0)),
+  .clear_we((state==CLEAR_LINE && enable && !reset) || prepare_pixel),
+  .clear_x(state==FLUSH_WRITE?{1'b0,flush_x[7:1]}:x[7:0]),
+  .clear_color(clear_c),.clear_depth(clear_z),.clear_attr(clear_a),
   .span_start(state==DECODE && cmd[0]==2 && !cmd[31][14]),.flags(cmd[2][5:0]),
   .poly_attr(cmd[27]),.left_cov(cmd[28]),.right_cov(cmd[29]),
   .left_end(cmd[30][8:0]),.right_begin(cmd[30][24:16]),.y_edge(cmd[31][9:6]),
@@ -635,7 +659,7 @@ module nds_fpga3d #(
       state<=NEXT_COMMAND;
      end else if(cmd[0]==1 && !line_open && line_y<192 && cmd[4]==line_y &&
        (!cmd[6][7] || fog_configured) && (!cmd[6][5] || edge_configured))begin
-      x<=0;line_open<=1;line_config<=cmd[6];coverage_valid<=0;state<=CLEAR_LINE;
+      x<=same_clear?9'd128:9'd0;line_open<=1;line_config<=cmd[6];coverage_valid<=0;state<=CLEAR_LINE;
      end else if(cmd[0]==3 && line_open && cmd[1]==line_y &&
        (cmd[2]==0 || (cmd[2][31] && cmd[2][15:0]<={1'b0,cmd[2][30:16]} && cmd[2][30:16]<=256)))begin
       row_config[render_bank]<=completed_config;
@@ -715,14 +739,18 @@ module nds_fpga3d #(
     EDGE_CENTER:begin
      edge_center_attr<=edge_attr;edge_center_depth<=edge_depth;edge_center_color<=edge_color;
      edge_phase<=0;edge_hit<=0;
+     edge_left_hit<=!need_left_read && edge_attr[31:24]!=edge_center_attr[31:24] &&
+                    edge_depth<edge_center_depth;
      if(edge_attr[3:0]!=0)state<=EDGE_NEIGHBOR;
      else advance_edge_pixel();
     end
     EDGE_NEIGHBOR:begin
-     // Right, left, above, below. A single hit determines the entire result.
-     if(edge_center_attr[31:24]!=neighbor_attr[31:24] && edge_center_depth<neighbor_depth)begin
+     // Check both horizontal results together except at the first center.
+     if(edge_left_hit || (edge_center_attr[31:24]!=neighbor_attr[31:24] && edge_center_depth<neighbor_depth))begin
       edge_hit<=1;state<=EDGE_APPLY;
-     end else if(edge_phase==3)state<=EDGE_APPLY;else edge_phase<=edge_phase+1'b1;
+     end else if(edge_phase==3)advance_edge_pixel();
+     else if(edge_phase==0 && !need_left_read)edge_phase<=2;
+     else edge_phase<=edge_phase+1'b1;
     end
     EDGE_APPLY:advance_edge_pixel();
     RESOLVE_RUN:begin
