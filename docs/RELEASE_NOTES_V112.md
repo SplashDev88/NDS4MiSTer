@@ -4,7 +4,7 @@
 
 * The Legend of Zelda: Phantom Hourglass — 20 → 28 FPS on the Wind Temple crossing and 19 → 22 FPS on the walk.
 * The Legend of Zelda: Spirit Tracks — 18 → 28 FPS indoors and 21 → 30 FPS in Aboda Village.
-* Mario Kart DS — 16 → 22 FPS driving through the first turn of Figure-8 Circuit.
+* Mario Kart DS — 20 → 30 FPS on Figure-8 Circuit.
 
 These figures compare the tested scenes with v1.1.1. Performance varies during gameplay.
 
