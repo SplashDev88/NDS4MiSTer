@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <chrono>
+#include "ScopedQueryPriority.h"
 #include <type_traits>
 #include <vector>
 
@@ -308,7 +309,7 @@ public:
     std::chrono::steady_clock::time_point acquisition_started() const { return acquisition_started_; }
     bool initialize(std::uint32_t expected_session);
     bool begin(PacketHeader& header);
-    bool begin(PacketHeader& header, std::vector<Record>& records);
+    bool begin(PacketHeader& header, std::vector<Record>& records, nds4mister::replay::ScopedQueryPriority<>* early=nullptr);
     bool next_record(Record& record);
     bool record_applied();
     bool accept_all_records();
@@ -333,7 +334,7 @@ public:
 private:
     bool begin_into(
         PacketHeader& header, std::vector<Record>& records,
-        bool external_records);
+        bool external_records, nds4mister::replay::ScopedQueryPriority<>* early=nullptr);
     bool snapshot_header(PacketHeader& header) const;
     bool snapshot_diagnostic(
         std::uint32_t sequence, DiagnosticEntry& entry) const;

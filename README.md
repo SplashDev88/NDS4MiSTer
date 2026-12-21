@@ -1,19 +1,20 @@
-# NDS4MiSTer — v1.1.2
+# NDS4MiSTer — v1.1.3
 
 Experimental Nintendo DS core for the MiSTer FPGA.
 
-[**Download 1.1.2**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.2/NDS4MiSTer_v1.1.2_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
+[**Download 1.1.3**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.3/NDS4MiSTer_v1.1.3_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
 
 Compatibility, speed and sound vary by game. Full speed is not guaranteed, and graphics-heavy scenes can slow down even in games that otherwise run well.
 
 **How it differs from other cores:** NDS4MiSTer is a hybrid core, similar to [DreamSTer](https://github.com/skmp/DreamSTer), and is launched from **Scripts** rather than a typical `.rbf` in the `_Console` directory. While you play, it temporarily takes over from the normal MiSTer menu, and it hands control back when you exit.
 
-## What's new in 1.1.2
+## What's new in 1.1.3
 
-* Improved performance in The Legend of Zelda: Phantom Hourglass, The Legend of Zelda: Spirit Tracks and Mario Kart DS.
-* Fixed an ARM9 cache issue that could overwrite newer data in memory.
+* Modest speed improvements in New Super Mario Bros, Pokemon Diamond and Pokemon Pearl.
+* Added an optional detailed FPS counter under **Display options → FPS Counter**. It defaults to Off.
+* Moved Right Stick Range and Touchpad Sensitivity into the Touch Controls menu.
 
-See the [release notes](docs/RELEASE_NOTES_V112.md) for details.
+See the [release notes](docs/RELEASE_NOTES_V113.md) for details.
 
 ---
 
@@ -41,7 +42,7 @@ Put your games in `games/NDS/`. For CRTs or scalers, follow [Video setup](#video
 
 ### Option 2: Manual installation
 
-1. Download the [1.1.2 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.2/NDS4MiSTer_v1.1.2_Standalone.zip).
+1. Download the [1.1.3 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.3/NDS4MiSTer_v1.1.3_Standalone.zip).
 2. Extract **everything** to the SD card root, merging folders. Include the hidden `Scripts/.NDS/` folder, because the core won't start without it.
 3. Put your games in `games/NDS/`.
 4. For CRTs or scalers, add an `[NDS]` section to `MiSTer.ini` at the **SD card root** (see [Video setup](#video-setup)). HDMI usually needs no changes; use the HDMI block below if you need to override global settings.
@@ -55,7 +56,7 @@ Do not move the `.rbf` to `_Console`.
 
 **Update All / Downloader (recommended)** — Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh**. If you installed from a ZIP, enable NDS4MiSTer in Update All as described above. If you use standalone Downloader with the NDS feed enabled, run **downloader.sh**. After the update, reboot if MiSTer or Linux was updated, then launch **Scripts → NDS.sh**.
 
-**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.1.2 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
+**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.1.3 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 
 ---
 
@@ -248,7 +249,10 @@ Find these under **Display options**:
 | Screen Order / Gap | Swap screens; 0–24 px gap |
 | Video Rotation | Off, 90 CW, 90 CCW |
 | Touch Rotation | Usually leave Normal |
+| FPS Counter | Off (default), Simple, Detailed |
 | 3D Anti-aliasing | Off (default) = faster |
+
+**FPS Counter** in Simple mode shows how often the Main and Touch pictures change each second. Detailed adds the number of 3D scenes submitted per second. For example, `Main 60 Touch 30 3D 30` can mean that 2D animation is updating between 3D scenes. A single changing pixel counts, so these numbers cannot tell you whether the game is running at native speed. A dash pair (`--`) appears during startup or after three seconds without activity.
 
 **Sideways games on an upright monitor:** match **Touch Rotation** to **Video Rotation**. For example, Brain Age with **90 CCW** video uses **90 CCW** touch. This applies to the right stick, mouse and Sony touchpad. Existing saved touch settings retain their movement and show the corrected direction label after upgrading.
 

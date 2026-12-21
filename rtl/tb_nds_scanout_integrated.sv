@@ -29,7 +29,7 @@ module tb_nds_scanout_integrated #(parameter MATCHED=1, PRIORITY=1, OUTER_PRIORI
 
     nds_nitro_video_scanout dut (
         .clk_video(clk),.reset,.session_reset,.layout_select(layout),
-        .screen_order_select(order),.gap_select(gap),.fps_select(1'b0),.crt_select(1'b1),
+        .screen_order_select(order),.gap_select(gap),.fps_words(48'd0), .fps_select(1'b0),.crt_select(1'b1),
         .split_select(split),.analog_screen_select(analog_screen),
         .split_active,.analog_screen_active(analog_active),.crt_active(),
         .touch_pressed,.touch_x(8'd128),.touch_y(8'd96),

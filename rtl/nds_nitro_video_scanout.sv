@@ -94,6 +94,7 @@ module nds_nitro_video_scanout #(
     input  logic        screen_order_select,
     input  logic [1:0]  gap_select,
     input  logic        fps_select,
+    input  logic [47:0] fps_words,
     input  tri0         crt_select,
     output logic        crt_active,
     input  tri0         split_select,
@@ -452,21 +453,75 @@ module nds_nitro_video_scanout #(
         end
     end
 
-    always_comb begin
-        fps_font_pixel = 1'b0;
-        if (fps_active && vcount < 10'd5) begin
-            // Tiny "F" plus two 3x5 decimal digits: an FPS label and value
-            // outside the DS canvas for substantially less routing than 5x7.
-            if (hcount < 10'd3)
-                fps_font_pixel = hcount == 0 || vcount == 0 || vcount == 2;
-            else if (hcount >= 10'd4 && hcount < 10'd7)
-                fps_font_pixel = three_by_five_segment_pixel(hcount - 10'd4,
-                    vcount[2:0], digit_segments(fps_display_tens));
-            else if (hcount >= 10'd8 && hcount < 10'd11)
-                fps_font_pixel = three_by_five_segment_pixel(hcount - 10'd8,
-                    vcount[2:0], digit_segments(fps_display_ones));
-        end
+    // Three 16-bit HPS words, two seven-segment digits per word.
+    // A shared alternating bit prevents picking up a partial SPI update.
+    logic [47:0] strip;
+    always_ff @(posedge clk_video or posedge reset) begin
+        if (reset) strip <= 0;
+        else if (frame_end && pixel_divider == pixel_divider_limit &&
+                 hcount == horizontal_total-1 && fps_words[15] == fps_words[31] &&
+                 fps_words[31] == fps_words[47])
+            strip <= fps_words;
     end
+
+    // Six rows are reserved by the existing scanout. Leave row five
+    // black and render only above the DS pixels, before output rotation.
+    function automatic logic strip_pixel(input logic [9:0] x, input logic [9:0] y);
+        logic [6:0] bars;
+        logic [14:0] glyph;
+        logic [2:0] col;
+        logic [2:0] row;
+        begin
+            col = {1'b0,x[1:0]};
+            row = y[2:0];
+            bars = 0;
+            glyph = 0;
+            // Leave eight dots of left margin for capture and scaler crop.
+            if (!strip[14]) begin
+                // Older hosts send no per-screen samples. Keep Fxx.
+                case (x[6:2])
+                    2: glyph = 15'b111_100_111_100_100;
+                    3: bars = digit_segments(fps_display_tens);
+                    4: bars = digit_segments(fps_display_ones);
+                    default: ;
+                endcase
+            end else begin
+                case (x[6:2])
+                    2: glyph = 15'b101_111_111_101_101; // M
+                    3: glyph = 15'b111_101_111_101_101; // A
+                    4: glyph = 15'b111_010_010_010_111; // I
+                    5: glyph = 15'b101_111_111_111_101; // N
+                    7: bars = strip[13:7];
+                    8: bars = strip[6:0];
+                    10: glyph = 15'b111_010_010_010_010; // T
+                    11: glyph = 15'b111_101_101_101_111; // O
+                    12: glyph = 15'b101_101_101_101_111; // U
+                    13: glyph = 15'b111_100_100_100_111; // C
+                    14: glyph = 15'b101_101_111_101_101; // H
+                    16: bars = strip[29:23];
+                    17: bars = strip[22:16];
+                    19: if (strip[46]) bars = 7'b1111001;
+                    20: if (strip[46]) glyph = 15'b110_101_101_101_110; // D
+                    22: if (strip[46]) bars = strip[45:39];
+                    23: if (strip[46]) bars = strip[38:32];
+                    default: ;
+                endcase
+            end
+            // A 3x5 cell has no spare rows between the vertical
+            // segments. Join them, and give one a stem and a base.
+            case (bars)
+                7'b1111110: glyph = 15'b111_101_101_101_111; // 0
+                7'b0110000: glyph = 15'b010_110_010_010_111; // 1
+                7'b0110011: glyph = 15'b101_101_111_001_001; // 4
+                7'b1110000: glyph = 15'b111_001_001_001_001; // 7
+                default: ;
+            endcase
+            if (bars == 7'b0110000) bars = 0;
+            strip_pixel = fps_active && x < 96 && y < 5 && col < 3 &&
+                (glyph[14 - (row * 3 + col)] || three_by_five_segment_pixel(col,row,bars));
+        end
+    endfunction
+    assign fps_font_pixel = strip_pixel(hcount,vcount);
 
     always_comb lb_raddr = analog_read ?
         {analog_context,analog_x[7:1]} :
@@ -484,12 +539,7 @@ module nds_nitro_video_scanout #(
         .pointer_outline_pixel(analog_pointer_outline)
     );
 
-    wire analog_fps_pixel = fps_active && analog_vcount < 5 &&
-        ((analog_hcount < 3 && (analog_hcount == 0 || analog_vcount == 0 || analog_vcount == 2)) ||
-         (analog_hcount >= 4 && analog_hcount < 7 && three_by_five_segment_pixel(
-             analog_hcount-9'd4,analog_vcount[2:0],digit_segments(fps_display_tens))) ||
-         (analog_hcount >= 8 && analog_hcount < 11 && three_by_five_segment_pixel(
-             analog_hcount-9'd8,analog_vcount[2:0],digit_segments(fps_display_ones))));
+    wire analog_fps_pixel = strip_pixel({1'b0,analog_hcount},{1'b0,analog_vcount});
 
     always_ff @(posedge clk_video or posedge reset) begin
         if (reset) begin

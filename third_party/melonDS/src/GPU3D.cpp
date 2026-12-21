@@ -3540,6 +3540,8 @@ void GPU3D::ExecuteCommand() noexcept
                     }
                     else
                     {
+                        if (MatrixMode == 2 && MaterialVectorEnabled && ExecParams[0] == 0x4e485233u)
+                            ResolveMapHand(true, (s32*)ExecParams, PosMatrixStack[3]);
                         MatrixMult4x3(PosMatrix, (s32*)ExecParams);
                         if (MatrixMode == 2)
                         {

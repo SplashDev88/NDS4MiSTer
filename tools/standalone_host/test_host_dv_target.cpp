@@ -60,7 +60,7 @@ struct HostTest {
         auto wire=h.liveStatus();
         assert((wire & (CRT_TIMING|(1u<<6)))==(CRT_TIMING|(1u<<6)));
         assert(((wire>>5)&3)==(layout>=2 ? layout : 2));
-        assert((wire & ~(CRT_TIMING|(3u<<5)))==(selected & ~(CRT_TIMING|(3u<<5))));
+        assert((wire & ~(CRT_TIMING|(3u<<5)))==(selected & ~(CRT_TIMING|(3u<<5)|FPS_ENABLED)));
         assert(h.status==selected);
         h.screen_peek=true;
         assert(h.liveStatus()==(wire^(1u<<5)^ANALOG_TOUCH));

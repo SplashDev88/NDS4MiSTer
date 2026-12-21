@@ -127,6 +127,19 @@ public:
             ((centered[i] >> bit) & 1u) << (7 - i % 8);
   }
 
+  // Single-row info window, with half a character of padding on each side.
+  Row infoRow(std::string_view text) const {
+    Row result{};
+    unsigned x = 4;
+    for (unsigned char ch : text) {
+      const unsigned width = glyphWidth(ch);
+      if (x + width > result.size()) break;
+      std::copy_n(glyph(ch), width, result.begin() + x);
+      x += width;
+    }
+    return result;
+  }
+
   Row renderRow(std::size_t row, std::string_view text = {},
                 bool inverse = false, unsigned arrows = 0,
                 unsigned char leftchar = 0) const {

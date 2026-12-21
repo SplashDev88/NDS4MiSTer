@@ -80,6 +80,7 @@ void SoftRenderer::InvalidateBSpriteIdentity()
 
 void SoftRenderer::Reset()
 {
+    CachedBottomIds.fill(0);
     InvalidateExternalBMapping();
     InvalidateBSpriteIdentity();
     SetExternalFramebuffers(nullptr, nullptr);
@@ -131,6 +132,7 @@ void SoftRenderer::PreSavestate()
 
 void SoftRenderer::PostSavestate()
 {
+    CachedBottomIds.fill(0);
     InvalidateExternalBMapping();
     RetainedBRows.fill(0);
     InvalidateBSpriteIdentity();
@@ -157,6 +159,7 @@ void SoftRenderer::PostSavestate()
 
 void SoftRenderer::SetRenderSettings(RendererSettings& settings)
 {
+    CachedBottomIds.fill(0);
     RetainedBRows.fill(0);
     for (auto* renderer : {Rend2D_A.get(), Rend2D_B.get()})
     {
@@ -512,6 +515,7 @@ void SoftRenderer::DrawScanline(u32 line)
     const auto scanlineStarted = profileStarted(StageProfileEnabled);
     u32 *dstA, *dstB;
     const u32 destinationLine = line;
+    if (BottomOutput && line < 192) (*BottomOutput)[line] = 0;
     const u8 physicalBit = RetainedSlotBit << unsigned(GPU.ScreenSwap);
     u8 previousPlanes = 0;
     if (RetainedSlotBit && destinationLine < RetainedBRows.size())
@@ -974,6 +978,13 @@ void SoftRenderer::DrawScanline(u32 line)
                 ExternalLineCacheValid[1][line] = true;
                 if (spriteIdentity) spriteIdentity->Valid = true;
             }
+            // A fresh composition changes identity, even when the new
+            // pixels happen to match. A cache hit copies the exact row.
+            if (!pairedBReuse)
+                CachedBottomIds[line] = BottomOutput && NextBottomId != ~std::uint64_t(0)
+                    ? ++NextBottomId : 0;
+            if (BottomOutput && GPU.ScreenSwap && line == destinationLine)
+                (*BottomOutput)[line] = CachedBottomIds[line];
             if (BRowStamps) BRowStamps->Cached[line] = preparedStamp;
             if (physicalBit && line == destinationLine)
                 RetainedBRows[line] |= physicalBit;

@@ -25,6 +25,31 @@ class CacheTests(StreamTests):
     def data(self):
         return next(self.root.glob('*.data'))
 
+    def test_movie_delta_verified_replay_and_corruption(self):
+        def run():
+            src = Source(self.fd)
+            pieces = []
+            cached_transfer(src, select_plan(src, [self.profile]),
+                            lambda data: pieces.append(bytes(data)))
+            return self.decode(b''.join(pieces))
+
+        with mock.patch.dict(os.environ, NDS_ROM_CACHE_DIR=str(self.root),
+                             NDS_ROM_LOAD_PROGRESS='0'), \
+                mock.patch('prepare.assemble', side_effect=self.assembled) as build:
+            expected = self.decode(self.cached())
+            self.assertEqual(run(), expected)
+            self.assertEqual(run(), expected)
+            self.assertEqual(build.call_count, 1)
+            entries = sorted(self.root.glob('*.data'), key=lambda p: p.stat().st_size)
+            self.assertLess(entries[0].stat().st_size, len(self.raw))
+            with entries[0].open('r+b') as f:
+                f.seek(12)
+                f.write(b'!')
+            self.assertEqual(run(), expected)
+            self.assertEqual(build.call_count, 2)
+            self.assertEqual(run(), expected)
+            self.assertEqual(build.call_count, 2)
+
     def test_hit_matches_fresh_image_without_reading_original_payload(self):
         fresh = self.decode(self.cached())
         plan = select_plan(self.source, [self.profile])

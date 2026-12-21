@@ -31,6 +31,7 @@
 #include "touchpad_mouse.h"
 #include "direct_video.h"
 #include "../../src/common/GraphicsControl.h"
+#include "../../src/common/FrameActivity.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -285,6 +286,7 @@ class Host {
   Spi spi;
   nds_osd::Frame frame{"NDS", charfont};
   std::string kit, romdir, savedir;
+  bool flip_vertical_menu = false;
   fs::path sd_root;
   nds_storage::Preferences storage_preferences;
   std::unique_ptr<StorageJob> storage_job;
@@ -338,7 +340,7 @@ class Host {
   fs::path currentdir, rom_browser_dir, core_root = "/media/fat";
   std::string selected_core;
   bool menu = true, browser = false, core_browser = false,
-       system_menu = false, display_menu = false, dirty = true;
+       system_menu = false, display_menu = false, touch_menu = false, dirty = true;
   bool reset_confirm = false;
   bool lid_closed = false; // Session state, deliberately never saved to NDS_v1.CFG.
   bool screen_peek = false; // Temporary display override; status keeps the selection.
@@ -348,6 +350,17 @@ class Host {
   bool tiny_3d = false;
   bool render_off = false; // Diagnostic only; deliberately not persisted.
   nds4mister::GraphicsControl graphics_control{true};
+  nds4mister::fps::Counter fps;
+  nds4mister::fps::Mode fps_mode = nds4mister::fps::Off;
+  nds4mister::fps::Counter::Rates fps_rates{{-1,-1,-1}};
+  uint16_t fps_epoch = 0;
+  static uint16_t fpsDigits(int rate) {
+    // Two seven-segment digits, matching the scanout's abcdefg convention.
+    static constexpr uint16_t digits[] = {126,48,109,121,51,91,95,112,127,123};
+    if (rate < 0) return (1u << 7) | 1u;
+    if (rate > 99) rate = 99;
+    return (rate >= 10 ? digits[rate/10] << 7 : 0) | digits[rate%10];
+  }
   bool direct_video_crt = true; // Shared with startup Advanced Options; CRT-safe default.
   bool video_flags_known = false;
   unsigned pixel_grid = 0;
@@ -368,11 +381,12 @@ class Host {
                        TOUCHPAD_SENSITIVITY_CURSOR = 19,
                        PIXEL_GRID_CURSOR = 20, SAVE_STATE_CURSOR = 21,
                        LOAD_STATE_CURSOR = 22, SAVE_SD_CURSOR = 23,
-                       LAST_MAIN_CURSOR = SAVE_SD_CURSOR;
+                       TOUCH_MENU_CURSOR = 24, LAST_MAIN_CURSOR = TOUCH_MENU_CURSOR;
+  bool submenu() const { return display_menu || touch_menu; }
   enum class SDPolicy : unsigned { Off, OnOpen, Immediately };
   SDPolicy sd_policy = SDPolicy::Immediately;
   bool showStateRows() const {
-    return independent_outputs_supported && !display_menu;
+    return independent_outputs_supported && !submenu();
   }
   bool stateMenu() const {
     return showStateRows() && !game.empty() && !native_firmware;
@@ -392,10 +406,19 @@ class Host {
         0, 1, 9, 3, 4, 5, 6, 7, 8, 12, 13, 15, -1, 11, -1, -1, 2, -1, -1, 10, -1};
     // Keep the main layout fixed. Disabled state rows are drawn but skipped by navigation.
     static constexpr std::array<int, LAST_MAIN_CURSOR + 1> independent{
-        0, 1, 7, -1, -1, -1, -1, -1, -1, 12, 14, 15, -1, 8, -1, 9, 10, -1, -1, 11, -1, 3, 4, 5};
+        0, 1, 7, -1, -1, -1, -1, -1, -1, 12, 14, 15, -1, 8, -1, 9, -1, -1, -1, -1, -1, 3, 4, 5};
     static constexpr std::array<int, LAST_MAIN_CURSOR + 1> display{
         -1, -1, -1, 1, 2, 3, 4, 5, -1, -1, -1, 15, -1, -1, 7, -1, -1, 9, 10, -1, 11};
     if (item < 0 || item > LAST_MAIN_CURSOR) return -1;
+    if (touch_menu) {
+      switch (item) {
+        case TOUCH_RANGE_CURSOR: return 1;
+        case TOUCHPAD_SENSITIVITY_CURSOR: return 2;
+        case EXIT_CURSOR: return 15;
+        default: return -1;
+      }
+    }
+    if (item == TOUCH_MENU_CURSOR) return showStateRows() ? 10 : -1;
     if (item == SAVE_SD_CURSOR) return showStateRows() ? independent[item] : -1;
     if (item == SAVE_STATE_CURSOR || item == LOAD_STATE_CURSOR)
       return stateSelectable(item) ? independent[item] : -1;
@@ -424,7 +447,7 @@ class Host {
           (next == cursor ||
            (mainMenuRow(item) - mainMenuRow(next)) * direction < 0))
         next = item;
-    return next != cursor ? next : direction > 0 ? (display_menu ? 3 : 0) : EXIT_CURSOR;
+    return next != cursor ? next : direction > 0 ? (touch_menu ? TOUCH_RANGE_CURSOR : display_menu ? 3 : 0) : EXIT_CURSOR;
   }
   nds_video::Transmitter video_transmitter;
   nds_video::StablePacket video_packet;
@@ -598,6 +621,8 @@ class Host {
     const std::string video_config = std::string("NDS-DirectVideo-v1\n") +
         (direct_video_crt ? "crt\n" : "retrotink\n");
     atomicFile(fs::path(kit) / "NDS_video.cfg", video_config.data(), video_config.size());
+    const std::string fps_config = "NDS-FPS-v1\n" + std::to_string(fps_mode) + "\n";
+    atomicFile(fs::path(kit) / "NDS_fps.cfg", fps_config.data(), fps_config.size());
     const std::string grid_config = "NDS-PixelGrid-v1\n" + std::to_string(pixel_grid) + "\n";
     atomicFile(fs::path(kit) / "NDS_pixel_grid.cfg", grid_config.data(), grid_config.size());
     const std::string graphics_config = std::string("NDS-Graphics-v2\n") +
@@ -754,7 +779,7 @@ class Host {
   // its own ".." returns to the NDS menu rather than exposing Linux internals.
   void finishStorageBrowser() {
     browser = true;
-    core_browser = recent_view = storage_choices = system_menu = display_menu = false;
+    core_browser = recent_view = storage_choices = system_menu = display_menu = touch_menu = false;
     cursor = browser_first = 0;
     scroll_offset = 0;
     next_scroll = ms() + 1000;
@@ -1211,7 +1236,7 @@ class Host {
               recent_available.push_back(f[i + 1] == "1");
             }
             browser = recent_view = true;
-            storage_choices = core_browser = system_menu = display_menu = false;
+            storage_choices = core_browser = system_menu = display_menu = touch_menu = false;
             cursor = browser_first = 0;
             scroll_offset = 0;
             next_scroll = ms() + 1000;
@@ -1398,7 +1423,8 @@ class Host {
     // Ignore it on the wire while keeping saved settings intact.
     if (video_flags_known && independent_outputs_supported && (video_flags & (1u << 2)) && !crtDirectVideo())
       live &= ~CRT_TIMING;
-    return live;
+    // Reserve the six-line strip before scaling and rotation.
+    return fps_mode == nds4mister::fps::Off ? live & ~FPS_ENABLED : live | FPS_ENABLED;
   }
   void syncScreenPeek() {
     bool held = false;
@@ -1421,8 +1447,18 @@ class Host {
     status = normalizeDisplayStatus(status | REQUIRED_STATUS);
     spi.begin(Spi::IO, 0x1e);
     spi.word(liveStatus());
-    for (int i = 1; i < 8; i++)
-      spi.word(full_status[i]);
+    // Never persist sample data in the user settings. Toggle all three
+    // epoch bits together so the scanout can ignore a partial SPI write.
+    if (fps_mode != nds4mister::fps::Off) {
+      fps_epoch ^= 0x8000;
+      spi.word(fps_epoch | 0x4000 | fpsDigits(fps_rates[0]));
+      spi.word(fps_epoch | fpsDigits(fps_rates[1]));
+      spi.word(fps_epoch | (fps_mode == nds4mister::fps::Detailed ? 0x4000 : 0) |
+               fpsDigits(fps_rates[2]));
+    } else {
+      for (int i = 1; i <= 3; ++i) spi.word(full_status[i]);
+    }
+    for (int i = 4; i < 8; ++i) spi.word(full_status[i]);
     spi.end();
     if (video_flags_known && yc_target_sent != -1) {
       const int target = crtDirectVideo() ? 1 : 0;
@@ -1479,19 +1515,26 @@ class Host {
     log("reset");
   }
   void osd(bool en, bool message_window = false) {
+    if (fps.mode() != nds4mister::fps::Off) fps.set(nds4mister::fps::Off);
+    fps_rates.fill(-1);
     video_osd_visible = en;
     if (!en) osd_row_valid.fill(false); // disable also clears FPGA highres
     if (!en) {
       spi.cmd(Spi::OSD, 0x40); // Hide both outputs and reset both row-height latches.
       return;
     }
+    enableOsd(message_window);
+  }
+  void enableOsd(bool message_window) {
     // Scaled HDMI follows Video Rotation. DV1 also rotates its native digital
     // picture, but uses the VGA OSD command channel. Admit that path only on
     // the split-output core and the same DV1 flags as sys_top. Its independent
     // analog OSD is fixed upright in RTL and ignores the rotation word.
     // DVI, DV2, framebuffer and older cores retain the upright native menu.
     const unsigned rotation = (status >> 11) & 3;
-    const uint16_t hdmi_rotation = rotation == 1 ? 3 : rotation == 2 ? 1 : 0;
+    const uint16_t default_rotation = rotation == 1 ? 3 : rotation == 2 ? 1 : 0;
+    const uint16_t hdmi_rotation = flip_vertical_menu && !message_window && default_rotation
+        ? (default_rotation ^ 2u) : default_rotation;
     const bool native_dv1 = video_flags_known && independent_outputs_supported &&
         (video_flags & (1u << 10)) &&
         !(video_flags & ((1u << 7) | (1u << 12) | (1u << 13)));
@@ -1499,7 +1542,7 @@ class Host {
     for (const auto &output : {std::pair{Spi::OSD_HDMI, hdmi_rotation},
                               std::pair{Spi::OSD_ANALOG, native_rotation}}) {
       spi.begin(output.first, message_window ? 0x49 : 0x41);
-      for (int i = 0; i < 4; i++) spi.word(0);
+      for (int i=0; i<4; ++i) spi.word(0);
       spi.word(output.second);
       spi.end();
     }
@@ -1512,6 +1555,17 @@ class Host {
     spi.end();
     osd_rows[y] = bytes;
     osd_row_valid[y] = true;
+  }
+  void serviceFps(uint64_t now) {
+    using namespace nds4mister::fps;
+    if (menu || video_osd_visible || (game.empty() && !native_firmware) ||
+        fps_mode == Off || !fps.attached()) return;
+    if (fps.mode() != fps_mode) fps.set(fps_mode);
+    Counter::Rates rates{};
+    if (!fps.poll(now, rates)) return;
+    if (rates == fps_rates) return;
+    fps_rates = rates;
+    sendstatus();
   }
   void line(int y, std::string s, bool inverse = false, unsigned arrows = 0) {
     writeRow(y, frame.renderRow(y, s, inverse, arrows));
@@ -1568,7 +1622,7 @@ class Host {
       next_scroll = now + 10;
       writeRow(browser_selected_row, frame.scrollRow(browser_selected_row, browser_base,
                name, scroll_offset, entry.directory ? 176 : 232, true));
-    } else if (!system_menu && !display_menu) { // Keep the submenu Back footer visible.
+    } else if (!system_menu && !submenu()) { // Keep the submenu Back footer visible.
       if (auto footer = version_footer.advance(frame, footer_base, CORE_VERSION, now))
         writeRow(15, *footer);
     }
@@ -1637,7 +1691,6 @@ class Host {
     }
     std::array<std::string, 16> rows{};
     int selected = -1;
-    int lid_gap_row = -1;
     if (firmware_error_dialog) {
       frame.setTitle("Firmware");
       rows[1] = " " + firmware_error_title;
@@ -1681,8 +1734,8 @@ class Host {
       rows[4] = "             no";
       selected = cursor == 0 ? 3 : 4;
     } else {
-      frame.setTitle(display_menu ? "Display options" : "NDS");
-      if (!display_menu) {
+      frame.setTitle(touch_menu ? "Touch Controls" : display_menu ? "Display options" : "NDS");
+      if (!submenu()) {
         rows[0] = " " + std::string(LOAD_LABEL);
         rows[1] = " Boot DS firmware";
         if (showStateRows()) {
@@ -1713,7 +1766,9 @@ class Host {
           option.label = "Analog Timing";
           option.values = {"240p", "240p", "", ""};
         }
-        rows[mainMenuRow(optionCursor(i))] = optionLabel(i == 0 ? selectedDisplayStatus() : status, option);
+        rows[mainMenuRow(optionCursor(i))] = option.shift == 4
+            ? optionLabel(fps_mode, FPS_OPTION)
+            : optionLabel(i == 0 ? selectedDisplayStatus() : status, option);
       }
       if (mainMenuRow(AA_CURSOR) >= 0)
         rows[mainMenuRow(AA_CURSOR)] = optionLabel(anti_alias ? 1 : 0,
@@ -1732,6 +1787,8 @@ class Host {
           {0, 2, 3, "Touch Rotation", {"Normal", "90 CCW", "90 CW"}});
       if (mainMenuRow(DISPLAY_CURSOR) >= 0)
         rows[mainMenuRow(DISPLAY_CURSOR)] = " Display options            " + std::string(1, char(0x16));
+      if (mainMenuRow(TOUCH_MENU_CURSOR) >= 0)
+        rows[mainMenuRow(TOUCH_MENU_CURSOR)] = " Touch Controls             " + std::string(1, char(0x16));
       if (mainMenuRow(TOUCH_RANGE_CURSOR) >= 0)
         rows[mainMenuRow(TOUCH_RANGE_CURSOR)] = " Right Stick Range:     " +
             std::to_string(TOUCH_RANGE_PERCENT[touch_range]) + "%";
@@ -1744,31 +1801,14 @@ class Host {
         rows[mainMenuRow(RESET_CURSOR)] = " Reset";
       // Keep row 6 blank below the state controls and row 14 available for Reset.
       rows[showStateRows() ? 2 : 14] = message;
-      rows[15] = (display_menu) ? "            back" : "            exit";
+      rows[15] = submenu() ? "            back" : "            exit";
       selected = mainMenuRow(cursor);
-      if (independent_outputs_supported && !display_menu)
-        lid_gap_row = mainMenuRow(LID_CURSOR);
     }
     const unsigned arrows = browser || mapping_step >= 0 || mapping_alternate_prompt || reset_confirm || recent_clear_confirm || firmware_error_dialog ? 0
-                            : (system_menu || display_menu) ? nds_osd::arrow_left
+                            : (system_menu || submenu()) ? nds_osd::arrow_left
                                           : nds_osd::arrow_right;
-    nds_osd::Row lid_carry{};
-    for (int i = 0; i < 16; i++) {
-      auto bytes = frame.renderRow(i, rows[i], i == selected, arrows);
-      // Sensitivity's y occupies the last pixel of its row. Inset the following
-      // Lid row by one pixel, carrying descenders and selection into the
-      // existing empty row below. The vertical title stays aligned.
-      if (i == lid_gap_row) {
-        for (size_t x = nds_osd::title_width; x < bytes.size(); ++x) {
-          lid_carry[x] = bytes[x] >> 7;
-          bytes[x] <<= 1;
-        }
-      } else if (lid_gap_row >= 0 && i == lid_gap_row + 1) {
-        for (size_t x = nds_osd::title_width; x < bytes.size(); ++x)
-          bytes[x] |= lid_carry[x];
-      }
-      writeRow(i, bytes);
-    }
+    for (int i = 0; i < 16; ++i)
+      writeRow(i, frame.renderRow(i, rows[i], i == selected, arrows));
     footer_base = frame.renderRow(15, rows[15], selected == 15, arrows);
     osd(true);
     dirty = false;
@@ -1810,7 +1850,7 @@ class Host {
       slot_on_open=true;
     syncScreenPeek();
     if (core_browser) closeBrowser();
-    browser = system_menu = display_menu = reset_confirm = false;
+    browser = system_menu = display_menu = touch_menu = reset_confirm = false;
     recent_view = recent_clear_confirm = choosing_firmware = storage_devices =
         false;
     cancelMapping();
@@ -1837,7 +1877,7 @@ class Host {
       if (a == 2 || a == 3 || a == 4) {
         firmware_error_dialog = false;
         menu = true;
-        browser = system_menu = display_menu = false;
+        browser = system_menu = display_menu = touch_menu = false;
         cursor = 1;
         dirty = true;
       }
@@ -1890,6 +1930,7 @@ class Host {
         if (accepted) {
           // Reset frontend options without pulsing reset; both engines stay on.
           status = DEFAULT_STATUS;
+          fps_mode = nds4mister::fps::Off;
           full_status.fill(0);
           touch_rotation = TouchRotation::Normal;
           touch_range = 0;
@@ -1918,7 +1959,7 @@ class Host {
     if (a == 9) {
       if (recent_view) closeBrowser();
       else if (!choosing_firmware &&
-               ((browser && !core_browser) || (!system_menu && !display_menu && cursor == 0)))
+               ((browser && !core_browser) || (!system_menu && !submenu() && cursor == 0)))
         openRecents();
       dirty = true;
       return;
@@ -1937,9 +1978,9 @@ class Host {
     if (a == 3) {
       if (browser) {
         closeBrowser();
-      } else if (display_menu) {
-        display_menu = false;
-        cursor = DISPLAY_CURSOR;
+      } else if (submenu()) {
+        cursor = touch_menu ? TOUCH_MENU_CURSOR : DISPLAY_CURSOR;
+        display_menu = touch_menu = false;
       } else if (system_menu) {
         system_menu = false;
         cursor = 0;
@@ -2014,11 +2055,11 @@ class Host {
           system_menu = false;
           cursor = 0;
         }
-      } else if (display_menu && (a == 5 || (a == 2 && cursor == EXIT_CURSOR))) {
-        display_menu = false;
-        cursor = DISPLAY_CURSOR;
+      } else if (submenu() && (a == 5 || (a == 2 && cursor == EXIT_CURSOR))) {
+        cursor = touch_menu ? TOUCH_MENU_CURSOR : DISPLAY_CURSOR;
+        display_menu = touch_menu = false;
       } else if (a == 6) {
-        if (display_menu) return;
+        if (submenu()) return;
         // Main's generic core menu treats Right as page navigation even
         // when an option is selected. Values use Select or +/- instead.
         system_menu = true;
@@ -2063,6 +2104,10 @@ class Host {
             tiny_3d ? " 64x48 uses AA Off" :
             quarter_3d ? " 128x96 uses AA Off" :
             half_rows ? " Half Rows uses AA Off" : " System > Save settings";
+      } else if (a == 2 && cursor == TOUCH_MENU_CURSOR) {
+        touch_menu = true;
+        cursor = TOUCH_RANGE_CURSOR;
+        message.clear();
       } else if (a == 2 && cursor == DISPLAY_CURSOR) {
         display_menu = true;
         cursor = 3;
@@ -2088,7 +2133,10 @@ class Host {
           dirty = true;
           return;
         }
-        if (o.shift == 5) changeDigitalLayout(a == 7 ? -1 : 1);
+        if (o.shift == 4) {
+          fps_mode = nds4mister::fps::Mode(changeOption(fps_mode, FPS_OPTION, a == 7 ? -1 : 1));
+          status = (status & ~FPS_ENABLED) | (fps_mode ? FPS_ENABLED : 0);
+        } else if (o.shift == 5) changeDigitalLayout(a == 7 ? -1 : 1);
         else status = changeOption(status, o, a == 7 ? -1 : 1);
         sendstatus();
         message.clear();
@@ -2120,7 +2168,7 @@ class Host {
     }
     log("menu selection=" + std::to_string(cursor) + " browser=" +
         std::to_string(browser) + " system=" + std::to_string(system_menu) +
-        " display=" + std::to_string(display_menu) +
+        " display=" + std::to_string(display_menu) + " touch=" + std::to_string(touch_menu) +
         " status=" + std::to_string(status));
     dirty = true;
   }
@@ -2156,7 +2204,7 @@ class Host {
     firmware_error_dialog = true;
     menu = true;
     syncScreenPeek();
-    browser = system_menu = display_menu = false;
+    browser = system_menu = display_menu = touch_menu = false;
     recent_view = recent_clear_confirm = choosing_firmware = storage_devices =
         false;
     cancelMapping();
@@ -2431,7 +2479,7 @@ class Host {
     firmwareControl(2);
     waitFirmware(0x43, 0x42, 3000, "native firmware release");
     native_firmware = true;
-    menu = browser = system_menu = display_menu = false;
+    menu = browser = system_menu = display_menu = touch_menu = false;
     recent_view = recent_clear_confirm = false;
     osd(false);
     log("native DS firmware CPUs released; firmware menu progress not yet verified");
@@ -3313,6 +3361,11 @@ public:
   Host(std::string k, std::string r, fs::path sd = "/media/fat")
       : kit(k), romdir(r), savedir((sd / "saves/NDS").string()), sd_root(sd) {
     core_root = sd_root;
+    // A vertical cabinet can need the opposite OSD scan direction.
+    // Only the digital OSD command changes. Do not rotate game or touch.
+    std::ifstream menu_config(fs::path(kit) / "NDS_flip_menu.cfg");
+    std::string menu_value;
+    flip_vertical_menu = std::getline(menu_config, menu_value) && menu_value == "1";
     const char *diagnostics = std::getenv("NDS_FIRMWARE_DIAGNOSTICS");
     firmware_diagnostics = diagnostics && std::strcmp(diagnostics, "1") == 0;
     speed_hacks_available = fs::is_regular_file(fs::path(kit) / "fmv/nsmb_hooks.json");
@@ -3342,6 +3395,11 @@ public:
     std::ifstream cfg(cfgpath, std::ios::binary);
     cfg.read((char *)full_status.data(), sizeof(full_status));
     status = cleanStatus(full_status[0]);
+    if (status & FPS_ENABLED) {
+      std::ifstream file(fs::path(kit) / "NDS_fps.cfg", std::ios::binary);
+      const std::string saved((std::istreambuf_iterator<char>(file)), {});
+      fps_mode = saved == "NDS-FPS-v1\n2\n" ? nds4mister::fps::Detailed : nds4mister::fps::Simple;
+    }
     std::ifstream graphics_config(fs::path(kit) / "NDS_graphics.cfg", std::ios::binary);
     const std::string graphics_contents((std::istreambuf_iterator<char>(graphics_config)), {});
     half_rows = graphics_contents == "NDS-Graphics-v2\naa=off\nrows=half\n";
@@ -3614,7 +3672,7 @@ public:
     try { remember(path); }
     catch (const std::exception &e) { log(std::string("recent files: ") + e.what()); }
     menu = false;
-    browser = system_menu = display_menu = false;
+    browser = system_menu = display_menu = touch_menu = false;
     recent_view = recent_clear_confirm = false;
     osd(false);
     log("ROM started " + path);
@@ -3655,6 +3713,7 @@ public:
       if (dirty)
         draw();
       if (menu) animateMenu(ms());
+      else if (fps_mode != nds4mister::fps::Off) serviceFps(ms());
       if (++loops % 500 == 0 && save >= 0)
         require(fdatasync(save) == 0, "save sync");
       std::vector<pollfd> fds;

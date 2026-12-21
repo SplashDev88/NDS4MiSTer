@@ -375,7 +375,11 @@ private:
         case 0x16: matrix_op(melonDS::MatrixLoad4x4); break;
         case 0x17: matrix_op(melonDS::MatrixLoad4x3); break;
         case 0x18: matrix_op(melonDS::MatrixMult4x4); break;
-        case 0x19: matrix_op(melonDS::MatrixMult4x3); break;
+        case 0x19:
+            if (mode_ == 2 && material_vector_ && params_[0] == 0x4e485233)
+                melonDS::ResolveMapHand(true, params_.data(), position_stack_[3].data());
+            matrix_op(melonDS::MatrixMult4x3);
+            break;
         case 0x1a: {
             melonDS::s32 rows[9];
             if (mode_ == 3 && melonDS::ResolveMaterialVector(

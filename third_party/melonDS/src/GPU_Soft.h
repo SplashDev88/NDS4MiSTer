@@ -68,10 +68,17 @@ public:
             RetainedPlanes[retainedSlot][0] = top;
             RetainedPlanes[retainedSlot][1] = bottom;
         }
+        BottomOutput = nullptr;
         RetainedSlotBit = top && retainedSlot >= 0 ? u8(1u << (2 * retainedSlot)) : 0;
         ExternalFramebuffer[0] = top;
         ExternalFramebuffer[1] = bottom;
         return true;
+    }
+    // Only the producer writes these identifiers. Zero always means redraw.
+    using RowIds = std::array<std::uint64_t,192>;
+    void TrackBottomRows(RowIds* ids) {
+        BottomOutput = ids;
+        if (ids) ids->fill(0);
     }
     void DrawScanline(u32 line) override;
     void DrawSprites(u32 line) override;
@@ -150,6 +157,9 @@ private:
     u32* Framebuffer[2][2];
     u32* ExternalFramebuffer[2] {};
     u32* RetainedPlanes[2][2] {};
+    RowIds CachedBottomIds {};
+    RowIds* BottomOutput = nullptr;
+    std::uint64_t NextBottomId = 0;
     u8 RetainedSlotBit = 0;
     // Bits identify physical planes whose row still matches ExternalLineCache[1].
     std::array<u8,192> RetainedBRows {};

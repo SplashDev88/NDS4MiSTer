@@ -445,7 +445,7 @@ constexpr std::uint32_t pack_melonds_framebuffer_pixel(std::uint32_t pixel)
 // The caller owns an inactive WC bank and immutable cached source pixels.
 // Finish both screens and issue publication_barrier() before committing its
 // descriptor. Keep Device mappings on the established staged-copy path.
-template<bool PackedInput>
+template<bool PackedInput, std::size_t Pixels=PlanePixels>
 inline void pack_full_frame_screen(
     std::uint32_t* destination, const std::uint32_t* source) noexcept
 {
@@ -459,11 +459,11 @@ inline void pack_full_frame_screen(
             return vandq_u32(vsliq_n_u32(rg, vshrq_n_u32(x, 16), 12),
                              vdupq_n_u32(0x3ffffu));
         };
-        static_assert(PlanePixels % 32 == 0);
+        static_assert(Pixels % 32 == 0);
         // Prefetch every 32 bytes in the 128-byte block three iterations
         // ahead. The final three iterations have no further valid block.
-        for (std::size_t i = 0; i < PlanePixels; i += 32) {
-            if (i + 96 < PlanePixels) {
+        for (std::size_t i = 0; i < Pixels; i += 32) {
+            if (i + 96 < Pixels) {
                 __builtin_prefetch(source + i + 96, 0, 0);
                 __builtin_prefetch(source + i + 104, 0, 0);
                 __builtin_prefetch(source + i + 112, 0, 0);
@@ -490,7 +490,7 @@ inline void pack_full_frame_screen(
         const auto red_mask = vdupq_n_u32(0x0000003fu);
         const auto green_mask = vdupq_n_u32(0x00000fc0u);
         const auto blue_mask = vdupq_n_u32(0x0003f000u);
-        for (std::size_t i = 0; i < PlanePixels; i += 4) {
+        for (std::size_t i = 0; i < Pixels; i += 4) {
             const auto pixels = vld1q_u32(source + i);
             const auto red = vshrq_n_u32(pixels, 18);
             const auto green = vshrq_n_u32(pixels, 4);
@@ -502,7 +502,7 @@ inline void pack_full_frame_screen(
         }
     }
 #else
-    for (std::size_t i = 0; i < PlanePixels; ++i)
+    for (std::size_t i = 0; i < Pixels; ++i)
         destination[i] = PackedInput ?
             pack_melonds_pixel(source[i]) & 0x0003ffffu :
             pack_melonds_framebuffer_pixel(source[i]);
@@ -522,7 +522,8 @@ public:
     bool publish(
         std::uint32_t session, std::uint32_t frame,
         const std::uint32_t* top, const std::uint32_t* bottom,
-        bool packed_input = false)
+        bool packed_input = false,
+        const std::array<std::uint64_t, PlaneHeight>* bottom_ids = nullptr)
     {
         last_store_count_ = 0;
         if (!framebuffer_ || !top || !bottom) return false;
@@ -554,9 +555,26 @@ public:
         auto* shared_bank =
             framebuffer_ + bank * (FullFrameBankStride / 4);
         const std::uint32_t* screens[2] {top, bottom};
+        if (published != last_publication_ || session != last_session_ || quiesce != last_epoch_)
+            bank_rows_ = {};
+        auto& rows = bank_rows_[bank];
+        const bool track = bottom_ids && packed_input && !packed_frame_;
+        if (!track) rows.fill(0);
+        last_publication_ = 1; // Any failure forces a complete refresh.
         for (std::size_t screen = 0; screen < 2; ++screen) {
             auto* destination = shared_bank +
                 screen * (FullFrameScreenStride / 4);
+            if (screen == 1 && track) {
+                for (unsigned line=0; line<PlaneHeight; ++line) {
+                    const auto id = (*bottom_ids)[line];
+                    if (id && rows[line] == id) continue;
+                    pack_full_frame_screen<true, PlaneWidth>(
+                        destination + line*PlaneWidth, bottom + line*PlaneWidth);
+                    rows[line] = id;
+                    last_store_count_ += PlaneWidth;
+                }
+                continue;
+            }
             if (!packed_frame_) {
                 if (packed_input)
                     pack_full_frame_screen<true>(destination, screens[screen]);
@@ -617,6 +635,9 @@ public:
         store_counter(
             &header_.frame_publish_sequence,
             &header_.frame_publish_sequence_reserved, even);
+        last_publication_ = even;
+        last_session_ = session;
+        last_epoch_ = quiesce;
         next_bank_ = (next_bank_ + 1u) & 3u;
         return true;
     }
@@ -633,6 +654,8 @@ private:
     std::uint32_t next_bank_ = 1;
     std::size_t last_store_count_ = 0;
     std::unique_ptr<std::uint32_t[]> packed_frame_;
+    std::array<std::array<std::uint64_t, PlaneHeight>, FullFrameBankCount> bank_rows_ {};
+    std::uint32_t last_publication_=1, last_session_=0, last_epoch_=0;
 };
 
 class PlanePublisher {

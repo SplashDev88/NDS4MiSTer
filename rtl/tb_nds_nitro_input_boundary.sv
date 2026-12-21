@@ -87,7 +87,7 @@ module tb_nds_nitro_input_boundary;
     // Tie off later display/firmware interfaces while exercising the input
     // boundary. Wildcard ports alone stopped elaborating after those additions.
     nds_nitro_console_island dut (
-        .*,
+        .video_fps_words(48'd0),.*,
         .video_split_select(1'b0), .video_analog_screen_select(1'b0),
         .video_split_active(), .video_analog_screen_active(),
         .ioctl_addr(27'd0), .ioctl_dout(16'd0), .ioctl_wr(1'b0),

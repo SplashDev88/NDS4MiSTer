@@ -204,7 +204,7 @@ module emu
         .video_layout_select(status[6:5]),
         .video_screen_order_select(status[7]),
         .video_gap_select(video_gap_select),
-        .video_fps_select(status[4]),
+        .video_fps_select(status[4]), .video_fps_words(status[63:16]),
         .video_crt_select(status[13]),.video_crt_active,
         .video_split_select(status[14] && NDS_NATIVE_OUTPUT_ALLOWED),
         .video_analog_screen_select(status[15]), .video_split_active,

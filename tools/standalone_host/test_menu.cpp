@@ -20,7 +20,8 @@ int main() {
     }
   }
   assert(CORE_OPTIONS[4].shift == 4 &&
-         std::string(CORE_OPTIONS[4].label) == "3D FPS Counter");
+         std::string(CORE_OPTIONS[4].label) == "FPS Counter");
+  assert(optionLabel(2, FPS_OPTION) == " FPS Counter:       Detailed");
   assert(CORE_OPTIONS[1].shift == 11 &&
          std::string(CORE_OPTIONS[1].label) == "Video Rotation");
   assert(CORE_OPTIONS[5].shift == 13 &&

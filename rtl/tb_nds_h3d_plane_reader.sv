@@ -144,7 +144,7 @@ module tb_nds_h3d_plane_reader #(
         .clk_video(ddr_clk), .reset(ddr_reset),
         .external_enable, .external_quiescent(),
         .layout_select(2'd0), .screen_order_select(1'b0),
-        .gap_select(2'd1), .fps_select(1'b0),
+        .gap_select(2'd1), .fps_words(48'd0), .fps_select(1'b0),
         .touch_pressed(1'b0), .touch_x(8'd128), .touch_y(8'd96),
         .layout_active(scanout_layout_active),
         .screen_order_active(scanout_order_active),

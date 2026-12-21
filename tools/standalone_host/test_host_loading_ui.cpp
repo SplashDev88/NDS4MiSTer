@@ -80,7 +80,7 @@ struct HostTest {
 
     host.menu = true;
     host.independent_outputs_supported = true;
-    host.cursor = Host::TOUCH_RANGE_CURSOR;
+    host.cursor = Host::TOUCH_MENU_CURSOR; host.action(2);
     host.message = "old notice";
     host.action(2);
     assert(host.touch_range == 1 && host.message.empty());
@@ -89,6 +89,10 @@ struct HostTest {
     std::ifstream saved(root / "kit/NDS_stick.cfg");
     assert(std::string(std::istreambuf_iterator<char>(saved), {}) == "NDS-StickRange-v1\n125\n");
     host.draw();
+    assert(host.touch_menu && host.mainMenuRow(Host::TOUCH_RANGE_CURSOR)==1);
+    preview(host, output.string() + "-touch.ppm", 16);
+    host.action(5);host.draw();
+    assert(host.cursor==Host::TOUCH_MENU_CURSOR);
     assert(host.osd_rows[2] == host.frame.renderRow(2));
     assert(host.osd_rows[14] == host.frame.renderRow(14, " Reset", false, nds_osd::arrow_right));
     preview(host, output.string() + "-right-stick.ppm", 16);

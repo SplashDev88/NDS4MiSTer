@@ -33,24 +33,24 @@ struct HostTest {
       assert(h.osd_rows[2]==h.frame.renderRow(2,"",false,nds_osd::arrow_right));
       assert(h.osd_rows[9]==h.frame.renderRow(9," Display options            " + std::string(1,char(0x16)),false,nds_osd::arrow_right));
       assert(h.osd_rows[6]==h.frame.renderRow(6,"",false,nds_osd::arrow_right));
-      // A single empty pixel separates Sensitivity's descender from Lid. Preserve
-      // every Lid pixel and its selection bar across the OSD row boundary.
-      for (int selected : {Host::TOUCHPAD_SENSITIVITY_CURSOR, Host::LID_CURSOR}) {
-        h.cursor=selected;h.draw();
-        const auto lid=h.frame.renderRow(12," Lid: Open (Close)",selected==Host::LID_CURSOR);
-        for (size_t x=nds_osd::title_width;x<lid.size();++x) {
-          assert(!(h.osd_rows[12][x]&1));
-          const unsigned pixels=h.osd_rows[12][x] | (unsigned(h.osd_rows[13][x])<<8);
-          assert((pixels>>1)==lid[x]);
-        }
-        for (unsigned row : {12u,13u}) {
-          const auto title=h.frame.renderRow(row);
-          assert(std::equal(title.begin(),title.begin()+nds_osd::title_width,h.osd_rows[row].begin()));
-        }
+      assert(h.osd_rows[10]==h.frame.renderRow(10," Touch Controls             "+std::string(1,char(0x16)),false,nds_osd::arrow_right));
+      assert(h.mainMenuRow(Host::TOUCH_RANGE_CURSOR)<0 && h.mainMenuRow(Host::TOUCHPAD_SENSITIVITY_CURSOR)<0);
+      for(int back : {2,3,5,4}) {
+        h.cursor=Host::TOUCH_MENU_CURSOR;h.action(2);
+        assert(h.touch_menu && !h.display_menu && !h.showStateRows());
+        cycle(h,{Host::TOUCH_RANGE_CURSOR,Host::TOUCHPAD_SENSITIVITY_CURSOR,Host::EXIT_CURSOR});
+        h.action(6);h.action(9);h.draw();
+        assert(!h.system_menu && !h.browser && h.touch_menu);
+        assert(h.osd_rows[15]==h.frame.renderRow(15,"            back",false,nds_osd::arrow_left));
+        if(back==2)h.action(0);
+        h.action(back);
+        assert(!h.submenu());
+        if(back==4){assert(!h.menu);h.action(4);}
+        else assert(h.cursor==Host::TOUCH_MENU_CURSOR);
       }
       h.cursor=0;
       std::vector<int> order{0,1,Host::SAVE_SD_CURSOR,2};if(!(flags&(1<<2)))order.push_back(Host::ANALOG_CURSOR);
-      order.insert(order.end(),{Host::DISPLAY_CURSOR,Host::TOUCH_RANGE_CURSOR,Host::TOUCHPAD_SENSITIVITY_CURSOR,Host::LID_CURSOR,Host::RESET_CURSOR,Host::EXIT_CURSOR});
+      order.insert(order.end(),{Host::DISPLAY_CURSOR,Host::TOUCH_MENU_CURSOR,Host::LID_CURSOR,Host::RESET_CURSOR,Host::EXIT_CURSOR});
       cycle(h,order);
       for(int back : {2,3,5,4}) {
         // Reach the submenu only using the real public navigation path.

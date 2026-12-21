@@ -34,10 +34,23 @@ DSi-enhanced game compatibility does not add DSi mode.
 
 The current private beta uses full-rate matched drawing, including NSMB, with
 frame skipping disabled. Older half-rate/recovery comparison modes remain in
-source but are not selected by this package. The **3D FPS Counter** reports
-publication activity, including reused
-planes, rather than unique animation frames or input latency. No universal
-60 FPS or percentage speedup is claimed.
+source but are not selected by this package.
+
+**Display options → FPS Counter** defaults to Off. Simple compares each
+successfully published Main and Touch image to the previous image on that
+panel. Only RGB666 bits count. Cursor, pixel grid and OSD composition happen
+later. Detailed also counts accepted `SWAP_BUFFERS` commands, including
+submissions that produce the same picture. These are activity rates per
+second. They cannot determine the game's intended frame rate or simulation
+speed.
+
+The supervisor shares six 32-bit words between the host and renderer for
+one launch. The host samples cumulative counts using elapsed monotonic time.
+Opening the menu disables sampling. The next publication on resume or after
+a session change seeds fresh history. The display shows `--` while warming up
+and after three quiet seconds per field. Old saved On settings select
+Simple. The host retains the enable flag in saved status bit 4 and keeps
+it low on the FPGA wire. The host stores Detailed in `NDS_fps.cfg`.
 
 Disconnected host Wi-Fi retries are stopped for the current boot to avoid
 stalls. Saved network settings and active connections are preserved; normal

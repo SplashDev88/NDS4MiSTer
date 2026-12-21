@@ -34,6 +34,8 @@ class ImageCacheTests(unittest.TestCase):
         image = VirtualRom(source, profile['output_size'])
         image.add(100, b'guarded-code')
         image.add(image.size-21, b'expanded-movie')
+        if kwargs.get('stage_movie'):
+            kwargs['stage_movie'](image.size-21, b'expanded-movie')
         return image.finish()
 
     def run_cache(self, profile=None, assembler=None, emit=None, **kwargs):
@@ -71,6 +73,45 @@ class ImageCacheTests(unittest.TestCase):
             else: self.fail('invalid protocol')
         self.assertTrue(complete)
         return bytes(output)
+
+    def test_rejected_movie_does_not_publish_early_writes(self):
+        def fail(src, spec, stage_movie=None, **kwargs):
+            stage_movie(1024, b'incomplete')
+            raise ValueError('late movie guard failed')
+        with mock.patch.dict(os.environ, NDS_ROM_CACHE_DIR=str(self.root),
+                             NDS_ROM_LOAD_PROGRESS='0'), \
+                mock.patch('prepare.assemble', side_effect=fail):
+            pieces = []
+            cached_transfer(self.source, select_plan(self.source, [self.profile]),
+                            lambda data: pieces.append(bytes(data)))
+            self.assertEqual(self.decode(b''.join(pieces)), self.raw)
+            for pattern in ('*.json', '*.data', '*.tmp'):
+                self.assertFalse(list(self.root.glob(pattern)))
+
+    def test_movie_delta_verified_replay_and_corruption(self):
+        def run():
+            src = Source(self.fd)
+            pieces = []
+            cached_transfer(src, select_plan(src, [self.profile]),
+                            lambda data: pieces.append(bytes(data)))
+            return self.decode(b''.join(pieces))
+
+        with mock.patch.dict(os.environ, NDS_ROM_CACHE_DIR=str(self.root),
+                             NDS_ROM_LOAD_PROGRESS='0'), \
+                mock.patch('prepare.assemble', side_effect=self.assemble) as build:
+            expected = self.decode(self.run_cache())
+            self.assertEqual(run(), expected)
+            self.assertEqual(run(), expected)
+            self.assertEqual(build.call_count, 1)
+            entries = sorted(self.root.glob('*.data'), key=lambda p: p.stat().st_size)
+            self.assertLess(entries[0].stat().st_size, len(self.raw))
+            with entries[0].open('r+b') as f:
+                f.seek(12)
+                f.write(b'!')
+            self.assertEqual(run(), expected)
+            self.assertEqual(build.call_count, 2)
+            self.assertEqual(run(), expected)
+            self.assertEqual(build.call_count, 2)
 
     def test_lunar_cache_replays_only_verified_arm9_for_exact_source(self):
         from stream import lunar_cache_plan, transfer_lunar

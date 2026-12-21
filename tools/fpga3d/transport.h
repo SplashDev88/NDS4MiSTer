@@ -53,7 +53,7 @@ inline bool available(){
    (control[(Mailbox-0x3fc00000+24)/4]==Magic || control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || control[(Mailbox-0x3fc00000+24)/4]==HashedMagic || control[(Mailbox-0x3fc00000+24)/4]==CompactMagic) &&
    control[(Mailbox-0x3fc00000+28)/4]==session;
 }
-inline bool segmentedAvailable(){return segmentedCommandsEnabled && writeCombined && available() &&
+inline bool segmentedAvailable(bool denseMap=false){return (segmentedCommandsEnabled || denseMap) && writeCombined && available() &&
  (control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || control[(Mailbox-0x3fc00000+24)/4]==HashedMagic);}
 inline bool hashingAvailable(){return hashedTexturesEnabled && writeCombined && available() && control[(Mailbox-0x3fc00000+24)/4]==HashedMagic;}
 inline bool compactAvailable(){return compactEnabled && available() && control[(Mailbox-0x3fc00000+24)/4]==CompactMagic;}
@@ -79,9 +79,30 @@ inline void uploadTextures(volatile uint32_t* target,const std::vector<uint32_t>
  if(writeCombined){if(!data.empty())std::memcpy(const_cast<uint32_t*>(target),data.data(),data.size()*4);}
  else for(uint32_t w:data)*target++=w;
 }
-inline void copyOutput(uint32_t* destination,size_t stride,unsigned first=0,unsigned end=192){
+inline void copyOutput(uint32_t* destination,size_t stride,unsigned first=0,unsigned end=192,bool map=false){
  for(unsigned y=first;y<end;y++){
-  if(writeCombined)std::memcpy(destination+y*stride,const_cast<const uint32_t*>(publication)+y*256,1024);
+  if(writeCombined){
+#if defined(__arm__) && defined(__ARM_NEON)
+   // Qualified overworld and Spirit Tracks frames have full WC rows.
+   if(spiritShadowStrips || map){
+    // Exactly one published row. Use consecutive aligned reads from the
+    // write-combined framebuffer without prefetching beyond its end.
+    auto* src=publication+y*256;
+    auto* dst=destination+y*stride;
+    for(unsigned i=0;i<8;++i){
+     asm volatile(
+       "vldmia %[src]!, {d16-d31}\n\t"
+       "vstmia %[dst]!, {d16-d31}"
+       : [src] "+&r"(src), [dst] "+&r"(dst)
+       :
+       : "memory","d16","d17","d18","d19","d20","d21","d22","d23",
+         "d24","d25","d26","d27","d28","d29","d30","d31");
+    }
+    continue;
+   }
+#endif
+   std::memcpy(destination+y*stride,const_cast<const uint32_t*>(publication)+y*256,1024);
+  }
   else for(unsigned x=0;x<256;x++)destination[y*stride+x]=publication[y*256+x];
  }
 }
@@ -132,6 +153,8 @@ struct Frame {
  uint64_t preparedAttempts=0,preparedHits=0;
  bool residentValid=false,uploadPreparedSet=false;
  uint64_t residentPreparedGeneration=0;
+ uint64_t mapParentGeneration=0;
+ size_t mapParentWords=0;
  uint32_t residentSession=0,residentSequence=0;
  uint64_t residentBinding=0,residentWriter=0;
  uint64_t textureUploadedBytes=0,residencyFrames=0,residencyRequested=0,residencyUploaded=0;
@@ -152,6 +175,7 @@ struct Frame {
  std::chrono::steady_clock::time_point started,deadline;
  volatile uint32_t* mailbox=nullptr;
  void reset(){
+  mapParentGeneration=0;mapParentWords=0;
   // An abandoned producer must never reuse bytes still owned by the FPGA.
   if(active){poisonedSession=frameSession;++failedFrames;}
   failure=Outcome::SubmitFailed;commands.clear();packedCommands.clear();textures.clear();textureOffsets.clear();stencil=nullptr;valid=true;active=false;transportError=false;recyclePublished=false;
@@ -219,6 +243,43 @@ struct Frame {
   if(!textureOffsets.emplace(u.pixels,(Textures+uint32_t(textures.size()*4))|2u).second)
    return false;
   textures.insert(textures.end(),saved.staged.begin()+pos,saved.staged.begin()+pos+u.count/2);
+  return true;
+ }
+ // Retain map scenery across visibility changes within a single decoded
+ // texture lifetime. Never use a saved pointer after a loader revision.
+ bool reuseMapLayout(const std::vector<TextureUse>& uses,uint64_t revision,size_t budget) {
+  auto& saved=preparedTextures;
+  if(active || !revision || revision!=saved.sourceRevision || !saved.ready ||
+     !packedTexturesEnabled || !allowIndexed || !saved.sources.empty() ||
+     saved.certifiedSizes.empty() || saved.bindings.size()!=saved.certifiedSizes.size() ||
+     saved.bindings.size()>128 || uses.empty() || saved.staged.empty() ||
+     budget>TextureBytes || saved.staged.size()>budget/4 || (saved.staged.size()&15))
+   return false;
+  size_t words=saved.staged.size();
+  std::vector<std::pair<const TextureUse*,std::vector<uint32_t>>> extra;
+  // The map texture index supplies unique entries. Stage additions privately
+  // so a format or capacity miss leaves the previous generation intact.
+  for(const auto& u:uses){
+   if(saved.certified(u.pixels,u.count,revision))continue;
+   if(!u.pixels || !u.count || u.count>4096 || (u.count&63) ||
+      saved.bindings.count(u.pixels) || saved.bindings.size()+extra.size()>=128 ||
+      u.count/2>budget/4-words)return false;
+   extra.emplace_back(&u,std::vector<uint32_t>{});
+   if(!packTexture16(u.pixels,u.count,extra.back().second))return false;
+   words+=u.count/2;
+  }
+  if(!extra.empty()){
+   // No prior byte changes on an append. Preserve the exact prefix
+   // length for this submission only. A rebuild changes generation again.
+   mapParentGeneration=saved.generation;
+   mapParentWords=saved.staged.size();
+   ++saved.generation;
+   for(const auto& a:extra){
+    saved.bindings.emplace(a.first->pixels,(Textures+uint32_t(saved.staged.size()*4))|2u);
+    saved.certifiedSizes.emplace(a.first->pixels,a.first->count);
+    saved.staged.insert(saved.staged.end(),a.second.begin(),a.second.end());
+   }
+  }
   return true;
  }
  // Moving models can hide and reveal individual textures between frames.
@@ -505,7 +566,7 @@ struct Frame {
   }
   textures.swap(packed);
  }
- bool start(const std::vector<uint32_t>* compactWords=nullptr,bool fieldHash=false){
+ bool start(const std::vector<uint32_t>* compactWords=nullptr,bool fieldHash=false,bool denseMap=false){
   if(active)return compactWords?false:true;
   if(!valid || !available() || textures.size()>TextureBytes/4)return false;
   if(compactWords && (!compactAvailable() || compactWords->size()<16 ||
@@ -521,7 +582,7 @@ struct Frame {
   // bits remain fixed for the entire job, including streamed publication.
   const bool useFieldHash=fieldHash && !compact && useWC && segmentedAvailable() &&
       control[(Mailbox-0x3fc00000+24)/4]==HashedMagic;
-  segmented=!compact && !useFieldHash && segmentedAvailable();
+  segmented=!compact && !useFieldHash && segmentedAvailable(denseMap);
   hashed=useFieldHash || (!compact && !segmented && hashingAvailable());
   commandBase=compact?(writeCombined?PaddedCommands:Commands):
       (segmented || useWC)?((Textures+uint32_t(textures.size()*4)+63)&~63u):
@@ -542,6 +603,15 @@ struct Frame {
   // Only a successful submission in the same unbroken writer chain can establish residency.
   if(exactPrepared && owned && residentPreparedGeneration==preparedTextures.generation){
    textureUploadedBytes=0;
+  }else if(exactPrepared && owned && writeCombined && mapParentGeneration &&
+           residentPreparedGeneration==mapParentGeneration &&
+           preparedTextures.generation==mapParentGeneration+1 &&
+           mapParentWords && !(mapParentWords&15) && mapParentWords<textures.size()){
+   // Earlier commands may have occupied the entire extension. Replace
+   // that range before publishing the next job, preserving its prefix.
+   textureUploadedBytes=(textures.size()-mapParentWords)*sizeof(uint32_t);
+   std::memcpy(const_cast<uint32_t*>(textureTarget)+mapParentWords,
+               textures.data()+mapParentWords,textureUploadedBytes);
   }else if(textureResidencyEnabled && !exactPrepared){
    textureUploadedBytes=residentTextures.upload(textures,owned && residentPreparedGeneration==0,[&](size_t offset,const uint32_t* source,size_t count){
     if(writeCombined)std::memcpy(const_cast<uint32_t*>(textureTarget)+offset,source,count*4);
@@ -579,8 +649,8 @@ struct Frame {
  }
  // Native fixture generation keeps batch behavior; live WC rendering starts
  // only after feature/texture admission and before scanline command emission.
- void startStream(bool fieldHash=false){
-  if(writeCombined && streaming && start(nullptr,fieldHash)){
+ void startStream(bool fieldHash=false,bool denseMap=false){
+  if(writeCombined && streaming && start(nullptr,fieldHash,denseMap)){
    recyclePublished=true;
    for(const auto& c:commands)packedCommands.push_back(pack(c));
    commands.clear();
@@ -602,6 +672,41 @@ struct Frame {
   if(x>=end || depth[x]>=z)return false;
   for(unsigned i=x+1;i<end;i++)if(depth[i]>=z)return false;
   return true;
+ }
+ // A complete independent strip has already passed the capacity check.
+ // Use the same WC destinations as publish(), with one immutable prefix
+ // for the entire strip. No descriptor is visible until the final fence.
+ void publishMapRows(std::vector<PackedCommand>* rows, unsigned rowCount){
+  if(compact)return;
+  if(!active || !ownershipHealthy())return;
+  if(mailbox[4]==sequence){transportError=true;return;}
+  const auto t=std::chrono::steady_clock::now();
+  const auto target=[&](size_t index){
+   const uint32_t address=segmented?segmentedCommandAddress(commandBase,index):commandAddress(commandBase,index);
+   return commandBase==Commands?control+(address-0x3fc00000)/4:publication+(address-0x3fd00000)/4;
+  };
+  for(unsigned r=0;r<rowCount;++r){
+   auto& row=rows[r];
+   if(segmented){
+    size_t copied=0;
+    while(copied<row.size()){
+     const size_t index=published+copied;
+     const size_t remaining=row.size()-copied;
+     const size_t count=index<MaxCommands ?
+        std::min(remaining, size_t(1024)-((index+64)&1023)) : remaining;
+     std::memcpy(const_cast<uint32_t*>(target(index)),row.data()+copied,
+                 count*sizeof(PackedCommand));
+     copied+=count;
+    }
+   }else if(!row.empty()){
+    std::memcpy(const_cast<uint32_t*>(target(published)),row.data(),row.size()*sizeof(PackedCommand));
+   }
+   published+=row.size();
+   row.clear();
+  }
+  // The consumer may read only this committed immutable prefix.
+  barrier();mailbox[2]=uint32_t(published);barrier();
+  uploadUs+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-t).count();
  }
  void publish(bool mapRow=false,const uint8_t* depth=nullptr){
   if(compact)return;
@@ -629,7 +734,7 @@ struct Frame {
      ++count;
     }
     published+=count;
-   }else if(kartTextureBanks && segmented && writeCombined &&
+   }else if((kartTextureBanks || mapRow) && segmented && writeCombined &&
             published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
             commandCapacity<=segmentedCapacity(commandBase)){
     // One row can span multiple display planes. Each plane has 64 KiB
@@ -724,20 +829,20 @@ struct Frame {
   publish();
   return valid && !transportError;
  }
- bool submit(uint32_t* destination,size_t stride,unsigned end=192){
+ bool submit(uint32_t* destination,size_t stride,unsigned end=192,bool map=false){
   if(!active && (!valid || commands.empty() || !start()))return false;
   publish();
   if(!active)return false;
   // Always close and drain a started producer, including a late capacity or
   // span-admission failure. The partial output is never copied on failure.
   barrier();mailbox[2]=0x80000000u|uint32_t(published);barrier();
-  return finishSubmission(destination,stride,end);
+  return finishSubmission(destination,stride,end,map);
  }
  bool submitCompact(const std::vector<uint32_t>& words,uint32_t* destination,size_t stride){
   if(!start(&words))return false;
   return finishSubmission(destination,stride);
  }
- bool finishSubmission(uint32_t* destination,size_t stride,unsigned end=192){
+ bool finishSubmission(uint32_t* destination,size_t stride,unsigned end=192,bool map=false){
   const auto waiting=std::chrono::steady_clock::now();
   while(mailbox[4]!=sequence){
    if(!ownershipHealthy())return false;
@@ -755,7 +860,7 @@ struct Frame {
   if(transportError || mailbox[5]){++failedFrames;return false;}
   const auto rendered=std::chrono::steady_clock::now();
   for(unsigned y=0;y<prefixRows;++y)std::memcpy(destination+y*stride,prefixPixels.data()+y*256,1024);
-  copyOutput(destination,stride,prefixRows,end);
+  copyOutput(destination,stride,prefixRows,end,map);
   if(stencil && end==192){
    auto source=publication+(StencilOutput-Output)/4;
    for(unsigned i=0;i<128;i++){const uint32_t value=source[i];for(unsigned j=0;j<4;j++)stencil[4*i+j]=(value>>(8*j))&3u;}

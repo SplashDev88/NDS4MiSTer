@@ -375,6 +375,18 @@ int main(int argc, char** argv)
           "Bowser USA revision 0 row-depth rectangles");
     check(!matches_game_cartridge({GameQueryProfile::Fast, bowser, false}, BowserRectangleCartridges),
           "unidentified Bowser header");
+    const GameQueryIdentity bowserRegions[] = {
+    {{{'C','L','J','P'}}, 0, 0x5723d818u},
+    {{{'C','L','J','J'}}, 0, 0xa1b0ec93u},
+    {{{'C','L','J','K'}}, 0, 0x0e00a3a8u},
+    };
+    for (auto cart : bowserRegions) {
+        check(matches_game_cartridge({GameQueryProfile::Fast, cart, true}, BowserRectangleCartridges),
+              "Bowser retail region");
+        cart.header_crc32 ^= 1u;
+        check(!matches_game_cartridge({GameQueryProfile::Fast, cart, true}, BowserRectangleCartridges),
+              "Bowser changed regional header");
+    }
     auto otherBowser = bowser;
     otherBowser.revision = 1;
     check(!matches_game_cartridge({GameQueryProfile::Fast, otherBowser, true}, BowserRectangleCartridges),

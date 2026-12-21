@@ -5,6 +5,7 @@
 #include <cstring>
 #include "replay/MkdsBUpdateBatch.h"
 #include "../common/GraphicsControl.h"
+#include "../common/FrameActivity.h"
 #include "Args.h"
 #include "GPU.h"
 #include "GPU_Soft.h"
@@ -795,6 +796,23 @@ public:
     // Measure records after the fourth matrix reply through SWAP. The
     // count is only a scheduling hint for the next group of queries.
     bool earlyPoll() const noexcept { return shortPoll_; }
+    // Longer tails need a head start only when the two full packets
+    // have already consumed much of the visible scan. The consumer
+    // checks for a committed fence before entering its bounded scope.
+    void noteLine(unsigned line) noexcept { lastLine_ = line; }
+    // A single full packet can also precede the player query in
+    // geometry-heavy rooms. Leave its copy at ordinary priority.
+    bool onePacketTail() const noexcept {
+        return shortPoll_ && earlyPackets_==1 && lastLine_>=64u && lastLine_<192u;
+    }
+    bool twoPacketTail() const noexcept {
+        return shortPoll_ && earlyPackets_==2 &&
+            (middleTail_ || (lastLine_ >= 64u && lastLine_ < 192u));
+    }
+private:
+    unsigned lastLine_ = 0;
+    bool middleTail_ = false;
+public:
     void endEarlyPoll() noexcept { shortPoll_ = false; }
     void finishPacket(unsigned records, bool replied, bool swap) noexcept {
         shortPoll_ = false;
@@ -807,11 +825,12 @@ public:
         if (replied) {
             tailRecords_ = 0;
             countingTail_ = count_ == 4;
-        } else if (countingTail_ && tailRecords_ <= 1024) {
+        } else if (countingTail_ && tailRecords_ <= 2048) {
             tailRecords_ += records;
         }
         if (swap) {
             heavyTail_ = countingTail_ && tailRecords_ > 1024;
+            middleTail_ = heavyTail_ && tailRecords_ <= 2048;
             countingTail_ = false;
         }
     }
@@ -977,6 +996,9 @@ class FieldLists {
     std::array<unsigned,Count> prefix_events_{};
     unsigned hits_ = 0;
     bool ready_ = false;
+    bool nsmb_shapes_ = false;
+    std::array<unsigned,9> final_restore_ {};
+
 
     static bool token(unsigned cmd, unsigned arg) {
         return cmd==0x20 && (arg & 0xffffff00u)==Tag;
@@ -1042,6 +1064,70 @@ public:
             prefix_events_[i]=prefix_events(list);
         }
         return ready_=(pos==size);
+    }
+    // The query prefix tracks matrix and polygon state only. In these
+    // complete lists no command stores a matrix or observes the intermediate
+    // restores. Full replay still receives the original geometry.
+    bool indexShapes() {
+        if (count_>final_restore_.size()) return false;
+        for (unsigned i=0;i<count_;++i) {
+            unsigned events=0, restore=32;
+            bool begin=false, half=false;
+            for (const auto& record: lists_[i]) {
+                const bool packed=frame_packet::record_kind(record)==Kind::GxPacked;
+                if (!packed && frame_packet::record_kind(record)!=Kind::GxCommand) return false;
+                for (unsigned j=0;j<(packed?3u:1u);++j) {
+                    const auto tag=packed?frame_packet::packed_gx_tag(record,j):frame_packet::record_tag(record);
+                    const auto arg=packed?frame_packet::packed_gx_data(record,j):unsigned(record.data);
+                    ++events;
+                    if (half && tag!=0x23) return false;
+                    switch (tag) {
+                    case 0x14:
+                        if (arg>30) return false;
+                        restore=arg; break;
+                    case 0x40: begin=true; break;
+                    case 0x23: half=!half; break;
+                    case 0x21: case 0x22: case 0x24: case 0x25: case 0x26:
+                    case 0x27: case 0x28: case 0x41: break;
+                    default: return false;
+                    }
+                }
+            }
+            if (half || !begin) return false;
+            prefix_events_[i]=events;
+            final_restore_[i]=restore;
+        }
+        nsmb_shapes_=true;
+        return true;
+    }
+    unsigned finalRestore(unsigned i) const { return final_restore_[i]; }
+    bool loadBones(const std::string& path, unsigned player) {
+        if (player==9) {
+            count_=9; table_bytes_=47396; crc_=774906067u; max_records_=768;
+        } else if (player==5) {
+            count_=5; table_bytes_=30260; crc_=2494170892u; max_records_=768;
+        } else {
+            count_=3; table_bytes_=8716; crc_=3328130304u;
+        }
+        const int fd=::open(path.c_str(),O_RDONLY | O_SYNC | O_CLOEXEC);
+        if (fd<0) return false;
+        void* base=::mmap(nullptr,table_bytes_,PROT_READ,MAP_SHARED,fd,0x32140000);
+        ::close(fd);
+        if (base==MAP_FAILED) return false;
+        auto* ptr=static_cast<volatile const std::uint32_t*>(base);
+        nds4mister::h3d::device_barrier();
+        const auto marker=ptr[0];
+        std::vector<std::uint32_t> data;
+        if (marker==Magic) {
+            data.resize(table_bytes_/4);
+            for (unsigned i=0;i<data.size();++i) data[i]=ptr[i];
+        }
+        nds4mister::h3d::device_barrier();
+        ::munmap(base,table_bytes_);
+        if (marker!=Magic) return false;
+        if (!install(reinterpret_cast<const std::uint8_t*>(data.data()),table_bytes_)) return false;
+        std::fprintf(stderr,"FIELD_LISTS ready=%u\n",count_);
+        return indexShapes();
     }
     // All supported regions reproduce the same tables for each game.
     // Use verified cartridge padding at 288 MiB in English or 384 MiB
@@ -1141,7 +1227,7 @@ public:
                     continue;
                 }
                 if (prefix_events_[id])
-                    slices_.push_back({unsigned(work_.size()),unsigned(lists_[id].size()),prefix_events_[id]});
+                    slices_.push_back({unsigned(work_.size()),unsigned(lists_[id].size()),prefix_events_[id],nsmb_shapes_ ? id : NoModel});
                 work_.insert(work_.end(),lists_[id].begin(),lists_[id].end());
             }
         }
@@ -1663,6 +1749,10 @@ public:
     void configure_inactive_blend(bool enabled) { inactive_blend_ = enabled; }
     void configure_material_vector(bool enabled) { material_vector_ = enabled; }
     void configure_player_four(bool enabled) { player_four_ = enabled; }
+    bool configureBones(const std::string& path, unsigned player) {
+        bones_=std::make_unique<FieldLists>();
+        return bones_->loadBones(path, player);
+    }
     void configure_bg_palette(bool enabled) { bg_palette_ = enabled; }
     void configure_cabin_views(bool enabled) { cabin_views_ = enabled; }
     void configure_direct_field_cache(bool enabled) { direct_field_cache_ = enabled; }
@@ -2280,10 +2370,14 @@ private:
         const bool deferredModels = unovaModels ||
             (fpga3d::spiritShadowStrips && matched_display_test_ &&
              !arm_video_engine_b_only_ && !matched_recovery_skip_enabled_);
-        nds_->GPU.GPU3D.SetDenseModelGeometryEnabled(deferredModels);
+        // Keep NSMB fixed-W projection and immediate output. Share the
+        // exact dense geometry pipeline and adjacent attribute decoding only.
+        const bool platformModels = bg_palette_ && matched_display_test_ &&
+            !arm_video_engine_b_only_ && !matched_recovery_skip_enabled_;
+        nds_->GPU.GPU3D.SetDenseModelGeometryEnabled(deferredModels || platformModels);
         // Adjacent texture coordinates and vertices can use the
         // two-command path without changing their order or GX cycles.
-        nds_->GPU.GPU3D.GroupModelAttributes = fpga3d::unovaIndexedTextures ||
+        nds_->GPU.GPU3D.GroupModelAttributes = platformModels || fpga3d::unovaIndexedTextures ||
             (fpga3d::sequelBands && fpga3d::white2Rows);
         nds_->GPU.GPU3D.SetOccludedSpanCullingEnabled(occluded_spans_);
         nds_->GPU.GPU3D.SetLinearColorSpansEnabled(linear_color_spans_);
@@ -2554,19 +2648,31 @@ private:
         // worker-owned active head.
         auto& packet = replay_queue_[replay_write_index_];
         const auto slot_capacity_before = packet.records.capacity();
-        if (!consumer_.begin(packet_header_, packet.records)) {
+        nds4mister::replay::QueryPriorityBackend priority_backend;
+        nds4mister::replay::ScopedQueryPriority query_priority(priority_backend,false);
+        const bool eligible = material_vector_ && player_four_ && nsmb_replies_.twoPacketTail() && bg_palette_ && scoped_query_priority_ &&
+            !phantom_models_.active() && !field_lists_.active() &&
+            !gx_capture_ && texture_trace_path_.empty();
+        if (!consumer_.begin(packet_header_, packet.records,eligible ? &query_priority : nullptr)) {
+            query_priority.release();
             if (consumer_.local_faults())
                 return consumer_fault_result(
                     "frame-packet consumer rejected a packet");
             return PollResult::Empty;
         }
-        if (!shared_session_current(true))
+        const bool startedEarly=query_priority.active();
+        query_priority.checkpoint();
+        if (!shared_session_current(true)) {
+            query_priority.release();
             return fail_result(
                 FaultBadSession,
                 "H3D1 changed while acquiring a frame packet");
+        }
         // Keep diagnostics on the expanded stream. The queue can reference a
         // model only with a checked cartridge table and complete shape grammar.
         packet.field_links.clear();
+        if (bones_ && !bones_->expand(packet.records))
+            return fail_result(FaultBadEvent, "Invalid NSMB geometry reference");
         const bool use_phantom_links = phantom_models_.active() && matrix_prefix_mode_ &&
             !field_lists_.active() && !gx_capture_ && !pipeline_profile_enabled_ &&
             texture_trace_path_.empty();
@@ -2598,22 +2704,21 @@ private:
                 packet_header_.packet_sequence, packet_header_.frame,
                 static_cast<std::uint32_t>(packet.records.size()), query);
         }
-        // The immutable packet has already been copied and the replay queue
-        // capacity checked. This region only validates/applies the bounded
-        // prefix and publishes its reply; no renderer or queue waits occur.
-        // Restore normal scheduling before publishing work to the replay ring.
-        nds4mister::replay::QueryPriorityBackend priority_backend;
-        nds4mister::replay::ScopedQueryPriority query_priority(priority_backend,
-            // IV uses one validation group and IX uses two.
-            // Keep ordinary intake priority for those. Longer prefixes
-            // retain the same bounded priority and deadline checkpoints.
+        // Do not restart an expired deadline. The same budget covers
+        // acquisition, validation and reply on committed NSMB queries.
+        if (!startedEarly &&
             scoped_query_priority_ && !packet.records.empty() &&
             (useQueryPriority(bg_palette_, packet.records.size(), short_reply_limit_) ||
              (material_vector_ && player_four_ && matrix_prefix_.heavyMaterials() &&
-              nsmb_replies_.combinedQuery(packet_header_.frame, packet.records.size(), short_reply_limit_))) &&
+              nsmb_replies_.combinedQuery(packet_header_.frame, packet.records.size(), short_reply_limit_)) ||
+             (material_vector_ && player_four_ && bg_palette_ && nsmb_replies_.onePacketTail() &&
+              packet.records.size()>128u && packet.records.size()<=1024u &&
+              packet_header_.flags==frame_packet::FlagContinuation &&
+              !phantom_models_.active() && !field_lists_.active() &&
+              !gx_capture_ && texture_trace_path_.empty())) &&
             (!bg_palette_ || !nsmb_replies_.ordinaryFollowUp(packet_header_.frame)) &&
             frame_packet::record_kind(packet.records.back()) ==
-                frame_packet::RecordKind::GxReadbackFence);
+                frame_packet::RecordKind::GxReadbackFence) query_priority.start();
         packet_pending_ = true;
         auto input_started = std::chrono::steady_clock::time_point {};
         if (pipeline_profile_enabled_ || pacing_trace_enabled_)
@@ -2631,6 +2736,10 @@ private:
         bool saw_swap = false;
         // The existing list verifier requires complete BEGIN/END pairs,
         // no matrix writes and no incomplete VTX_16 parameters.
+        unsigned shape_index=0;
+        auto next_shape=bones_ && matrix_prefix_mode_ && !gx_capture_ &&
+            !pipeline_profile_enabled_ && texture_trace_path_.empty() ?
+            bones_->next_slice(0) : std::size_t(-1);
         unsigned phantom_index=0;
         auto next_phantom=use_phantom_links ? phantom_models_.start(0) : std::size_t(-1);
         unsigned slice_index=0;
@@ -2647,6 +2756,8 @@ private:
                     FaultBadFrame,
                     "record followed SWAP_BUFFERS in one frame packet");
             const auto kind = frame_packet::record_kind(record);
+            if (kind == frame_packet::RecordKind::HBlank && bg_palette_)
+                nsmb_replies_.noteLine(record.address_or_aux);
             if (kind == frame_packet::RecordKind::HBlank && (timeline_ || field_lists_.active())) {
                 timeline_input_lcd_ = static_cast<std::uint32_t>(record.data);
                 timeline_input_line_ = record.address_or_aux;
@@ -2654,6 +2765,20 @@ private:
                     trace(TimelineLane::Intake, TimelineKind::InputLcd,
                         packet_header_.packet_sequence, timeline_input_lcd_,
                         timeline_input_line_, packet_header_.frame);
+            }
+            if (index==next_shape) {
+                const auto& block=bones_->slice(shape_index);
+                next_shape=bones_->next_slice(++shape_index);
+                if (matrix_prefix_.valid() && !(matrix_prefix_.status() & 0x08000000u)) {
+                    query_priority.checkpoint();
+                    matrix_prefix_.command(0x40,0);
+                    const auto restore=bones_->finalRestore(block.model);
+                    if (restore<31) matrix_prefix_.command(0x14,restore);
+                    events_applied_+=block.events;
+                    index+=block.size-1;
+                    heartbeat();
+                    continue;
+                }
             }
             if (index==next_phantom) {
                 const auto& range=phantom_models_.range(phantom_index);
@@ -2846,6 +2971,10 @@ private:
                 packet_header_.packet_sequence, packet_header_.frame,
                 packet.records.back().address_or_aux,
                 duration | (boosted ? 0x80000000u : 0u), replyStamp);
+            if (startedEarly)
+                trace(TimelineLane::Intake,static_cast<TimelineKind>(23),
+                    packet_header_.packet_sequence,packet_header_.frame,
+                    packet.records.size(),boosted);
         } else {
             query_priority.release();
         }
@@ -3051,7 +3180,12 @@ private:
             // Respect geometry run ends, the 256-command flush and every
             // state-changing command. The header and clock range for this
             // entire run have already been checked above.
-            if ((fpga3d::sequelBands || fpga3d::unovaIndexedTextures) &&
+            // Packed runs use only 0x20..0x27. Queue whole triplets on
+            // the dense geometry path. Never cross a state change, fence
+            // or batch boundary. The ordinary replay loop handles leftovers.
+            if ((fpga3d::sequelBands || fpga3d::unovaIndexedTextures ||
+                 (bg_palette_ &&
+                  nds_->GPU.GPU3D.DenseModelGeometryEnabled())) &&
                 count - record_index >= 2 &&
                 pending_geometry_commands_ <= GeometryRunBatch - 6 &&
                 frame_packet::packed_vertex_words(record)) {
@@ -3478,6 +3612,7 @@ private:
         if (pacing_trace_enabled_ && packet_saw_swap_)
             pacing_counter(nds4mister::crash::PacingMetric::GxSwapsReplay)
                 .fetch_add(1, std::memory_order_relaxed);
+        if (packet_saw_swap_) frame_activity_.submitted();
         if (packet_saw_swap_)
             trace(TimelineLane::Replay, TimelineKind::ReplaySwap,
                 packet.header.packet_sequence, timeline_replay_lcd_,
@@ -3993,6 +4128,24 @@ private:
         return true;
     }
 
+    // During the opening the same animated BG tiles are uploaded
+    // several times. Preserve revisions and pending dirty bits on equal
+    // writes. A second mapped bank or any receiver must see the normal store.
+    template<typename T>
+    bool unchanged_opening_bg(std::uint32_t address, std::uint32_t banks,
+                              const T& value) const
+    {
+        const auto& gpu = nds_->GPU;
+        if (!bg_palette_ || arm_video_engine_b_only_ || fmv_receiver_enabled_ ||
+            banks != 8u || gpu.VRAMCNT[3] != 0x81u || gpu.CaptureEnable ||
+            (gpu.GPU2D_A.DispCnt & ~0x2000u) != 0xc8211f3du ||
+            (address & 0xffe00000u) != 0x06000000u)
+            return false;
+        const auto offset = address & 0x1ffffu;
+        return offset <= sizeof(gpu.VRAM_D) - sizeof(T) &&
+            std::memcmp(gpu.VRAM_D + offset, &value, sizeof(T)) == 0;
+    }
+
     bool apply_vram(const Event& event, bool arm7)
     {
         if (event_is_arm7(event) != arm7 || (event.metadata >> 15) ||
@@ -4038,6 +4191,11 @@ private:
                 bank_mask = nds_->GPU.VRAMMap_BOBJ[(address >> 14) & 0x07u];
             else
                 bank_mask = nds_->GPU.VRAMMap_LCDC;
+            if (bank_mask == 8u && region == 0u &&
+                (access->bytes == 2 ?
+                 unchanged_opening_bg(address, bank_mask, static_cast<melonDS::u16>(access->value)) :
+                 unchanged_opening_bg(address, bank_mask, static_cast<melonDS::u32>(access->value))))
+                return true;
             // The exact Castlevania profile repeats large unchanged BG
             // uploads. Retain normal capture synchronization and all other
             // profiles; invalidate only physical banks whose bytes changed.
@@ -4107,6 +4265,8 @@ private:
                            static_cast<melonDS::u32>(record.data >> 32)};
         switch (address & 0x00e00000u) {
         case 0x00000000u:
+            if (unchanged_opening_bg(address, gpu.VRAMMap_ABG[(address >> 14) & 0x1fu], words))
+                return true;
             pending_external_vram_mask_ |= gpu.VRAMMap_ABG[(address >> 14) & 0x1fu];
             gpu.WriteVRAM_ABG<Words>(address, words);
             break;
@@ -5266,6 +5426,13 @@ private:
                         arm_video_frames_[destination_index][1].data(),
                         opaque_3d_seed_ && !golden_sun_display_ ? destination_index : -1))
                     return fail(FaultBadFrame, "renderer rejected private output planes");
+                if (bg_palette_) {
+                    auto& ids = bottom_ids_[destination_index];
+                    ids.fill(0);
+                    if (direct_full_video_output_ && !golden_sun_display_ && !gx_capture_)
+                        if (auto* soft = dynamic_cast<melonDS::SoftRenderer*>(&nds_->GPU.GetRenderer()))
+                            soft->TrackBottomRows(&ids);
+                }
             }
         }
 
@@ -5636,6 +5803,9 @@ private:
                         return fail(
                             FaultBadFrame,
                             "full ARM framebuffer publication failed");
+                    frame_activity_.published(session_,
+                        arm_video_frames_[destination_index][0].data(),
+                        arm_video_frames_[destination_index][1].data());
                     frames_published_.fetch_add(
                         1, std::memory_order_relaxed);
                 }
@@ -6764,13 +6934,14 @@ private:
                     if (!full_frame_publisher_.publish(
                             session_, frame,
                             arm_video_frames_[index][0].data(),
-                            arm_video_frames_[index][1].data(), true)) {
+                            arm_video_frames_[index][1].data(), true,
+                            bg_palette_ ? &bottom_ids_[index] : nullptr)) {
                         publication_fail(
                             "asynchronous full-frame publication failed");
                         return;
                     }
                     trace(TimelineLane::Publication, TimelineKind::UploadEnd,
-                        producer + 2, frame);
+                        producer + 2, frame, full_frame_publisher_.last_store_count());
                     if (pipeline_profile_enabled_)
                         record_profile_sample(
                             full_frame_publications_,
@@ -6786,6 +6957,10 @@ private:
                             arm_video_screen_swap_[index],
                             arm_video_frames_[index][0].data(),
                             arm_video_frames_[index][1].data()));
+                    frame_activity_.published(session_,
+                        arm_video_frames_[index][0].data(),
+                        arm_video_frames_[index][1].data(),
+                        bg_palette_ ? &bottom_ids_[index] : nullptr);
                     published = true;
                     frames_published_.fetch_add(
                         1, std::memory_order_relaxed);
@@ -7639,6 +7814,7 @@ private:
             return consumer_fault_result(
                 "frame packet acknowledgement failed");
         packet_pending_ = false;
+        if (packet_saw_swap_) frame_activity_.submitted();
         packet_saw_swap_ = false;
         ++packets_applied_;
         return PollResult::Applied;
@@ -7835,11 +8011,13 @@ private:
     std::uint32_t timeline_replay_sequence_=0, timeline_replay_lcd_=0, timeline_replay_line_=0;
     PlanePublisher publisher_;
     nds4mister::h3d::FullFramePublisher full_frame_publisher_;
+    nds4mister::fps::Publisher frame_activity_;
     nds4mister::ArmVideoShadow arm_video_shadow_;
     std::unique_ptr<melonDS::NDS> nds_;
     PlaneBuffer native_frame_ {};
     std::unique_ptr<FullVideoBuffer[]> arm_video_frames_ {
         new FullVideoBuffer[ArmVideoBufferCount] {}};
+    std::array<melonDS::SoftRenderer::RowIds, ArmVideoBufferCount> bottom_ids_ {};
     std::array<std::chrono::steady_clock::time_point, ArmVideoBufferCount> pacing_ready_at_ {};
     std::chrono::steady_clock::time_point pacing_draw_started_ {};
     bool pacing_trace_enabled_ = false;
@@ -7942,6 +8120,7 @@ private:
     bool linear_color_spans_ = false;
     bool summon_hud_ = false;
     FieldLists field_lists_;
+    std::unique_ptr<FieldLists> bones_;
     phantom_geo::Models phantom_models_;
     bool field_vertices_ = false;
     bool linked_field_models_ = false;
@@ -14293,6 +14472,7 @@ try {
             bool retain_staged = false;
             bool material_vector = false;
             bool player_four = false;
+            unsigned player_lists = 0;
             bool bg_palette = false;
             bool two_query_groups = false;
             bool spirit_field = false;
@@ -14425,6 +14605,36 @@ try {
                 material_vector = bg_palette && nds4mister::replay::nsmb_material_vector_profile(selected);
                 player_four = bg_palette &&
                     nds4mister::replay::nsmb_player_matrices_profile(selected);
+                if (player_four) switch (selected.identity.header_crc32) {
+                    case 0x11dc786cu:
+                    case 0x507a7919u:
+                    case 0x6c18f81au:
+                    case 0x916bce8eu:
+                    case 0x9fb1278fu:
+                    case 0xa261f1adu:
+                    case 0xc6d2f258u:
+                    case 0xfd06e481u:
+                        player_lists = 9; break;
+                    case 0x094b49dau:
+                    case 0x48ed48afu:
+                    case 0x748fc9acu:
+                    case 0x87261639u:
+                    case 0x89fcff38u:
+                    case 0xbaf6c01bu:
+                    case 0xde45c3eeu:
+                    case 0xe591d537u:
+                        player_lists = 5; break;
+                    case 0x38652ab6u:
+                    case 0x45a1aac0u:
+                    case 0x79c32bc3u:
+                    case 0x8bd8a377u:
+                    case 0xb6087555u:
+                    case 0xb8d29c54u:
+                    case 0xd4bfb65bu:
+                    case 0xef6ba082u:
+                        player_lists = 3; break;
+                    default: break;
+                }
                 johto = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::JohtoCartridges);
                 platinum_field = nds4mister::replay::matches_game_cartridge(
@@ -14482,8 +14692,11 @@ try {
                     selected, nds4mister::replay::WordFieldCartridges);
                 field_packed = depth_field || nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PackedFieldCartridges);
+                // Dawn's layered scenery also benefits from the existing conservative
+                // depth test. Keep the same retail identities as lighting reuse.
                 occluded_spans = sequel_field || infinite_space || golden_sun_display || strange_journey_profile ||
-                    colored_quads || linear_color_spans;
+                    colored_quads || linear_color_spans ||
+                    nds4mister::replay::dawn_lighting_result_reuse_profile(selected);
                 pinball_2d = nds4mister::replay::matches_game_cartridge(
                     selected, nds4mister::replay::PinballTableCartridges);
                 // The HUD rewrites its background banks while the player moves.
@@ -14629,6 +14842,8 @@ try {
             candidate->configure_dawn_damage_probe(dawn_damage_probe);
             candidate->configure_material_vector(material_vector);
             candidate->configure_player_four(player_four);
+            if (player_lists && !candidate->configureBones(memory_path, player_lists))
+                throw std::runtime_error("NSMB geometry table failed verification");
             candidate->configure_bg_palette(bg_palette);
             fpga3d::ffiiiIndexedTextures = ffiii_display;
             fpga3d::fieldPackedChannels = field_packed;

@@ -19,6 +19,12 @@ class RecoveryTests(unittest.TestCase):
   with patch.object(s.os,'write',return_value=2):
    with self.assertRaisesRegex(OSError,'Incomplete'):s.create_graphics_control()
   self.assertEqual(list(s.RUNTIME.glob('nds-graphics-*')),[])
+ def test_fps_control_starts_disabled_and_private(self):
+  p=Path(s.create_control("nds-fps-", bytes(24)))
+  self.assertEqual(p.parent,s.RUNTIME)
+  self.assertEqual(p.read_bytes(),bytes(24))
+  self.assertEqual(p.stat().st_mode & 0o777,0o600)
+  p.unlink()
  def test_core_request_only_accepts_clean_exit_and_valid_sd_targets(self):
   with tempfile.TemporaryDirectory() as d, patch.object(s,'KIT',Path(d)), patch.object(s,'SD_ROOT',Path(d)):
    p=Path(d).resolve()/'Core with spaces.RBF';p.write_bytes(b'core')

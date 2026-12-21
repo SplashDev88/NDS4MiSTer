@@ -2885,7 +2885,7 @@ private:
 #if defined(__arm__) && defined(__ARM_NEON)
     template<bool Mirror> s32 DrawColumnRun(RendererPolygon*,s32,s32,s32,Interpolator<0>&,
         Interpolator<0>::SpanDepthInterpolator&,u32,s32,s32,s32);
-    template<bool BatchWDepth, bool OpaquePolygon = true, bool Approximate = false, bool Corrected = false>
+    template<bool BatchWDepth, bool OpaquePolygon = true, bool Approximate = false, bool Corrected = false, bool DirectZ = false>
     [[gnu::hot, gnu::noinline]] s32
     RenderCachedModulatePerspectiveInteriorBatch4(
         RendererPolygon* rp, s32 y, s32 firstX, s32 endX,
@@ -2979,7 +2979,7 @@ private:
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,
         u16* finalPassMinX, u16* finalPassMaxX);
-    template<bool EmitFpga, bool Grouped = false>
+    template<bool EmitFpga, bool Grouped = false, bool Dawn = false>
     void RenderPolygonScanlineImpl(
         RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
         u8* stencilBuffer, s32 clipStartX, s32 clipEndX,

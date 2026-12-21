@@ -39,7 +39,15 @@ class Source:
     def read(self, start, size):
         require(0 <= start <= self.size and 0 <= size <= self.size - start,
                 'source range outside cartridge')
-        result = bytearray()
+        # Avoid two full buffer copies for ordinary transfer chunks. CIFS
+        # short reads still continue at the first byte not yet returned.
+        if not size:
+            return b''
+        first = os.pread(self.fd, min(CHUNK, size), start)
+        require(first, 'source shortened during read')
+        if len(first) == size:
+            return first
+        result = bytearray(first)
         while len(result) < size:
             part = os.pread(self.fd, min(CHUNK, size - len(result)), start + len(result))
             require(part, 'source shortened during read')
@@ -203,9 +211,10 @@ def profile_for(source, profiles, progress=lambda n: None):
     return matches[0] if matches else None
 
 
-def movie(source, spec, work=lambda done, total: None):
+def movie(source, spec, work=lambda done, total: None, raw=None):
     """Reframe packets while preserving every original video and audio byte."""
-    raw = source.read(spec['source_offset'], spec['source_bytes'])
+    if raw is None:
+        raw = source.read(spec['source_offset'], spec['source_bytes'])
     require(digest(raw) == spec['source_sha256'], 'movie identity differs')
     rows = zlib.decompress(base64.b64decode(spec['descriptors']))
     count = spec['frames']
@@ -326,11 +335,14 @@ def read_overlay(source, header, overlay_id, ram_address, *, progress=None):
 
 
 def assemble(source, profile, root=ROOT, progress=lambda n: None,
-             work=lambda done, total: None):
+             work=lambda done, total: None, stage_movie=None, converted=None):
     require(source.sha256(progress) == profile['source_sha256'], 'cartridge revision/content differs')
     header = bytearray(source.read(0,512))
     armoff, entry, load, size = struct.unpack_from('<4I', header, 32)
-    main = code.MainCodeFile(source.read(armoff,size), load)
+    def decoded(done, total):
+        work(done, 10*total)
+    decoded.native_blz = True
+    main = code.MainCodeFile(source.read(armoff,size), load, progress=decoded)
     fat, fat_size = struct.unpack_from('<II', header, 0x48)
     backing = CompactedFiles(source, profile['compact_files'], profile['movies']) \
         if 'compact_files' in profile else source
@@ -406,9 +418,16 @@ def assemble(source, profile, root=ROOT, progress=lambda n: None,
     # Small code/overlay preparation precedes the byte-weighted movie work.
     work(1, 10)
     for spec in profile['movies']:
-        output = movie(source, spec, lambda done, total:
-            work(movie_bytes + 9*(finished_bytes + spec['source_bytes']*done//total),
-                 10*max(1, movie_bytes)))
+        output = converted.pop(spec['id'], None) if converted else None
+        if output is None:
+            output = movie(source, spec, lambda done, total:
+                work(movie_bytes + 9*(finished_bytes + spec['source_bytes']*done//total),
+                     10*max(1, movie_bytes)))
+            if stage_movie:
+                stage_movie(spec['output_offset'], output)
+        else:
+            require(len(output) == spec['output_bytes'] and digest(output) == spec['output_sha256'],
+                    'staged movie does not match the qualified stream')
         image.add(spec['output_offset'],output)
         image.add(fat+spec['id']*8,struct.pack('<II',spec['output_offset'],spec['output_offset']+len(output)))
         progress(spec['output_offset'])

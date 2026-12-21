@@ -265,15 +265,16 @@ struct HostTest {
   createNode(node,pointer());Host h(kit.string(),(sd/"games/NDS").string(),sd);h.scan(input);
   assert(h.touchpad_sensitivity==nds_touchpad::DEFAULT_SENSITIVITY && !fs::exists(config));
   const auto status=h.status;const auto full_status=h.full_status;
-  // Reach the setting on the first page in both current and legacy layouts.
+  // Reach the setting in both current and legacy layouts.
   for(int mode=0;mode<3;++mode) {
    h.independent_outputs_supported=mode==2;
    h.status=status|(mode==1?CRT_TIMING:0);h.cursor=0;
-   for(int n=0;n<20 && h.cursor!=Host::TOUCHPAD_SENSITIVITY_CURSOR;++n)h.action(1);
+   for(int n=0;n<20 && h.cursor!=Host::TOUCHPAD_SENSITIVITY_CURSOR;++n)h.action(h.cursor==Host::TOUCH_MENU_CURSOR?2:1);
    assert(h.cursor==Host::TOUCHPAD_SENSITIVITY_CURSOR && !h.system_menu && !h.display_menu);
-   h.draw();const int row=mode==2?11:10;
-   if(mode==2)assert(h.osd_rows[6]==h.frame.renderRow(6,"",false,nds_osd::arrow_right));
-   assert(h.osd_rows[row]==h.frame.renderRow(row,touchpadSensitivityLabel(100),true,nds_osd::arrow_right));
+   h.draw();const int row=mode==2?2:10;
+   if(mode==2)assert(h.touch_menu);
+   assert(h.osd_rows[row]==h.frame.renderRow(row,touchpadSensitivityLabel(100),true,mode==2?nds_osd::arrow_left:nds_osd::arrow_right));
+   if(mode==2)h.action(5);
    h.action(6);assert(h.system_menu && h.cursor==0);
    for(const auto &r:h.system_rows)assert(r.text.find("Touchpad")==std::string::npos);
    h.action(5);assert(!h.system_menu && h.cursor==0);

@@ -12,8 +12,8 @@
 
 namespace nds4mister::replay {
 
-// Private standalone experiment: only the already-acquired query packet's
-// validation/matrix-prefix/reply phase gets priority. Never wrap queue waits,
+// NSMB may start this one budget at the committed query payload copy.
+// Never wrap queue waits,
 // idle polling, renderer joins, disk I/O or complete replay in this scope.
 class QueryPriorityBackend {
 public:
@@ -62,7 +62,10 @@ class ScopedQueryPriority {
 public:
     ScopedQueryPriority(Backend& backend, bool enabled) : backend_(backend)
     {
-        if (enabled && backend_.elevate()) {
+        if (enabled) start();
+    }
+    void start() {
+        if (!active_ && backend_.elevate()) {
             active_ = true;
             deadline_ = backend_.now_us() + BudgetUs;
         }

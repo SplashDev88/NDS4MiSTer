@@ -100,19 +100,20 @@ struct HostTest {
 
     h.togglemenu(); h.touch_range = 0;
     const auto status = h.status; const auto full_status = h.full_status;
-    // The range is edited directly on both current and legacy root menus.
+    // Current cores use Touch Controls. Legacy cores keep their original layout.
     for (bool independent : {false,true}) {
       h.independent_outputs_supported = independent;
       h.cursor = 0;
-      for (int n=0; h.cursor != Host::TOUCH_RANGE_CURSOR && n<20; ++n) h.action(1);
+      for (int n=0; h.cursor != Host::TOUCH_RANGE_CURSOR && n<20; ++n) h.action(h.cursor==Host::TOUCH_MENU_CURSOR?2:1);
       assert(h.cursor == Host::TOUCH_RANGE_CURSOR);
       h.action(2); assert(h.touch_range == 1 && !h.display_menu && !h.system_menu);
       h.action(7); assert(h.touch_range == 0);
-      const int row = independent ? 10 : 2;
+      const int row = independent ? 1 : 2;
       h.draw();
       assert(h.osd_rows[row] == h.frame.renderRow(row,
-          " Right Stick Range:     100%",true,nds_osd::arrow_right));
+          " Right Stick Range:     100%",true,independent ? nds_osd::arrow_left : nds_osd::arrow_right));
       h.action(9); assert(!h.browser);
+      if(independent) h.action(5);
       h.action(6); assert(h.system_menu); // Right still opens System.
       h.action(5); assert(!h.system_menu && h.cursor == 0);
     }

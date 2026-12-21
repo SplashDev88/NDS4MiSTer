@@ -34,8 +34,8 @@ MAIN_PATHS = (
     "degauss/MiSTer_RA_Degauss",
     "ConsoleMode/MiSTer_ConsoleMode",
 )
-EXPECTED_HELPER = 'ac62ef41f5db2dec7d3b1ed132c54f0d77d29ed291d15ba11988b42547111f55'
-EXPECTED_CORE = "935bb879021b23b26f7a875292695d77d0b21713b6c63de4d9938045949dbc17"
+EXPECTED_HELPER = '70be587ef680b77c7b6c84a3e5caf8beed96b3dbea4d48083f26207b59bab722'
+EXPECTED_CORE = "1ea29c287591b36c5b24500f5e8517adc22dd2a64d4cab32b1ad47dafe0bb371"
 EXPECTED_KICKSTART = "dc09953f383ab273776a05d4ec7208bd197b77265c13c71b92f2b22e22f15919"
 EXPECTED_PACKET_MEMORY = "2f077c88c208aa9756fcf03f9c4f59be65f03f7269dd25ee7e4db1ed444a01f9"
 EXPECTED_SPEED_ENV = {
@@ -239,6 +239,9 @@ def recover(state):
         packet_memory.release(state)
         control = Path(state.get("graphics_control", ""))
         if control.parent == RUNTIME and control.name.startswith("nds-graphics-"):
+            control.unlink(missing_ok=True)
+        control = Path(state.get("fps_control", ""))
+        if control.parent == RUNTIME and control.name.startswith("nds-fps-"):
             control.unlink(missing_ok=True)
         restore_bootstrap(KIT, SD_ROOT)
         started_main = not mains()
@@ -510,10 +513,14 @@ def stop_previous_renderer():
 
 
 def create_graphics_control():
-    fd, name = tempfile.mkstemp(prefix="nds-graphics-", dir=RUNTIME)
+    return create_control("nds-graphics-", struct.pack("<I", 0x41410000))
+
+
+def create_control(prefix, initial):
+    fd, name = tempfile.mkstemp(prefix=prefix, dir=RUNTIME)
     try:
-        if os.write(fd, struct.pack("<I", 0x41410000)) != 4:
-            raise OSError("Incomplete graphics control word")
+        if os.write(fd, initial) != len(initial):
+            raise OSError("Incomplete shared control file")
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise
@@ -647,6 +654,9 @@ def main():
         control_name = create_graphics_control()
         state["graphics_control"] = control_name
         env["NDS4MISTER_GRAPHICS_CONTROL"] = control_name
+        # Six uint32_t words in fps::Shared, private to this launch.
+        state["fps_control"] = create_control("nds-fps-", bytes(24))
+        env["NDS4MISTER_FPS_CONTROL"] = state["fps_control"]
         write()
         stage("start verified helper")
         packet_memory.acquire(KIT, state, write, env["NDS4MISTER_PACKET_NC"] == "1")
@@ -721,6 +731,7 @@ def main():
                 pass
         host_env = os.environ.copy()
         host_env["NDS4MISTER_GRAPHICS_CONTROL"] = control_name
+        host_env["NDS4MISTER_FPS_CONTROL"] = state["fps_control"]
         host_env.pop("NDS_VIDEO_I2C_BUS", None)
         if len(i2c_buses) == 1:
             host_env["NDS_VIDEO_I2C_BUS"] = next(iter(i2c_buses))
@@ -772,6 +783,8 @@ def main():
         g.wait(timeout=90)
         if state.get("graphics_control"):
             Path(state["graphics_control"]).unlink(missing_ok=True)
+        if state.get("fps_control"):
+            Path(state["fps_control"]).unlink(missing_ok=True)
         if (RUNTIME / "recovery-failed.txt").exists():
             raise RuntimeError((RUNTIME / "recovery-failed.txt").read_text())
 

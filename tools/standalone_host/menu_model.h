@@ -17,6 +17,10 @@ inline uint16_t changeOption(uint16_t status, const CoreOption &o,
   unsigned value = (optionValue(status, o) + o.count + direction) % o.count;
   return (status & ~(((1u << o.width) - 1) << o.shift)) | (value << o.shift);
 }
+// The legacy bit records whether the standalone counter is enabled.
+// Detailed is a host setting and must never overlap the layout bits.
+inline constexpr uint16_t FPS_ENABLED = 1u << 4;
+inline constexpr CoreOption FPS_OPTION{0, 2, 3, "FPS Counter", {"Off", "Simple", "Detailed"}};
 // Bit10 is retained on the wire for older cores/configs; both engines are mandatory.
 inline constexpr uint16_t REQUIRED_STATUS = 1u << 10;
 inline constexpr uint16_t CRT_TIMING = 1u << 13;

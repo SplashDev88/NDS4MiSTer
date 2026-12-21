@@ -800,13 +800,13 @@ class CatalogTests(GuestPatchTests):
         self.assertEqual(got, self.raw)
         self.assertEqual(report['state'], 'skipped')
 
-    def test_catalog_accepts_80_unique_identities_but_rejects_81(self):
+    def test_catalog_accepts_96_unique_identities_but_rejects_97(self):
         entries = [self.catalog()['entries'][1]]
-        for n in range(1, 81):
+        for n in range(1, 97):
             entry = copy.deepcopy(entries[0])
             entry['manifest']['header_sha1'] = f'{n:040x}'
             entries.append(entry)
-        for count in (64, 65, 71, 80):
+        for count in (64, 65, 71, 80, 81, 86, 96):
             with self.subTest(count=count):
                 db = dict(catalog_version=1, entries=entries[:count])
                 self.assertEqual(self.result(self.environment(db, '@catalog'))[0], self.expected())

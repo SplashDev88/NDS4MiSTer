@@ -176,7 +176,7 @@ static void preview(const char *path) {
   const std::array<std::string, 16> rows{
       " Load *.NDS", " Boot DS firmware", "",
       " Video Layout:    Left/Right", " Screen Order:    Main First",
-      " Screen Gap:        8 Pixels", " 3D FPS Counter:          On",
+      " Screen Gap:        8 Pixels", " FPS Counter:         Simple",
       " Video Rotation:         Off", "", " Reset",
       "", "", "", "", "", "            exit"};
   std::ofstream output(path, std::ios::binary);
@@ -261,7 +261,7 @@ int main(int argc, char **argv) {
       "NDS", "System", "Select", "Load NDS", "", "   N D S   ",
       std::string(1000, 'W'), std::string(1000, ' ')};
   const std::array<std::string, 9> texts{
-      "", " Load NDS", " 3D FPS Counter            On",
+      "", " Load NDS", " FPS Counter         Detailed",
       " Video Rotation:         Off", std::string(28, 'A'),
       std::string(29, 'B'), std::string(30, 'C'), std::string(1000, 'D'),
       "Plain\vStipple\vPlain\fReverse\f"};

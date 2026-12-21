@@ -39,6 +39,19 @@ inline void load_payload_records(
     // pointer/branch update instead of the compiler's update per record.
     auto remaining = static_cast<std::uint32_t>(count);
     __asm__ __volatile__(
+        // Load one cache line pair before beginning the destination
+        // stores. Issue only committed records, with no speculative tail.
+        "cmp %[remaining], #4\n\t"
+        "blo 5f\n"
+        "4:\n\t"
+        "vld1.64 {d16-d19}, [%[source]]!\n\t"
+        "vld1.64 {d20-d23}, [%[source]]!\n\t"
+        "vst1.64 {d16-d19}, [%[target]]!\n\t"
+        "vst1.64 {d20-d23}, [%[target]]!\n\t"
+        "subs %[remaining], %[remaining], #4\n\t"
+        "cmp %[remaining], #4\n\t"
+        "bhs 4b\n"
+        "5:\n\t"
         "cmp %[remaining], #2\n\t"
         "blo 2f\n"
         "1:\n\t"
@@ -56,7 +69,7 @@ inline void load_payload_records(
         : [source] "+r"(source), [target] "+r"(target),
           [remaining] "+r"(remaining)
         :
-        : "cc", "d16", "d17", "d18", "d19", "memory");
+        : "cc", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "memory");
 #else
     for (std::size_t index = 0; index < count; ++index) {
         const auto address = source + index * RecordBytes;
@@ -182,15 +195,15 @@ bool Consumer::begin(PacketHeader& output)
 }
 
 bool Consumer::begin(
-    PacketHeader& output, std::vector<Record>& output_records)
+    PacketHeader& output, std::vector<Record>& output_records, nds4mister::replay::ScopedQueryPriority<>* early)
 {
     if (&output_records == &records_) return false;
-    return begin_into(output, output_records, true);
+    return begin_into(output, output_records, true,early);
 }
 
 bool Consumer::begin_into(
     PacketHeader& output, std::vector<Record>& output_records,
-    bool external_records)
+    bool external_records, nds4mister::replay::ScopedQueryPriority<>* early)
 {
     output_records.clear();
     acquisition_started_ = {};
@@ -227,6 +240,12 @@ bool Consumer::begin_into(
 
     output_records.resize(first.record_count);
     const auto* payload = slot_bytes + HeaderBytes;
+    // A hint only. Validate the copied payload and both headers as usual.
+    if (early && !require_diagnostic_ && first.flags==FlagContinuation &&
+        first.record_count>128 && first.record_count<=1024 &&
+        load_word(payload+(first.record_count-1)*RecordBytes)==
+            static_cast<std::uint32_t>(RecordKind::GxReadbackFence))
+        early->start();
     load_payload_records(
         payload, output_records.data(), output_records.size());
     device_barrier();

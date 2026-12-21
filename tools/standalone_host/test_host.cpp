@@ -473,7 +473,7 @@ R"({
       assert(h.spi.history.size() == 1);
       const auto &t = h.spi.history.front();
       assert(t.select == Spi::IO && t.command == 0x1e && t.words.size() == 8);
-      assert(t.words[0] == h.status && !(t.words[0] & 1) && t.words[4] == 0xbeef);
+      assert(t.words[0] == (h.status & ~FPS_ENABLED) && !(t.words[0] & 1) && t.words[4] == 0xbeef);
       h.key(p, BTN_THUMBL, true); // Repeated key-down does not repeat the action.
       h.key(p, BTN_THUMBR, true); // An alternate held source is still one action.
       h.key(p, BTN_TR, true);
@@ -754,7 +754,7 @@ R"({
     host.action(2);
     assert(!host.menu);
     host.togglemenu();
-    // Native counter option and rotation: no Engine B cursor or reset writes.
+    // Standalone counter option and rotation: no Engine B cursor or reset writes.
     host.cursor = 7;
     host.action(2);
     assert(host.status == (16 | REQUIRED_STATUS));
@@ -799,6 +799,7 @@ R"({
     // config before consent. Yes restores options but keeps both engines on.
     const auto before_reset = host.full_status;
     const auto before_status = host.status;
+    const auto before_fps = host.fps_mode;
     host.system_menu = true;
     host.cursor = 2;
     host.spi.history.clear();
@@ -834,6 +835,8 @@ R"({
     }
     host.full_status = before_reset;
     host.status = before_status;
+    assert(host.fps_mode == nds4mister::fps::Off);
+    host.fps_mode = before_fps;
     host.saveSettings();
     // Folder sorting, size limits, root confinement and missing-root recovery.
     host.browse(root / "roms");
@@ -891,7 +894,10 @@ R"({
     host.key(p, BTN_TR, false);
     host.cursor = 7;
     host.key(p, BTN_EAST, true);
-    assert(!(host.status & 16));
+    assert(host.fps_mode == nds4mister::fps::Detailed);
+    host.key(p, BTN_EAST, false);
+    host.key(p, BTN_EAST, true);
+    assert(!(host.status & FPS_ENABLED) && host.fps_mode == nds4mister::fps::Off);
     host.key(p, BTN_EAST, false);
     // Moving analog under menu must be resent on close.
     p.touch_analog_valid = true;

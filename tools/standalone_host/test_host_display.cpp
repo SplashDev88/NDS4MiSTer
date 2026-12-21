@@ -83,6 +83,17 @@ struct HostTest {
       host.action(2); osdRotation(host, 0);
       host.status |= 3u << 11; osdRotation(host, 0);
     }
+    {
+      std::ofstream(root / "kit/NDS_flip_menu.cfg") << "1\n";
+      Host flip((root / "kit").string(), (root / "sd/games/NDS").string(), root / "sd");
+      for (unsigned r=0; r<4; ++r) {
+        const auto before=flip.status=REQUIRED_STATUS | (r<<11);
+        osdRotation(flip,r==1 ? 1 : r==2 ? 3 : 0);
+        osdRotation(flip,r==1 ? 3 : r==2 ? 1 : 0,true);
+        assert(flip.status==before);
+      }
+      fs::remove(root / "kit/NDS_flip_menu.cfg");
+    }
     // Touch Rotation corrects sideways games and must not turn the menu.
     host.status = REQUIRED_STATUS;
     host.cursor = Host::TOUCH_ROTATION_CURSOR; host.action(2);

@@ -60,8 +60,24 @@ class LoadingProgressTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {'NDS_ROM_LOAD_PROGRESS': '1'}):
             stripped, values = without_progress(fixture.wire())
             self.assertEqual(fixture.decode(stripped), expected)
-            self.assertIn(4500, values)
+            self.assertIn(6200, values)  # Full compact-source pass on a miss.
             self.assertEqual(values[-1], 9900)
+
+    def test_cached_compact_image_uses_the_remaining_progress_range(self):
+        from stream_load import select_plan, transfer
+        fixture = self.fixture(test_stream_load.StreamTests)
+        expected = b''.join(fixture.assembled(fixture.source, fixture.profile).blocks())
+        pieces = []
+        with mock.patch.dict(os.environ, {'NDS_ROM_LOAD_PROGRESS':'1'}):
+            work = LoadProgress(pieces.append)
+            work.update(0, 1200)
+            transfer(fixture.source, select_plan(fixture.source, [fixture.profile]),
+                     lambda data: pieces.append(bytes(data)), assembler=fixture.assembled,
+                     work=work, cached_edits=True)
+        stripped, values = without_progress(b''.join(pieces))
+        self.assertEqual(fixture.decode(stripped), expected)
+        self.assertEqual(values[:3], [0, 1200, 9000])
+        self.assertEqual(values[-1], 9900)
 
     def test_old_hosts_receive_no_new_records(self):
         out = []

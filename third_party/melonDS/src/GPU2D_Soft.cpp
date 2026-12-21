@@ -787,7 +787,11 @@ bool SoftRenderer2D::DrawTiledBackgroundRows(u32 line)
     const auto& e = GPU2D;
     const auto* bg = e.BGCnt;
     const bool objects = (e.LayerEnable & 16) && NumSprites;
-    if (line >= 192 || (e.DispCnt & 0x4000E00Fu) != 0x4000000Du ||
+    // A single window that only masks BG0 does not affect the cached
+    // BG1-3 layers. DrawBG_3D still applies the live window on every pixel.
+    const bool overlayWindow = e.DispCnt == 0xc8213f3du &&
+        e.WinCnt[0] == 0x3e && e.WinCnt[2] == 0x3f;
+    if (line >= 192 || (!overlayWindow && (e.DispCnt & 0x4000E00Fu) != 0x4000000Du) ||
         (e.LayerEnable & 15) != 15 || (bg[0] & 3) ||
         (bg[1] & 0xc3) != 0x83 || (bg[2] & 0xc3) != 1 || (bg[3] & 0xc3) != 2 ||
         e.BGRotA[0] != 256 || e.BGRotA[1] != 256 || e.BGRotC[0] || e.BGRotC[1] ||
@@ -1372,12 +1376,39 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
             ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
     }
     else if (GPU2D.Vector3DLayerEnabled() && GPU.GPU3D.FixedWProjectionEnabled() &&
-             GPU2D.DispCnt == 0xc821113du && GPU2D.BlendCnt == 0x3e41u &&
+             (GPU2D.DispCnt == 0xc821113du ||
+              (TiledRows && (GPU2D.DispCnt & ~0x2000u) == 0xc8211f3du)) &&
+             GPU2D.BlendCnt == 0x3e41u &&
              !GPU.CaptureEnable && !GPU2D.Num)
     {
-        // NSMB map: only BG0 is a first target. Fully opaque 3D returns
+        // NSMB map and opening: only BG0 is a first target. Fully opaque 3D returns
         // its top word unchanged even for forced ColorBlend5. Ordinary
         // non-BG0 pixels pass through. Preserve the full path otherwise.
+#if defined(__ARM_NEON)
+        // In the opening most spans contain opaque 3D and ordinary
+        // backgrounds. Only inspect the second layer on mixed spans.
+        if (GPU2D.DispCnt != 0xc821113du)
+        {
+            for (int x = 0; x < 256; x += 8)
+            {
+                const auto a = vld1q_u32(BGOBJLine + x);
+                const auto b = vld1q_u32(BGOBJLine + x + 4);
+                const auto high = vcombine_u16(vshrn_n_u32(a, 16), vshrn_n_u32(b, 16));
+                const auto flags = vshrn_n_u16(high, 8);
+                const auto special = vbic_u8(vand_u8(flags, vdup_n_u8(0xc1)),
+                                              vceq_u8(flags, vdup_n_u8(0x5f)));
+                if (!vget_lane_u64(vreinterpret_u64_u8(special), 0))
+                {
+                    vst1q_u32(dst + x, a);
+                    vst1q_u32(dst + x + 4, b);
+                    continue;
+                }
+                for (int i = x; i < x + 8; ++i)
+                    dst[i] = ColorComposite(i, BGOBJLine[i], BGOBJLine[256+i]);
+            }
+        }
+        else
+#endif
         for (int i = 0; i < 256; ++i)
         {
             const u32 top = BGOBJLine[i];
