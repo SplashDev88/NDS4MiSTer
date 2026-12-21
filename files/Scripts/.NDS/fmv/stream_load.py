@@ -5,6 +5,7 @@ Only the parent can write its reserved cartridge aperture. Every original byte
 is hashed on a fresh preparation; an optional observer stores verified writes.
 """
 import hashlib
+import os
 import struct
 import sys
 from prepare import CHUNK, CompactedFiles, VirtualRom, assemble, require
@@ -38,7 +39,7 @@ def select_plan(source, profiles):
     return matches[0] if len(matches) == 1 else None
 
 
-def transfer_image(source, profile, emit, assembler, observe, prepared, recovery, work):
+def transfer_image(source, profile, emit, assembler, observe, prepared, recovery, work, transfer_end=9700):
     """Cache other qualified images, including cartridges expanded by movies.
 
     Fresh failures retain the original cartridge and its original size. After
@@ -88,7 +89,7 @@ def transfer_image(source, profile, emit, assembler, observe, prepared, recovery
                 observe(at, block)
         at += len(block)
         emit(struct.pack('<Qii', size if recovery else at*size//limit, 0, 7))
-        work.update(6000, 9700, at, limit)
+        work.update(6000, transfer_end if qualified else 9700, at, limit)
     require(at == limit, 'incomplete prepared image')
     source.unchanged()
     if not recovery:
@@ -102,11 +103,11 @@ def transfer_image(source, profile, emit, assembler, observe, prepared, recovery
 
 
 def transfer(source, plan, emit, assembler=assemble, observe=lambda at, data: None,
-             prepared=lambda: None, recovery=False, work=None):
+             prepared=lambda: None, recovery=False, work=None, transfer_end=9700, cached_edits=False, source_block=None):
     work = work or LoadProgress(emit)
     profile, backing = plan
     if backing is None:
-        return transfer_image(source, profile, emit, assembler, observe, prepared, recovery, work)
+        return transfer_image(source, profile, emit, assembler, observe, prepared, recovery, work, transfer_end)
     limit = min(source.size, (464 if source.size > 256*1024*1024 else 252)*1024*1024)
     spans = sorted((origin, origin+b-a, a) for a, b, origin in backing.spans
                    if isinstance(origin, int))
@@ -128,24 +129,50 @@ def transfer(source, plan, emit, assembler=assemble, observe=lambda at, data: No
     h = hashlib.sha256()
     index = 0
     native_padding = True
-    for at in range(0, source.size, CHUNK):
-        block = source.read(at, min(CHUNK, source.size-at))
-        end = at+len(block)
-        h.update(block)
-        if end > limit:
-            tail = block[max(0, limit-at):]
-            native_padding = native_padding and tail == b'\xff'*len(tail)
-        while index < len(spans) and spans[index][1] <= at:
-            index += 1
-        i = index
-        while i < len(spans) and spans[i][0] < end:
-            begin, stop, dest = spans[i]
-            lo, hi = max(begin, at), min(stop, end)
-            if lo < hi:
-                record(dest+lo-begin, memoryview(block)[lo-at:hi-at])
-            i += 1
-        emit(struct.pack('<Qii', source.size if recovery else end, 0, 7))
-        work.update(0, 4500, end, source.size)
+    # The compact FAT path can hash and prefetch consecutive source blocks
+    # while the parent copies the preceding relocated spans into cartridge RAM.
+    # One producer owns the hash. Joining it before comparing the digest keeps
+    # premature EOF and interrupted transfers from publishing a cache entry.
+    from contextlib import closing
+    from stream import field_window
+    # Read ahead independently of digest computation. Both queues hold
+    # references to immutable chunks and are drained before patch admission.
+    from prepared_cache import _read_ahead
+    try:
+        os.posix_fadvise(source.fd, 0, source.size, os.POSIX_FADV_SEQUENTIAL)
+    except (AttributeError, OSError):
+        pass
+    def reads():
+        for at in range(0, source.size, CHUNK):
+            yield at, source.read(at, min(CHUNK, source.size-at))
+    def verified_blocks():
+        with closing(field_window(reads())) as blocks:
+            for at, block in blocks:
+                h.update(block)
+                yield at, block
+    first, last = (1200, 9000) if cached_edits else (0, 6200)
+    if source_block:
+        last = 8100
+    patch_start = 9000 if cached_edits else 8500
+    with closing(_read_ahead(verified_blocks())) as records:
+        for at, block in records:
+            end = at+len(block)
+            if source_block:
+                source_block(at, block)
+            if end > limit:
+                tail = block[max(0, limit-at):]
+                native_padding = native_padding and tail == b'\xff'*len(tail)
+            while index < len(spans) and spans[index][1] <= at:
+                index += 1
+            i = index
+            while i < len(spans) and spans[i][0] < end:
+                begin, stop, dest = spans[i]
+                lo, hi = max(begin, at), min(stop, end)
+                if lo < hi:
+                    record(dest+lo-begin, memoryview(block)[lo-at:hi-at])
+                i += 1
+            emit(struct.pack('<Qii', source.size if recovery else end, 0, 7))
+            work.update(first, last, end, source.size)
     source.unchanged()
     source._sha256 = h.hexdigest()
     if not recovery:
@@ -154,7 +181,7 @@ def transfer(source, plan, emit, assembler=assemble, observe=lambda at, data: No
         require(source._sha256 == profile['source_sha256'], 'cartridge revision/content differs')
         image = assembler(source, profile,
                           progress=lambda n: emit(struct.pack('<Qii', source.size, 0, 7)),
-                          work=lambda n, total: work.update(4500, 8500, n, total))
+                          work=lambda n, total: work.update(last, patch_start, n, total))
         require(image.size == source.size and image.source.spans == backing.spans,
                 'relocation plan changed during preparation')
     except (ValueError, KeyError, IndexError, struct.error, OSError) as error:
@@ -164,10 +191,10 @@ def transfer(source, plan, emit, assembler=assemble, observe=lambda at, data: No
         require(native_padding, 'native fallback data exceeds cartridge memory')
         for at in range(0, limit, CHUNK):
             record(at, source.read(at, min(CHUNK, limit-at)))
-            work.update(4500, 9700, min(at+CHUNK, limit), limit)
+            work.update(last, 9700, min(at+CHUNK, limit), limit)
         print('FMV_AUTO_FALLBACK '+str(error), file=sys.stderr, flush=True)
     else:
-        work.update(4500, 8500)
+        work.update(last, patch_start)
         patches = [(a, origin) for a, b, origin in backing.spans if isinstance(origin, bytes)]
         patches.extend(image.patches)
         total_bytes = sum(len(data) for at, data in patches)
@@ -175,7 +202,7 @@ def transfer(source, plan, emit, assembler=assemble, observe=lambda at, data: No
         for at, data in patches:
             record(at, data)
             done_bytes += len(data)
-            work.update(8500, 9700, done_bytes, max(1, total_bytes))
+            work.update(patch_start, transfer_end, done_bytes, max(1, total_bytes))
         source.unchanged()
         prepared()
         print('FMV_AUTO_APPLIED '+profile['key']+' streamed verification; save identity retained',

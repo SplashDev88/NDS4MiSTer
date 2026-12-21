@@ -56,7 +56,7 @@ def _detectAppendedData(data: bytes) -> int | None:
     return None
 
 
-def decompress(data: bytes, *, progress=None) -> bytes:
+def decompress(data: bytes, *, progress=None, native_blz=False) -> bytes:
     """
     Decompress data that was compressed using code compression. This is
     the inverse of compress().
@@ -101,6 +101,25 @@ def decompress(data: bytes, *, progress=None) -> bytes:
             raise ValueError("Header padding isn't entirely 0xFF")
 
 
+    # Reuse the bounded host decoder only on explicitly qualified images.
+    # The suffix is not part of the compressed input. Retain the portable
+    # path for desktop tools, older hosts and unrepresentable streams.
+    if ((native_blz or getattr(progress, 'native_blz', False))
+            and 32768 <= len(data) < 2**21 and len(data)+extraSize <= 2**21):
+        import subprocess
+        from pathlib import Path
+        host = Path(__file__).resolve().parents[2] / 'nds_standalone_host'
+        try:
+            result = subprocess.run([str(host), '--expand-kart-arm9'], input=data,
+                                    stdout=subprocess.PIPE, check=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        else:
+            if len(result.stdout) == len(data)+extraSize:
+                if progress:
+                    progress(1, 1)
+                return result.stdout + appendedData
+
     # Format description:
     #
     # Code LZ compression is basically just LZ-0x10 compression.
@@ -141,6 +160,53 @@ def decompress(data: bytes, *, progress=None) -> bytes:
     # we'll be putting the decompressed data.
     compData = data[passthroughLen : passthroughLen + compressedLen - headerLen]
     decompData = bytearray(len(data) + extraSize - passthroughLen)
+
+    # NDS4MiSTer. The NSMB loader requests sequential bulk copies for
+    # verified overlays and ARM9. Preserve the standard decoder elsewhere.
+    if getattr(progress, 'sequential_blz', False):
+        stream = compData[::-1]
+        end = len(decompData)
+        dst = bytearray()
+        at = 0
+        report = 8192
+        while len(dst) < end:
+            flags = stream[at]
+            at += 1
+            if not flags and end - len(dst) >= 8:
+                if at + 8 > len(stream):
+                    raise RuntimeError('short literal group')
+                dst.extend(stream[at:at + 8])
+                at += 8
+            else:
+                for mask in (128,64,32,16,8,4,2,1):
+                    count = len(dst)
+                    if count == end:
+                        break
+                    if not flags & mask:
+                        dst.append(stream[at])
+                        at += 1
+                        continue
+                    token = (stream[at] << 8) | stream[at + 1]
+                    at += 2
+                    length = (token >> 12) + 3
+                    disp = (token & 4095) + 3
+                    if disp > count:
+                        if count < 2:
+                            raise RuntimeError('invalid BLZ reference')
+                        disp = 2
+                    if count + length > end:
+                        raise RuntimeError('BLZ reference beyond end')
+                    pos = count - disp
+                    if length <= disp:
+                        dst.extend(dst[pos:pos + length])
+                    else:
+                        dst.extend((dst[pos:] * ((length+disp-1)//disp))[:length])
+            if len(dst) >= report:
+                progress(len(dst),end)
+                report += 8192
+        if end:
+            progress(end,end)
+        return passthroughData + dst[::-1] + appendedData
 
     # Main decompression loop
     currentOutSize = 0

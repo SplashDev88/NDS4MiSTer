@@ -305,6 +305,8 @@ def replay(source, entry, emit, image_size=None, work=None, contiguous=False, ah
 
 
 def cached_transfer(source, plan, emit, root=None, loader=None, assembler=None, work=None):
+    if root is None and loader is None and assembler is None:
+        return movie_transfer(source, plan, emit, work or LoadProgress(emit))
     work = work or LoadProgress(emit)
     root = root if root is not None else os.environ.get('NDS_ROM_CACHE_DIR', str(DEFAULT_ROOT))
     store, writer, recovery = None, None, False
@@ -374,3 +376,180 @@ def cached_transfer(source, plan, emit, root=None, loader=None, assembler=None, 
             writer.abort()
         if store:
             store.close()
+
+
+def movie_transfer(source, plan, emit, work):
+    """Cache verified edits, never duplicate the unmodified movie cartridge."""
+    from prepare import assemble, VirtualRom
+    from concurrent.futures import ThreadPoolExecutor
+    profile, backing = plan
+    root = os.environ.get('NDS_ROM_CACHE_DIR', str(DEFAULT_ROOT))
+    if not root or root == 'off':
+        return transfer(source, plan, emit, work=work)
+    size = profile['output_size']
+    bound = 40 << 20
+    try:
+        store = Store(root, cache_key(source, ['movie-edits-v1', profile], loader_identity()))
+    except (OSError, ValueError) as error:
+        log('movie cache unavailable: '+str(error))
+        return transfer(source, plan, emit, work=work)
+
+    pool = writer = cached = None
+    try:
+        entry = store.entry()
+        if entry:
+            try:
+                with entry[0]:
+                    require(entry[1]['bytes'] <= bound, 'oversize movie edits')
+                    image = VirtualRom(backing or source, size)
+                    for at, data, count in _records(*entry, size, False):
+                        image.add(at, data)
+                        work.update(0, 1200, count, entry[1]['bytes'])
+                    cached = image.finish()
+                log('movie edits verified: '+profile['key'])
+            except (OSError, ValueError, MemoryError) as error:
+                log('movie edits rejected: '+str(error))
+                image = None
+                work.recovery()
+
+        if cached and backing is None and source.size <= transfer_limit(size):
+            # Original and replacement records are provisional until op 8.
+            # Verify the full source while streaming it once into the FF-filled
+            # aperture, then overlay the already checked, non-overlapping edits.
+            emit(struct.pack('<Qii', size, 0, 9))
+            def output(at, data):
+                emit(struct.pack('<Qii', at, len(data), 10))
+                emit(data)
+            def progress(done):
+                emit(struct.pack('<Qii', done, 0, 7))
+                work.update(1200, 9100, done, source.size)
+            require(source.sha256(progress, on_block=output) == profile['source_sha256'],
+                    'movie source changed since preparation')
+            for index, (at, data) in enumerate(cached.patches):
+                output(at, data)
+                work.update(9100, 9800, index+1, len(cached.patches))
+            source.unchanged()
+            emit(struct.pack('<Qii', size, 0, 7))
+            emit(struct.pack('<Qii', 0, 0, 11))
+            work.update(9800, 9900)
+            emit(struct.pack('<Qii', transfer_limit(size), 0, 8))
+            print('FMV_AUTO_APPLIED '+profile['key']+' verified edits; save identity retained',
+                  file=sys.stderr, flush=True)
+            return
+
+        # Submit immutable, individually verified movie data as it becomes
+        # available. The single worker only touches the unpublished temp file.
+        # Hold references to at most one cache entry, never a second ROM copy.
+        jobs, staged = [], set()
+        discarded = False
+        total = 0
+
+        def queue(at, data):
+            nonlocal discarded, total
+            if not pool or discarded:
+                return
+            total += len(data)
+            if total > bound:
+                discarded = True
+                return
+            try:
+                for i in range(0, len(data), CHUNK):
+                    part = memoryview(data)[i:i+CHUNK]
+                    jobs.append((pool.submit(writer.append, at+i, part), len(part)))
+                staged.add(at)
+            except (OSError, RuntimeError, MemoryError):
+                discarded = True
+
+        def flush():
+            if writer.file:
+                writer.file.flush()
+
+        def start_writer():
+            nonlocal writer, pool
+            if writer is not None:
+                return
+            try:
+                store.invalidate()
+                writer = Writer(store, bound, buffer_size=2 << 20)
+                if writer.file:
+                    pool = ThreadPoolExecutor(max_workers=1)
+            except (OSError, ValueError, RuntimeError, MemoryError) as error:
+                log('movie edits uncached: '+str(error))
+
+        # Compact movies have no original destination spans. Reframe each
+        # during the linear source pass instead of seeking back over CIFS.
+        # Each source and result is individually pinned. Nothing is installed
+        # or published until the complete ROM and assembler guards pass.
+        converted = {}
+        observer = None
+        if backing is not None and cached is None and profile['key'] in ('NINO', 'NINO_EN10'):
+            from prepare import movie
+            movies = sorted(profile['movies'], key=lambda m: m['source_offset'], reverse=True)
+            partial = bytearray()
+
+            def observer(at, block):
+                while movies:
+                    m = movies[-1]
+                    start = m['source_offset']
+                    end = start + m['source_bytes']
+                    if start >= at + len(block):
+                        return
+                    partial.extend(memoryview(block)[max(0, start-at):end-at])
+                    if end > at + len(block):
+                        return
+                    movies.pop()
+                    try:
+                        output = movie(source, m, raw=bytes(partial))
+                    except (ValueError, IndexError, KeyError, struct.error, MemoryError, zlib.error):
+                        # The normal full-ROM check/fallback remains authoritative.
+                        movies.clear()
+                        return
+                    finally:
+                        partial.clear()
+                    converted[m['id']] = output
+                    start_writer()
+                    queue(m['output_offset'], output)
+
+        def build(src, spec, **kwargs):
+            nonlocal discarded
+            if cached is not None:
+                return cached
+            start_writer()
+            image = assemble(src, spec, stage_movie=queue, converted=converted, **kwargs)
+            for at, data in image.patches:
+                if at not in staged:
+                    queue(at, data)
+            if pool and not discarded:
+                try:
+                    jobs.append((pool.submit(flush), 0))
+                except (OSError, RuntimeError, MemoryError):
+                    discarded = True
+            return image
+
+        def publish():
+            if jobs and not discarded:
+                try:
+                    pending = {task for task,n in jobs if not task.done()}
+                    left = sum(n for task,n in jobs if task in pending)
+                    done = 0
+                    for task,n in jobs:
+                        outstanding = task in pending
+                        task.result()
+                        if outstanding and left:
+                            done += n
+                            work.update(8700, 9700, min(done, left), left)
+                    source.unchanged()
+                    writer.commit()
+                except (OSError, ValueError, MemoryError) as error:
+                    log('movie edit write skipped: '+str(error))
+            source.unchanged()
+
+        return transfer(source, plan, emit, assembler=build, prepared=publish,
+                        work=work, transfer_end=9700 if cached else 8700, cached_edits=cached is not None,
+                        source_block=observer)
+    finally:
+        if pool:
+            pool.shutdown()
+        if writer:
+            writer.abort()
+        store.close()
