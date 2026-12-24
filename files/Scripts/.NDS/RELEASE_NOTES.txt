@@ -1,19 +1,20 @@
-NDS4MiSTer v1.1.3
+# NDS4MiSTer v1.1.4
 
-Performance improvements
+## Performance improvements
 
-* Modest speed improvements in New Super Mario Bros, Pokemon Diamond and Pokemon Pearl.
+Modest speed improvements in Mario Kart DS: 21.89 → 34.35 FPS
 
-New features
+## Display options
 
-* Added an optional detailed FPS counter under Display options → FPS Counter. It defaults to Off.
-* Moved Right Stick Range and Touchpad Sensitivity into the Touch Controls menu.
+* Added Large Main and Large Touch layouts, with Integer Scale and Full Screen options.
+* Cycle Video Layout now includes reversed screen order in Side-by-side and Top/Bottom.
+* Fixed screen cycling and the FPS counter on analog output.
 
-Install
+## Install
 
-If you’re upgrading, exit NDS with System → Reboot and back up saves/NDS and Scripts/.NDS.
+If you’re upgrading, exit NDS with **System → Reboot** and back up `saves/NDS` and `Scripts/.NDS`.
 
-* Update All — Run Scripts → update_all.sh and press Up during the countdown. Enable Other Cores → Hybrid Cores → NDS4MiSTer, then choose Save and Run.
-* Manual install — Extract the full standalone ZIP to the root of your SD card, including hidden files. Merge folders and replace package files.
+* **Update All** — Run **Scripts → update_all.sh** and press **Up** during the countdown. Enable **Other Cores → Hybrid Cores → NDS4MiSTer**, then choose **Save and Run**.
+* **Manual install** — Extract the full standalone ZIP to the root of your SD card, including hidden files. Merge folders and replace package files.
 
-If Update All updated MiSTer or Linux, reboot first. Launch Scripts → NDS.
+If Update All updated MiSTer or Linux, reboot first. Launch **Scripts → NDS**.

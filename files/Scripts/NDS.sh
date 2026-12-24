@@ -1,5 +1,5 @@
 #!/bin/sh
-# NDS4MiSTer v1.1.3. Independent performance choices are bisectable.
+# NDS4MiSTer v1.1.4. Independent performance choices are bisectable.
 region=${NDS4MISTER_MKDS_REGION_FIX:-1}
 # Preserve projected shadows by default, per the user's quality requirement.
 shadows=${NDS4MISTER_MKDS_DROP_SHADOWS:-0}
@@ -9,7 +9,7 @@ case "${NDS4MISTER_MKDS_FRAME_WAIT:-1}" in
   1)
     if [ "$region" = 1 ]; then
       export NDS_GUEST_PATCH_MANIFEST=/media/fat/Scripts/.NDS/fmv/guest_catalog.json
-      export NDS_GUEST_PATCH_SHA256=2ef7adf22cd0f8673c7fb2ecd7c95b4e71a7c9725beaeac787b77785c71f2126
+      export NDS_GUEST_PATCH_SHA256=8ce49c6df46676fd428c3bfd797af334aa7f15823835a2140a0e3f9b3621897b
     else
       export NDS_GUEST_PATCH_MANIFEST=/media/fat/Scripts/.NDS/fmv/guest_catalog_perf3.json
       export NDS_GUEST_PATCH_SHA256=077a922c9f684b41bdbce93e1ddc56a032c2ef8371592c2a0051edcb9cd8ca09
