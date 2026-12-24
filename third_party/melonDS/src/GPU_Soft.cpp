@@ -16,6 +16,9 @@
     with melonDS. If not, see http://www.gnu.org/licenses/.
 */
 
+#if defined(__ARM_NEON) && defined(__ARMEL__)
+#include <arm_neon.h>
+#endif
 #include "NDS.h"
 #include "GPU_Soft.h"
 #include "GPU_ColorOp.h"
@@ -535,6 +538,97 @@ void SoftRenderer::DrawScanline(u32 line)
     {
         dstA = &output[1][dstoffset];
         dstB = &output[0][dstoffset];
+    }
+
+    // A reused map row bypasses SoftRenderer2D::DrawScanline. Track the
+    // raster before the cache lookup so even a cached row zero anchors
+    // the transform. Cache keys and rendered pixels must see the same
+    // origin. Restore the live registers before leaving this scanline.
+    auto& g = GPU.GPU2D_B;
+    using Map = SoftRenderer2D::KartMapFrame;
+    struct MapRestore
+    {
+        melonDS::GPU2D& g;
+        unsigned count = 0;
+        Map::Transform saved[2];
+        bool restorePalette = false;
+        explicit MapRestore(melonDS::GPU2D& gpu) : g(gpu) {}
+        ~MapRestore()
+        {
+            if (restorePalette) g.DispCnt &= ~(1u << 30);
+            for (unsigned i=0; i<count; ++i)
+            {
+                g.BGXRefInternal[i] = saved[i].x;
+                g.BGYRefInternal[i] = saved[i].y;
+                g.BGRotA[i] = saved[i].a;
+                g.BGRotC[i] = saved[i].c;
+            }
+        }
+    } restore(g);
+    if (GPU.GPU3D.KartMapEnabled())
+    {
+        auto& map = static_cast<SoftRenderer2D*>(Rend2D_B.get())->KartMap;
+        const unsigned row = GPU.VCount;
+        // Kart can toggle the extended BG palette while scrolling. Palette
+        // selection affects color, not the affine origin. Compare only
+        // the geometry mode when deciding whether the origin is valid.
+        const u32 mapMode = g.DispCnt & ~(1u << 30);
+        if (row >= 192 || !g.Enabled || g.ForcedBlank || EngineAOnly ||
+            (mapMode != 0x11405u && mapMode != 0x11c05u) ||
+            g.BGCnt[2] != 0x8412 || (g.BGCnt[3] != 0x8813 && g.BGCnt[3] != 0xa813) ||
+            (g.LayerEnable & 15) != ((mapMode >> 8) & 15))
+            map.next = 0;
+        else
+        {
+            // The race map uses extended BG palettes. Its register update
+            // briefly disables the palette while the map remains visible.
+            // Render this row with the same palette as adjacent rows, then
+            // restore the register before the next emulated access.
+            if (!(g.DispCnt & (1u << 30)))
+            {
+                restore.restorePalette = true;
+                g.DispCnt |= 1u << 30;
+                PreparedLineStateLine = ~0u;
+                ExternalLineCacheReuse[1] = false;
+            }
+            const unsigned count = (g.LayerEnable & 8) ? 2 : 1;
+            auto read = [&](unsigned i) -> Map::Transform {
+                return {g.BGXRefInternal[i], g.BGYRefInternal[i], g.BGRotA[i],
+                        g.BGRotB[i], g.BGRotC[i], g.BGRotD[i]};
+            };
+            if (!row)
+            {
+                map.display = mapMode;
+                map.control = g.BGCnt[3];
+                for (unsigned i=0; i<count; ++i) map.bg[i] = read(i);
+                map.next = 1;
+            }
+            else if (row == map.next && map.display == mapMode && map.control == g.BGCnt[3])
+            {
+                ++map.next;
+                for (unsigned i=0; i<count; ++i)
+                {
+                    const auto& t = map.bg[i];
+                    restore.saved[i] = read(i);
+                    const s32 x = t.x + s32(row)*t.b;
+                    const s32 y = t.y + s32(row)*t.d;
+                    if (g.BGXRefInternal[i] == x && g.BGYRefInternal[i] == y &&
+                        g.BGRotA[i] == t.a && g.BGRotC[i] == t.c) continue;
+                    restore.count = i+1;
+                    g.BGXRefInternal[i] = x;
+                    g.BGYRefInternal[i] = y;
+                    g.BGRotA[i] = t.a;
+                    g.BGRotC[i] = t.c;
+                }
+                if (restore.count)
+                {
+                    // Earlier sprite lookahead captured uncorrected inputs.
+                    PreparedLineStateLine = ~0u;
+                    ExternalLineCacheReuse[1] = false;
+                }
+            }
+            else map.next = 0;
+        }
     }
 
     // The split-video renderer supplies only the missing GPU2D-B screen.
@@ -1323,6 +1417,25 @@ void SoftRenderer::DrawScanlineB(u32 line, u32* dst)
     ApplyMasterBrightness(GPU.MasterBrightnessB, dst);
 }
 
+#if defined(__ARM_NEON) && defined(__ARMEL__)
+// The two Kart preview modes copy all 256 engine-A pixels into LCDC.
+// Keep bits 1..5 per channel and set bit 15 for any nonzero alpha.
+static inline void PackKartCamera(u16* dst, const u32* src)
+{
+    for (unsigned i = 0; i < 256; i += 8)
+    {
+        const auto rgba = vld4_u8(reinterpret_cast<const u8*>(src+i));
+        const auto r = vshrq_n_u16(vmovl_u8(rgba.val[0]), 1);
+        const auto g = vshrq_n_u16(vmovl_u8(rgba.val[1]), 1);
+        const auto b = vshrq_n_u16(vmovl_u8(rgba.val[2]), 1);
+        const auto a = vmovl_u8(vcgt_u8(rgba.val[3], vdup_n_u8(0)));
+        auto value = vsliq_n_u16(r, g, 5);
+        value = vsliq_n_u16(value, b, 10);
+        vst1q_u16(dst+i, vsliq_n_u16(value, a, 15));
+    }
+}
+#endif
+
 void SoftRenderer::DoCapture(u32 line)
 {
     u32 captureCnt = GPU.CaptureCnt;
@@ -1383,6 +1496,14 @@ void SoftRenderer::DoCapture(u32 line)
     {
     case 0: // source A
         {
+#if defined(__ARM_NEON) && defined(__ARMEL__)
+            if ((captureCnt == 0x80320010u || captureCnt == 0x80330010u) &&
+                GPU.GPU3D.KartMapEnabled())
+            {
+                PackKartCamera(dst, srcA);
+                break;
+            }
+#endif
             for (u32 i = 0; i < width; i++)
             {
                 u32 val = srcA[i];

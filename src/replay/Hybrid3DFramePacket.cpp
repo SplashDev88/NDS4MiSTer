@@ -266,6 +266,20 @@ bool Consumer::begin_into(
     auto selected_count = chain_active_ ? chain_selected_count_ : 0u;
     for (std::size_t index = 0; index < output_records.size(); ++index) {
         const auto& record = output_records[index];
+        // Packed GX payloads have no reserved bits. Their tags and SWAP
+        // placement are validated by the consumer before acknowledgement.
+        // Keep diagnostic CRC selection on the original per-record path.
+        if (!require_diagnostic_ && record_kind(record)==RecordKind::GxPacked) {
+            const auto packed=static_cast<std::uint32_t>(RecordKind::GxPacked);
+            while (output_records.size()-index>4) {
+                const auto* p=output_records.data()+index+1;
+                const auto other=(p[0].metadata^packed)|(p[1].metadata^packed)|
+                                 (p[2].metadata^packed)|(p[3].metadata^packed);
+                if (other & 255u) break;
+                index+=4;
+            }
+            continue;
+        }
         if (!validate_record(record)) return reject(FaultBadRecord);
         if (record_kind(record) == RecordKind::GxReadbackFence &&
             (first.flags != FlagContinuation ||

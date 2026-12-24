@@ -2143,6 +2143,7 @@ void GPU3D::SubmitVertex() noexcept
         // primitive assembly counters, and GX pipeline timing remain part of
         // the ordered command state. Track those inexpensive pieces without
         // constructing vertex/polygon RAM that no renderer will consume.
+        const u32 previous = NumConsecutivePolygons;
         VertexNum++;
         VertexNumInPoly++;
 
@@ -2181,6 +2182,12 @@ void GPU3D::SubmitVertex() noexcept
             break;
         }
 
+        if (KartModelRendering && previous != NumConsecutivePolygons)
+        {
+            PolygonPipeline = 8;
+            VertexSlotCounter = 1;
+            VertexSlotsFree = 0b11110;
+        }
         ExternalDiscardedVertices++;
         VertexPipeline = 7;
         AddCycles(3);
@@ -2302,6 +2309,9 @@ void GPU3D::SubmitVertex() noexcept
 }
 
 // Preserve the qualified Beta12 arithmetic as the path for other games.
+#if defined(__arm__) && defined(__GNUC__)
+__attribute__((aligned(16)))
+#endif
 void GPU3D::CalculateLightingUncached() noexcept
 {
 #if NDS4MISTER_GEOMETRY_TIMERS
@@ -3762,8 +3772,60 @@ void GPU3D::Run() noexcept
                 const auto* const data = ExternalBatch.data();
                 const u32 end = ExternalBatchCount;
                 u32 i = ExternalBatchRead;
+                // This loop consumes only vertex commands 0x20..0x28.
+                // A material, light or texture-mode write breaks the run,
+                // so each new batch observes the updated state.
+                const bool litPair = KartModelRendering && !UseLightingResultReuse &&
+                    (CurPolygonAttr & 15) == 1 && ((TexParam >> 30) == 0 || ((TexParam >> 30) == 1 && TextureMatrixKnownIdentity)) &&
+                    !(MatSpecular[0] | MatSpecular[1] | MatSpecular[2]);
+                const auto neutral = [](const u8* rgb) {
+                    return rgb[0] == rgb[1] && rgb[1] == rgb[2];
+                };
+                const bool neutralLight = litPair && neutral(MatDiffuse) && neutral(MatAmbient) &&
+                    neutral(MatEmission) && neutral(LightColor[0]);
                 while (i < end && CycleCount <= 0)
                 {
+                    if (litPair && data[i].Command == 0x22 &&
+                        i+1 < end && data[i+1].Command == 0x21 &&
+                        CycleCount < 0 && !NormalPipeline)
+                    {
+                        const u32 uv = data[i++].Param;
+                        RawTexCoords[0] = TexCoords[0] = s16(uv);
+                        RawTexCoords[1] = TexCoords[1] = s16(uv >> 16);
+                        // One clock per issue and one for light zero. No
+                        // intermediate observer can see these two words.
+                        StepModelPipeline<3>(*this);
+                        const u32 param = data[i++].Param;
+                        Normal[0] = (s16)((param & 0x000003FF) << 6) >> 6;
+                        Normal[1] = (s16)((param & 0x000FFC00) >> 4) >> 6;
+                        Normal[2] = (s16)((param & 0x3FF00000) >> 14) >> 6;
+                        s32 normaltrans[3]; // should be 1 bit sign 10 bits frac
+                        normaltrans[0] = ((Normal[0]*VecMatrix[0] + Normal[1]*VecMatrix[4] + Normal[2]*VecMatrix[8]) << 9) >> 21;
+                        normaltrans[1] = ((Normal[0]*VecMatrix[1] + Normal[1]*VecMatrix[5] + Normal[2]*VecMatrix[9]) << 9) >> 21;
+                        normaltrans[2] = ((Normal[0]*VecMatrix[2] + Normal[1]*VecMatrix[6] + Normal[2]*VecMatrix[10]) << 9) >> 21;
+                        const s32 dot = ((LightDirection[0][0]*normaltrans[0]) >> 9) +
+                                        ((LightDirection[0][1]*normaltrans[1]) >> 9) +
+                                        ((LightDirection[0][2]*normaltrans[2]) >> 9);
+                        const u32 diffuse = dot > 0 ? u32(s32(u32(dot) << 21) >> 21) : 0;
+                        if (neutralLight)
+                        {
+                            const u32 light = LightColor[0][0];
+                            const u32 value = (u32(MatEmission[0]) << 14) +
+                                ((MatDiffuse[0] * light * diffuse) & 0xfffffu) +
+                                ((MatAmbient[0] * light) << 9);
+                            VertexColor[0] = VertexColor[1] = VertexColor[2] = std::min(value >> 14, 31u);
+                        }
+                        else
+                        for (int ch = 0; ch < 3; ++ch)
+                        {
+                            const u32 light = LightColor[0][ch];
+                            const u32 value = (u32(MatEmission[ch]) << 14) + ((MatDiffuse[ch] * light * diffuse) & 0xfffffu)
+                                            + ((MatAmbient[ch] * light) << 9);
+                            VertexColor[ch] = std::min(value >> 14, 31u);
+                        }
+                        NormalPipeline = 7;
+                        if (i == end || CycleCount > 0) break;
+                    }
                     if (GroupModelAttributes)
                     {
                         // The usual TEXCOORD is immediately followed by a
@@ -4072,10 +4134,10 @@ void GPU3D::VBlank() noexcept
                     && memcmp(RenderFogDensityTable + 1, FogDensityTable, 32) == 0
                     && (memcmp(RenderToonTable, ToonTable, sizeof(RenderToonTable)) == 0 ||
                         [this]() noexcept {
-                            // The retained NSMB list may not sample toon colors.
+                            // Retained Kart and NSMB lists may not sample toon colors.
                             // Both toon and highlight need polygon mode 2. Always
                             // latch the new table below for subsequent lists.
-                            if (!FixedWProjection || !NarrowOverlaySpans || FlushRequest ||
+                            if ((!KartModelRendering && (!FixedWProjection || !NarrowOverlaySpans)) || FlushRequest ||
                                 RenderNumPolygons > RenderPolygonRAM.size())
                                 return false;
                             for (u32 i = 0; i < RenderNumPolygons; ++i)
@@ -4241,6 +4303,25 @@ bool GPU3D::CanQueueModelVertices() const noexcept
 {
     return DenseModelGeometry && ExternalCommandReplay && GeometryEnabled &&
            CmdPIPE.IsEmpty() && !NDS4MiSTer::Trace2DEnabled();
+}
+
+void GPU3D::QueueShapeWords(const std::array<u32,2>* words, u32 count) noexcept
+{
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    static_assert(sizeof(CmdFIFOEntry) == sizeof(*words) &&
+                  offsetof(CmdFIFOEntry, Param) == 0 &&
+                  offsetof(CmdFIFOEntry, Command) == sizeof(u32));
+    if (CanQueueModelVertices() && count && count <= ExternalBatch.size() - ExternalBatchCount)
+    {
+        std::memcpy(ExternalBatch.data() + ExternalBatchCount, words, count * sizeof(*words));
+        ExternalBatchCount += count;
+        GXStat |= (1u << 27);
+        return;
+    }
+#endif
+    // Preserve tracing, disabled geometry, mixed FIFO tails and compaction.
+    for (u32 i = 0; i < count; ++i)
+        WriteExternalNormalizedCommand(u8(words[i][1]), words[i][0]);
 }
 
 void GPU3D::WriteExternalNormalizedCommandTriple(

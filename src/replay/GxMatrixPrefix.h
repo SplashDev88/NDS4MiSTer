@@ -42,7 +42,7 @@ public:
         material_count_ = 0;
         heavy_materials_ = false;
         player_request_ = false;
-        params_ = {}; deferred_.clear(); deferred_head_ = 0; deferred_cost_ = 0;
+        kart_tail_fits_ = false; params_ = {}; deferred_.clear(); deferred_head_ = 0; deferred_cost_ = 0;
         enabled_ = true; swapped_ = false; valid_ = true;
         polygon_attr_ = current_polygon_attr_ = 0;
         invalid_reason_ = invalid_tag_ = invalid_partial_ = 0;
@@ -52,6 +52,61 @@ public:
     // independent of the title screen, level or region.
     bool heavyMaterials() const { return valid_ && enabled_ && heavy_materials_; }
     void materialVector(bool enabled) { material_vector_ = enabled; }
+    // For Kart the next draw can arrive almost entirely before VBlank.
+    // Keep a bounded FIFO and pay down only one command interval of
+    // deferred work at a time. No fast reply until it has drained.
+    // Called only by replay immediately before publishing an ordered
+    // response. The external bank may retain work after the first query
+    // following VBlank. LCD-only packets can intervene before intake
+    // adopts this state, so never transfer a blocked or queued SWAP.
+    template<class GPU>
+    static unsigned kartQueueDepth(const GPU& g) {
+        return g.ExternalBatchCount - g.ExternalBatchRead;
+    }
+    template<class GPU>
+    bool seedKart(GPU& g)
+    {
+        if (!g.GeometryEnabled || !g.ExternalCommandReplay || g.FlushRequest ||
+            g.ExecParamCount || g.CycleCount > 512 ||
+            !g.CmdPIPE.IsEmpty() || !g.CmdFIFO.IsEmpty() ||
+            !g.CmdStallQueue.IsEmpty() || kartQueueDepth(g)>16384u) return false;
+        if (!kartQueueDepth(g) && (g.NumPushPopCommands || g.NumTestCommands ||
+            (g.GXStat & 0x08004001u))) return false;
+        reset();
+        // No synthetic clock or immediate answer. The next real command
+        // or fence supplies the usual bounded execution allowance.
+        for (auto i=g.ExternalBatchRead; i<g.ExternalBatchCount; ++i) {
+            const auto& cmd = g.ExternalBatch[i];
+            if (cmd.Command == 0x50) { invalidate(); return false; }
+            deferred_.push_back({cmd.Command,cmd.Param});
+            deferred_cost_ += deferred_cost(cmd.Command);
+        }
+        deferred_peak_ = unsigned(deferred_.size());
+        if (deferred_cost_ > MaxDeferredCost && g.NormalPipeline <= 7 &&
+            g.ExternalOverflow.empty() && g.PolygonPipeline <= 35 &&
+            g.VertexSlotCounter >= 0 && g.VertexSlotCounter <= 9)
+            kart_tail_fits_ = boundedKartTail(g.PolygonMode, g.VertexNumInPoly);
+        kart_backlog_ = true;
+        mode_ = g.MatrixMode;
+        status_ = g.GXStat & 0xc0008002u;
+        polygon_attr_ = g.PolygonAttr;
+        current_polygon_attr_ = g.CurPolygonAttr;
+        position_sp_ = g.PosMatrixStackPointer & 63u;
+        projection_sp_ = g.ProjMatrixStackPointer & 1u;
+        texture_sp_ = g.TexMatrixStackPointer & 1u;
+        std::copy_n(g.ProjMatrix, 16, projection_.begin());
+        std::copy_n(g.PosMatrix, 16, position_.begin());
+        std::copy_n(g.VecMatrix, 16, vector_.begin());
+        std::copy_n(g.TexMatrix, 16, texture_.begin());
+        std::copy_n(g.ProjMatrixStack, 16, projection_stack_.begin());
+        std::copy_n(g.TexMatrixStack, 16, texture_stack_.begin());
+        for (unsigned i=0; i<32; ++i) {
+            std::copy_n(g.PosMatrixStack[i], 16, position_stack_[i].begin());
+            std::copy_n(g.VecMatrixStack[i], 16, vector_stack_[i].begin());
+        }
+        return true;
+    }
+    void kartBacklog(bool on) { kart_backlog_ = on; }
     void reuse_box_tests(bool enabled) { reuse_boxes_ = enabled; }
     bool valid() const { return valid_; }
     unsigned invalid_reason() const { return invalid_reason_; }
@@ -117,6 +172,32 @@ public:
     // VBlank releases SWAP; execution time comes from the next ordered GX
     // command/query, exactly as in the existing replay owner.
     void settle() { if (enabled_ && !swapped_) drain(); }
+
+    // A Kart matrix fence after VBlank may be the first clock advance
+    // since SWAP. Account for the queued geometry in the replay clock,
+    // without waiting in real time or advancing another display line.
+    // Only extend a single, released bank. A second SWAP and tests keep
+    // the ordinary ordered path, as do partial and oversized requests.
+    unsigned settleKartFence()
+    {
+        if (!valid_ || !enabled_ || !kart_backlog_ || swapped_ || partial_count_ ||
+            kart_tail_fits_ || deferred_cost_ <= MaxDeferredCost ||
+            deferred_cost_ > 1000000u) {
+            settle();
+            return 0;
+        }
+        for (auto i=deferred_head_; i<deferred_.size(); ++i) {
+            const auto op = deferred_[i].tag;
+            if (op==0x50 || op>=0x70) {
+                settle();
+                return 0;
+            }
+        }
+        const unsigned extra = deferred_cost_ - MaxDeferredCost;
+        kart_tail_fits_ = true;
+        drain();
+        return extra;
+    }
 
     void power(std::uint32_t address, std::uint32_t value, unsigned bytes)
     {
@@ -193,6 +274,24 @@ public:
         }
         return pack_player_matrices(position_stack_, clip, vec);
     }
+    // A settled SWAP freezes the visible matrices until VBlank. The
+    // external command bank still raises two bits at enqueue time, even
+    // though those commands cannot execute yet. Inspect only its live tail.
+    bool kartFrozen() const {
+        return kart_backlog_ && valid_ && enabled_ && swapped_ && !partial_count_;
+    }
+    std::uint32_t kartFenceStatus() const {
+        auto value = status();
+        if (kartFrozen()) {
+            for (auto i = deferred_head_; i < deferred_.size(); ++i) {
+                const auto tag = deferred_[i].tag;
+                if (tag == 0x11 || tag == 0x12) value |= 0x4000u;
+                if (tag >= 0x70 && tag <= 0x72) value |= 1u;
+                if ((value & 0x4001u) == 0x4001u) break;
+            }
+        }
+        return value;
+    }
     std::uint32_t status() const
     {
         return status_ | 0x06000000u | ((position_sp_ & 31u) << 8) |
@@ -215,20 +314,22 @@ private:
             // Entries before head already executed and no longer consume
             // the pending-work budget. Reclaim them only at the storage cap
             // to avoid moving the live tail on every command/frame.
-            if (deferred_.size() == MaxDeferred && deferred_head_ != 0) {
+            const auto limit = kart_backlog_ ? 65536u : MaxDeferred;
+            if (deferred_.size() == limit && deferred_head_ != 0) {
                 deferred_.erase(deferred_.begin(),
                     deferred_.begin() + deferred_head_);
                 deferred_head_ = 0;
             }
             // A bounded fallback to the existing replay owner is preferable
             // to guessing after an unsupported/malformed command sequence.
-            if (deferred_.size() == MaxDeferred) {
+            if (deferred_.size() == limit) {
                 invalid_reason_ = 1; invalid_tag_ = tag; invalidate(); return;
             }
             const auto cost = deferred_cost(tag);
-            if (deferred_cost_ + cost > MaxDeferredCost) {
+            if (!kart_backlog_ && deferred_cost_ + cost > MaxDeferredCost) {
                 invalid_reason_ = 3; invalid_tag_ = tag; invalidate(); return;
             }
+            kart_tail_fits_ = false;
             deferred_.push_back({tag, value});
             deferred_cost_ += cost;
             deferred_peak_ = std::max(deferred_peak_,
@@ -294,9 +395,59 @@ private:
             tag >= 0x23 && tag <= 0x28 ? 64u : 128u;
         return (cycles + count - 1u) / count;
     }
+    // A second Kart fence can arrive with only part of a primitive
+    // remaining. Charge each polygon's entire lifetime once, rather
+    // than charging the same blocked vertex slots to every vertex.
+    // Initial pipeline debt fits in the existing 2768-clock reserve.
+    bool boundedKartTail(unsigned mode, unsigned vertices) const
+    {
+        if (mode > 3 || vertices >= 3 + (mode & 1)) return false;
+        unsigned cost = 7; // an outstanding normal
+        for (std::size_t i = 0; i < deferred_.size(); ++i) {
+            const auto op = deferred_[i].tag;
+            if (op >= 0x23 && op <= 0x28) {
+                if (op == 0x23) {
+                    if (++i >= deferred_.size() || deferred_[i].tag != op) return false;
+                    ++cost;
+                }
+                cost += 4; // issue and SubmitVertex
+                if (++vertices == 3 + (mode & 1)) {
+                    // PolygonPipeline <= 35. NextVertexSlot can advance
+                    // up to ten more clocks on the final slot boundary.
+                    cost += 45;
+                    vertices = mode >= 2 ? 2 : 0;
+                }
+            } else if (op == 0x21) {
+                // Issue plus four lights and the next normal delay.
+                // The first delayed command consumes and clears it.
+                cost += 12;
+            } else if (op == 0x22) {
+                ++cost;
+            } else if (op == 0x40) {
+                mode = deferred_[i].value & 3;
+                vertices = 0;
+                cost += 8;
+            } else if (op == 0x20 || op == 0x41) {
+                cost += 8;
+            } else {
+                if (op >= 0x50 && op != 0x60) return false;
+                cost += deferred_cost(op);
+            }
+            if (cost > MaxDeferredCost) return false;
+        }
+        return true;
+    }
+    bool kart_tail_fits_ = false;
     void drain()
     {
+        unsigned remaining = kart_tail_fits_ ? deferred_cost_ : MaxDeferredCost;
+        kart_tail_fits_ = false;
         while (valid_ && enabled_ && !swapped_ && deferred_head_ < deferred_.size()) {
+            if (kart_backlog_) {
+                const unsigned charge = deferred_cost(deferred_[deferred_head_].tag);
+                if (charge > remaining) break;
+                remaining -= charge;
+            }
             const auto cmd = deferred_[deferred_head_++];
             deferred_cost_ -= deferred_cost(cmd.tag);
             execute(cmd.tag, cmd.value);
@@ -429,6 +580,7 @@ private:
     std::uint32_t status_ = 0;
     std::uint32_t polygon_attr_ = 0, current_polygon_attr_ = 0;
     unsigned invalid_reason_ = 0, invalid_tag_ = 0, invalid_partial_ = 0, deferred_peak_ = 0;
+    bool kart_backlog_ = false;
     bool material_vector_ = false;
     std::uint8_t material_count_ = 0;
     bool heavy_materials_ = false;

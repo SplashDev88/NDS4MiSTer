@@ -465,10 +465,10 @@ R"({
     assert(h.status == baseline && h.spi.history.empty()); // Initially unassigned.
     p.map[13] = BTN_THUMBL | (uint32_t(BTN_THUMBR) << 16);
     h.key(p, BTN_SOUTH, true);
-    for (unsigned press = 1; press <= 4; ++press) {
+    for (unsigned bits : {0u,160u,32u,192u,224u,128u}) {
       h.spi.history.clear();
       h.key(p, BTN_THUMBL, true);
-      assert(h.status == (baseline | ((press % 4) << 5)));
+      assert(h.status == ((baseline & ~128u) | bits));
       assert(p.joy == 16 && !h.menu); // Held game A stays held; no DS hotkey bit.
       assert(h.spi.history.size() == 1);
       const auto &t = h.spi.history.front();
@@ -483,18 +483,18 @@ R"({
       assert(h.spi.history.size() == 1 && p.joy == 16);
     }
     h.key(p, BTN_THUMBR, true); // Alternate binding works on its own.
-    assert(h.status == (baseline | 32));
+    assert(h.status == (baseline ^ 128));
     h.key(p, BTN_THUMBR, false);
     h.menu = true;
     h.key(p, BTN_THUMBL, true);
-    assert(h.status == (baseline | 32)); // Never changes layout inside menus.
+    assert(h.status == (baseline ^ 128)); // Never changes layout inside menus.
     h.menu = false;
     h.key(p, BTN_THUMBL, true);
-    assert(h.status == (baseline | 32)); // Closing the menu while held is inert.
+    assert(h.status == (baseline ^ 128)); // Closing the menu while held is inert.
     h.key(p, BTN_THUMBL, false);
     h.key(p, BTN_THUMBL, true);
     h.key(p, BTN_THUMBL, false);
-    assert(h.status == (baseline | 64));
+    assert(h.status == (baseline | 32));
     assert(h.full_status[4] == baseline_full[4]);
     std::ifstream unchanged(kit / "NDS_v1.CFG", std::ios::binary);
     assert(std::string(std::istreambuf_iterator<char>(unchanged), {}) == saved_config);

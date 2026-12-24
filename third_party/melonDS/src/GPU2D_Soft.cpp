@@ -318,7 +318,18 @@ void SoftRenderer2D::PrepareScanline()
         auto bgDirty = GPU.VRAMDirty_BBG.DeriveState(GPU.VRAMMap_BBG, GPU);
         const bool bgChanged = GPU.MakeVRAMFlat_BBGCoherent(bgDirty);
         auto bgExtPalDirty = GPU.VRAMDirty_BBGExtPal.DeriveState(GPU.VRAMMap_BBGExtPal, GPU);
-        GPU.MakeVRAMFlat_BBGExtPalCoherent(bgExtPalDirty);
+        // H is the only bank supplying the sub-engine extended BG palette.
+        // During Kart's brief remap, retain the last coherent palette for
+        // this scanline. Force the next ordinary palette lookup to refresh
+        // all four slots, even if the scene changes before H is remapped.
+        const u32 mode = GPU2D.DispCnt & ~(1u << 30);
+        const bool holdMapPalette = !GPU.VRAMMap_BBGExtPal[2] &&
+            (mode == 0x11405u || mode == 0x11c05u) &&
+            GPU2D.BGCnt[2] == 0x8412 &&
+            (GPU2D.BGCnt[3] == 0x8813 || GPU2D.BGCnt[3] == 0xa813) &&
+            GPU.GPU3D.KartMapEnabled();
+        if (holdMapPalette) GPU.VRAMDirty_BBGExtPal.Reset();
+        else GPU.MakeVRAMFlat_BBGExtPalCoherent(bgExtPalDirty);
         // One dirty block is precisely one 256-color extended palette.
         static_assert(VRAMDirtyGranularity == 256 * sizeof(u16));
         if (TableCache) TableCache->BackgroundWrites(bgChanged, bgExtPalDirty.Data[0]);
@@ -501,9 +512,153 @@ void SoftRenderer2D::DrawForegroundTextRow(u32 line)
     }
 }
 
+// Both layers use 512-square tile maps and one live 8-bit tileset.
+// The rear map wraps behind the front, or both clip side by side. No sprites or other
+// backgrounds can intervene between them on the qualified row.
+template<bool direct>
+bool SoftRenderer2D::DrawKartLayers(u32* out)
+{
+    auto& g = GPU2D;
+    if (!g.Num || !g.WindowlessAffineRowsEnabled() || g.DispCnt != 0x40011c05u ||
+        (g.LayerEnable & 15) != 12 || g.BGCnt[2] != 0x8412 ||
+        (!direct && NumSprites && (g.LayerEnable & 16) && (!SpritePriorityIndex || SpritePriorityCount[3])) ||
+        g.BGRotA[0] != g.BGRotA[1] || g.BGRotC[0] != g.BGRotC[1] ||
+        g.BGYRefInternal[0] != g.BGYRefInternal[1])
+        return false;
+
+    u8* vram; u32 mask;
+    g.GetBGVRAM(vram, mask);
+    if (mask != 0x1ffffu) return false;
+    u32 x=g.BGXRefInternal[0],y=g.BGYRefInternal[0];
+    const u32 dx=g.BGRotA[0],dy=g.BGRotC[0];
+    u32 previous=~0u;
+    const u32 separation = x - u32(g.BGXRefInternal[1]);
+    if (g.BGCnt[3] == 0x8813 && separation == (512u << 8))
+    {
+        // Both layers clip and use the same affine step. In BG2 coordinates,
+        // BG2 covers [0,512) and BG3 covers [512,1024). Include the half in
+        // the map address so crossing the seam also changes the palette.
+        if constexpr (direct)
+            std::fill_n(out, 256, BGOBJLine[0]);
+        const u16* palette = nullptr;
+        u32 base = 0, flip = 0, flag = 0;
+        for (unsigned i=0; i<256; ++i,x+=dx,y+=dy)
+        {
+            if (x >= (1024u<<8) || y >= (512u<<8)) continue;
+            const unsigned addr = 0x2000u + ((x & 0x20000u)>>4) +
+                ((y>>4)&0x1f80u) + ((x>>10)&0x7eu);
+            if (addr != previous)
+            {
+                previous = addr;
+                const u16 tile = *reinterpret_cast<const u16*>(vram+addr);
+                const unsigned bg = 2 + (x>>17);
+                base = 0x10000u + ((tile & 1023u)<<6);
+                flip = ((tile&1024u)?7u:0u) | ((tile&2048u)?56u:0u);
+                palette = g.GetBGExtPal(bg,tile>>12);
+                flag = 0x01000000u<<bg;
+            }
+            const unsigned offset = ((y>>5)&56u) | ((x>>8)&7u);
+            const u8 index = vram[base + (offset^flip)];
+            const bool pair = i<255 && (((x^(x+dx))|(y^(y+dy)))<256u);
+            if (index)
+            {
+                if constexpr (direct)
+                {
+                    const u32 c = palette[index];
+                    out[i] = flag | ((c & 31u) << 1) | ((c & 0x3e0u) << 4) |
+                        ((c & 0x8000u) >> 7) | ((c & 0x7c00u) << 7);
+                    if (pair) out[i+1] = out[i];
+                }
+                else
+                {
+                    DrawPixel(&BGOBJLine[i],palette[index],flag);
+                    if (pair)
+                    {
+                        BGOBJLine[i+257] = BGOBJLine[i+1];
+                        BGOBJLine[i+1] = BGOBJLine[i];
+                    }
+                }
+            }
+            if (pair) { ++i; x+=dx; y+=dy; }
+        }
+        if constexpr (direct)
+        {
+            // OBJLine already holds the winning sprite at each x. A
+            // priority-3 sprite is behind BG2 but wins a tie with BG3.
+            // These clipped backgrounds never overlap, and neither can
+            // start a blend. No intermediate sprite lists are needed.
+            if ((g.LayerEnable & 16) && NumSprites)
+            {
+                const auto* pal = reinterpret_cast<const u16*>(&GPU.Palette[0x600]);
+                const auto* ext = g.GetOBJExtPal();
+                for (unsigned pos=0; pos<256; ++pos)
+                {
+                    const u32 obj = OBJLine[pos];
+                    if (!(obj & OBJ_IsOpaque)) continue;
+                    if ((obj & OBJ_BGPrioMask) == OBJ_BGPrioMask &&
+                        (out[pos] & 0x04000000u)) continue;
+                    const u32 c = (obj & OBJ_DirectColor) ? obj & 0x7fffu :
+                        (obj & OBJ_StandardPal) ? pal[obj & 255u] : ext[obj & 4095u];
+                    const u32 top = (obj & 0xff000000u) | ((c & 31u) << 1) |
+                        ((c & 0x3e0u) << 4) | ((c & 0x8000u) >> 7) | ((c & 0x7c00u) << 7);
+                    out[pos] = ColorComposite(pos, top, out[pos]);
+                }
+            }
+        }
+        return true;
+    }
+    if constexpr (direct) return false;
+    if (g.BGCnt[3] != 0xa813 || separation != 0) return false;
+    u16 back=0, front=0;
+    for (unsigned i=0; i<256; ++i,x+=dx,y+=dy)
+    {
+        const unsigned addr=((y>>4)&0x1f80u) | ((x>>10)&0x7eu);
+        if (previous != addr)
+        {
+            back = *reinterpret_cast<const u16*>(vram+0x4000+addr);
+            front = *reinterpret_cast<const u16*>(vram+0x2000+addr);
+            previous = addr;
+        }
+        const unsigned offset=((y>>5)&56u)|((x>>8)&7u);
+        // A zero texture index is transparent. Keep the original
+        // destination independently for each pixel when either layer
+        // is transparent, including pairs with different underlays.
+        auto pixel=[&](unsigned tile,unsigned bg) -> u32 {
+            const unsigned flip=((tile&1024)?7u:0u)^((tile&2048)?56u:0u);
+            const u8 idx=vram[0x10000+((tile&1023)<<6)+(offset^flip)];
+            if (!idx) return 0;
+            const u32 c=g.GetBGExtPal(bg,tile>>12)[idx];
+            return ((c&31u)<<1) | ((((c&0x3e0u)>>4)|(c>>15))<<8) |
+                ((c&0x7c00u)<<7) | (0x01000000u<<bg);
+        };
+        const u32 low=pixel(back,3);
+        const u32 high=(x|y)<0x20000u ? pixel(front,2) : 0;
+        auto put=[&](unsigned pos) {
+            if (low|high) {
+                BGOBJLine[pos+256]=(high && low) ? low : BGOBJLine[pos];
+                BGOBJLine[pos]=high ? high : low;
+            }
+        };
+        put(i);
+        if (i<255 && (((x^(x+dx))|(y^(y+dy)))<256u)) {
+            put(++i);
+            x+=dx;
+            y+=dy;
+        }
+    }
+    return true;
+}
+
 template<u32 bgmode>
 void SoftRenderer2D::DrawScanlineBGMode(u32 line)
 {
+    if constexpr (bgmode==5) {
+        if (DrawKartLayers()) {
+            if ((GPU2D.LayerEnable & 16) && NumSprites)
+                for (int prio=2; prio>=0; --prio) InterleaveSprites(prio);
+            return;
+        }
+    }
     u32 dispCnt = GPU2D.DispCnt;
     u16* bgCnt = GPU2D.BGCnt;
     for (int i = 3; i >= 0; i--)
@@ -1099,6 +1254,11 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
 #else
     constexpr bool backmost3D = false;
 #endif
+    PrepareWindowMask();
+
+    ApplySpriteMosaicX();
+    CurBGXMosaicTable = MosaicTable[GPU2D.BGMosaicSize[0]].data();
+
     if (!opaqueSeeded)
     {
         u64 backdrop;
@@ -1113,6 +1273,22 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
             u8 b = (backdrop & 0x7C00) >> 9;
 
             backdrop = r | (g << 8) | (b << 16) | 0x20000000;
+            // A clipped Kart map writes the final row itself. Avoid
+            // clearing two scratch planes unless the row falls back.
+            if (GPU2D.Num && GPU2D.DispCnt == 0x40011c05u &&
+                GPU2D.BlendCnt == 0x3f40u && !TiledRows && !TableCache &&
+                !GPU.CaptureEnable && GPU.GPU3D.KartMapEnabled() &&
+                !NDS4MiSTer::Trace2DEnabled() && !NDS4MiSTer::CompositeLineEnabled() &&
+                !NDS4MiSTer::CompositeLineBypassEnabled())
+            {
+                BGOBJLine[0] = static_cast<u32>(backdrop);
+                if (DrawKartLayers<true>(dst))
+                {
+                    if (Parent.StageProfileEnabled)
+                        ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+                    return;
+                }
+            }
             backdrop |= (backdrop << 32);
 
             // When BG0 is the first layer drawn, no earlier BG or sprite
@@ -1144,10 +1320,61 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
 
     }
 
-    PrepareWindowMask();
+    // The preview alternates a direct-color bitmap and an OBJ-only view
+    // on B. Neither has windows, a second visible layer or BG blending.
+    const auto kartCameraLine = [&](u32* out) {
+        if (!GPU2D.Num || !GPU.CaptureEnable || !GPU.ScreensEnabled ||
+            !GPU.GPU3D.KartMapEnabled() || GPU2D.BlendCnt != 0x3f40u ||
+            NDS4MiSTer::Trace2DEnabled() || NDS4MiSTer::CompositeLineEnabled() ||
+            NDS4MiSTer::CompositeLineBypassEnabled())
+            return false;
+        const u32 backdrop = BGOBJLine[0];
+        const auto expand = [](u32 c) {
+            return ((c & 31u) << 1) | ((c & 0x3e0u) << 4) | ((c & 0x7c00u) << 7);
+        };
+        if (GPU.CaptureCnt == 0x80330010u && GPU.GPU2D_A.DispCnt == 0x10308u &&
+            GPU2D.DispCnt == 0x10425u && GPU2D.LayerEnable == 4 &&
+            GPU2D.BGCnt[2] == 0x4084u && GPU2D.BGRotA[0] == 256 &&
+            !GPU2D.BGRotC[0] && !GPU2D.BGXRefInternal[0] &&
+            u32(GPU2D.BGYRefInternal[0]) < 0x10000u)
+        {
+            const auto* bg = reinterpret_cast<const u16*>(GPU.VRAMFlat_BBG) +
+                             (GPU2D.BGYRefInternal[0] & 0xff00);
+            for (unsigned x=0; x<256; ++x)
+            {
+                const u32 c = bg[x];
+                out[x] = (c & 0x8000u) ? 0x04000000u | expand(c) : backdrop;
+            }
+            return true;
+        }
+        if (GPU.CaptureCnt != 0x80320010u || GPU.GPU2D_A.DispCnt != 0x11308u ||
+            GPU2D.DispCnt != 0x11025u || GPU2D.LayerEnable != 0x10)
+            return false;
+        const auto* palette = reinterpret_cast<const u16*>(&GPU.Palette[0x600]);
+        for (unsigned x=0; x<256; ++x)
+        {
+            const u32 obj = NumSprites ? OBJLine[x] : 0u;
+            if (!(obj & OBJ_IsOpaque))
+                out[x] = backdrop;
+            else if ((obj & (0xff000000u | OBJ_DirectColor)) == (0xd0000000u | OBJ_DirectColor))
+                out[x] = 0xff000000u | expand(obj);
+            else
+            {
+                const u16 raw = (obj & OBJ_DirectColor) ? (obj & 0x7fffu) :
+                    (obj & OBJ_StandardPal) ? palette[obj & 0xffu] : GPU2D.GetOBJExtPal()[obj & 0xfffu];
+                const u32 color = expand(raw) | ((raw & 0x8000u) >> 7);
+                out[x] = ColorComposite(x, (obj & 0xff000000u) | color, backdrop);
+            }
+        }
+        return true;
+    };
 
-    ApplySpriteMosaicX();
-    CurBGXMosaicTable = MosaicTable[GPU2D.BGMosaicSize[0]].data();
+    if (kartCameraLine(dst))
+    {
+        if (Parent.StageProfileEnabled)
+            ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+        return;
+    }
 
     // Spirit Tracks alternates the camera captured into LCDC C/D. Engine
     // A contains only the 3D plane on sprite-free rows. On engine B all

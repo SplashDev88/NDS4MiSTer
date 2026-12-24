@@ -29,6 +29,8 @@
 #include "FIFO.h"
 #include "NDS4MiSTerGeometryProfile.h"
 
+namespace nds4mister::replay { class GxMatrixPrefix; }
+
 namespace melonDS
 {
 
@@ -102,6 +104,7 @@ class NDS;
 
 class GPU3D
 {
+    friend class ::nds4mister::replay::GxMatrixPrefix;
 public:
     GPU3D(melonDS::GPU& gpu) noexcept;
     ~GPU3D() noexcept = default;
@@ -275,6 +278,9 @@ public:
     bool FieldHashEnabled() const noexcept { return FieldHash; }
     void SetVectorWDepthEnabled(bool enabled) noexcept { VectorWDepth = enabled; }
     bool VectorWDepthEnabled() const noexcept { return VectorWDepth; }
+    void SetKartModelRendering(bool enabled) noexcept { KartModelRendering = enabled; }
+    bool KartMapEnabled() const noexcept { return KartModelRendering; }
+    bool KartWindowRangesEnabled() const noexcept { return KartModelRendering && !(RenderDispCnt & (1u << 7)); }
     void SetDenseModelGeometryEnabled(bool enabled) noexcept { DenseModelGeometry = enabled; }
     bool DenseModelGeometryEnabled() const noexcept { return DenseModelGeometry; }
     void SetOccludedSpanCullingEnabled(bool enabled) noexcept { CullOccludedSpans = enabled; }
@@ -355,6 +361,8 @@ public:
     // Only color, normal, texture coordinate and vertex tags qualify. A
     // full queue or any other command returns control to ordinary replay.
     bool CanQueueModelVertices() const noexcept;
+    // For prevalidated external shapes without stack pushes, pops or tests.
+    void QueueShapeWords(const std::array<u32,2>* words, u32 count) noexcept;
     template<typename Read>
     u32 WriteExternalVertexRun(u32 groups, Read read) noexcept
     {
@@ -589,6 +597,7 @@ public:
     bool FieldHash = false;
     bool VectorWDepth = false;
     bool DenseModelGeometry = false;
+    bool KartModelRendering = false;
     bool DeferModelOutput = false;
     bool GroupModelAttributes = false;
     u32 ModelTail = 0;

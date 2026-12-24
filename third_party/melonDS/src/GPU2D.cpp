@@ -683,6 +683,23 @@ void GPU2D::CalculateWindowMask(u8* windowMask, const u8* objWindow)
         }
     }
 
+    if (GPU.GPU3D.KartWindowRangesEnabled())
+    {
+        // The horizontal latch can carry in from the preceding scanline.
+        // The end test wins on equal coordinates. OBJ remains underneath.
+        const auto paint = [windowMask](u8& flags, const u8* coords, u8 color) {
+            const unsigned start = coords[0], end = coords[1];
+            if (flags == 3)
+                memset(windowMask, color, start < end ? start : end);
+            flags = (flags & ~2u) | (start > end ? 2u : 0u);
+            if ((flags & ~2u) == 1u && start != end)
+                memset(windowMask + start, color, start < end ? end - start : 256u - start);
+        };
+        if (DispCnt & (1<<14)) paint(Win1Active, Win1Coords, WinCnt[1]);
+        if (DispCnt & (1<<13)) paint(Win0Active, Win0Coords, WinCnt[0]);
+        return;
+    }
+
     if (DispCnt & (1<<14))
     {
         // window 1

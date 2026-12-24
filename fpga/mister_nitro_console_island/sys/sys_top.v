@@ -537,6 +537,7 @@ always@(posedge clk_sys) begin
             // Use the exact raster gate so opening the menu cannot change
             // receiver decimation. All other modes retain the fine grid.
             if(cmd == 'h46 && cnt == 2) io_dout_sys <= nds_dv1_side_native_menu ? 16'h4e51 : 16'h4e50;
+            if(cmd == 'h46 && cnt == 3) io_dout_sys <= 16'h4c54; // Large Main, Large Touch and scaling controls
 `endif
 			if(cmd == 'h25) {led_overtake, led_state} <= io_din;
 `ifdef NDS_PIXEL_GRID
@@ -1108,7 +1109,11 @@ end
 reg  ar_md_start;
 wire ar_md_busy;
 reg  [11:0] ar_md_mul1, ar_md_mul2, ar_md_div;
-wire [11:0] ar_md_res;
+// The non-limiting extent can exceed 4095, e.g. 1920 * 512 / 192
+// in rotated Full Screen. Saturate before the window clamp to avoid
+// wrapping the result to 1024 and shortening a 1080-line picture.
+wire [23:0] ar_md_quotient;
+wire [11:0] ar_md_res = |ar_md_quotient[23:12] ? 12'hfff : ar_md_quotient[11:0];
 
 sys_umuldiv #(12,12,12) ar_muldiv
 (
@@ -1119,7 +1124,7 @@ sys_umuldiv #(12,12,12) ar_muldiv
 	.mul1(ar_md_mul1),
 	.mul2(ar_md_mul2),
 	.div(ar_md_div),
-	.result(ar_md_res)
+	.result(ar_md_quotient)
 );
 
 reg [11:0] hmin;

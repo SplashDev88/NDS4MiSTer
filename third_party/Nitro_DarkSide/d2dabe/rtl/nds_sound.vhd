@@ -567,6 +567,7 @@ begin
       variable n      : integer;
       variable spw    : unsigned(2 downto 0);
       variable v_pos  : unsigned(2 downto 0);
+      variable v_lane : unsigned(2 downto 0);
       variable v_sub  : integer range 0 to 7;
       variable v_byte : unsigned(7 downto 0);
       variable v_half : unsigned(15 downto 0);
@@ -576,6 +577,8 @@ begin
       variable v_fraction : integer range 0 to 11;
       attribute multstyle : string;
       attribute multstyle of v_product : variable is "dsp";
+      variable v_mask : signed(15 downto 0);
+      variable v_sum  : signed(17 downto 0);
       variable v_diff : integer range 0 to 65535;
       -- Maximum ADPCM delta is 32767/8 + 32767/4 + 32767/2 +
       -- 32767 = 61436. Include the unclamped sum and the header's -32768.
@@ -780,13 +783,30 @@ begin
                         elsif (chan(i).curv = '1') then
                            v_sub := to_integer(chan(i).subpos);
 
+                           -- Share the word selector across PCM16, PCM8 and ADPCM.
+                           -- Lane numbers are nibble offsets. A format change
+                           -- can leave a subposition beyond the new word width.
+                           case chan(i).format is
+                              when "01" => v_lane := chan(i).subpos(0) & "00";
+                              when "00" => v_lane := chan(i).subpos(1 downto 0) & '0';
+                              when others => v_lane := chan(i).subpos;
+                           end case;
+                           if v_lane(2) = '1' then
+                              v_half := unsigned(chan(i).curw(31 downto 16));
+                           else
+                              v_half := unsigned(chan(i).curw(15 downto 0));
+                           end if;
+                           if v_lane(1) = '1' then v_byte := v_half(15 downto 8);
+                           else v_byte := v_half(7 downto 0); end if;
+                           if v_lane(0) = '1' then v_nib := v_byte(7 downto 4);
+                           else v_nib := v_byte(3 downto 0); end if;
                            -- decode one sample from the current word
                            case chan(i).format is
                               when "00" =>   -- PCM8
-                                 v_byte := resize(shift_right(unsigned(chan(i).curw), v_sub*8), 8);
+                                 if v_sub >= 4 then v_byte := (others => '0'); end if;
                                  chan(i).cursmp <= signed(std_logic_vector(v_byte) & x"00");
                               when "01" =>   -- PCM16
-                                 v_half := resize(shift_right(unsigned(chan(i).curw), v_sub*16), 16);
+                                 if v_sub >= 2 then v_half := (others => '0'); end if;
                                  chan(i).cursmp <= signed(v_half);
                               when others => -- ADPCM
                                  if (chan(i).adhdr = '1') then
@@ -801,7 +821,6 @@ begin
                                        chan(i).adidx_l <= v_i;
                                     end if;
                                  else
-                                    v_nib  := resize(shift_right(unsigned(chan(i).curw), v_sub*4), 4);
                                     -- generic, so only one of these synthesises
                                     if (ADPCM_TABLE_RAM /= 0) then
                                        v_step := adstep_q(i);
@@ -820,13 +839,21 @@ begin
                                     if (v_nib(1) = '1') then v_fraction := v_fraction + (v_step mod 8)/2; end if;
                                     if (v_nib(2) = '1') then v_fraction := v_fraction + (v_step mod 8);   end if;
                                     v_diff := to_integer(v_product) + v_fraction;
-                                    v_smp := to_integer(chan(i).adval);
-                                    if (v_nib(3) = '1') then
-                                       v_smp := v_smp - v_diff;
-                                       if (v_smp < -16#7FFF#) then v_smp := -16#7FFF#; end if;
+                                    -- Complement both sides for subtraction:
+                                    -- not ((not sample) + delta) = sample - delta.
+                                    -- The extended sum cannot fall below -32768.
+                                    -- In subtract mode 32767 also saturates, as
+                                    -- its complement -32768 is below -32767.
+                                    v_mask := (others => v_nib(3));
+                                    v_sum := resize(chan(i).adval xor v_mask, 18)
+                                             + to_signed(v_diff, 18);
+                                    if (v_sum(17) = '0' and
+                                        (v_sum(16 downto 15) /= "00" or
+                                         (v_nib(3) = '1' and unsigned(v_sum(14 downto 0)) = 32767))) then
+                                       if v_nib(3) = '1' then v_smp := -32767;
+                                       else v_smp := 32767; end if;
                                     else
-                                       v_smp := v_smp + v_diff;
-                                       if (v_smp > 16#7FFF#) then v_smp := 16#7FFF#; end if;
+                                       v_smp := to_integer(v_sum(15 downto 0) xor v_mask);
                                     end if;
                                     v_i := chan(i).adidx + ADPCM_IDXD(to_integer(v_nib(2 downto 0)));
                                     if (v_i < 0) then v_i := 0; end if;

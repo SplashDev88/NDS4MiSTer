@@ -17,7 +17,7 @@ using Dut=Vnds_fpga3d;
 #include <fstream>
 using namespace fpga3d;
 #ifdef HASHED_TRANSPORT_EXPERIMENT
-constexpr uint32_t TestReadyMagic=HashedMagic;
+constexpr uint32_t TestReadyMagic=TiledMagic;
 #elif defined(SEGMENTED_TRANSPORT_EXPERIMENT)
 constexpr uint32_t TestReadyMagic=SegmentedMagic;
 #else

@@ -19,7 +19,7 @@ set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC OFF
 set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION OFF
 set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF
 set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 2.0
-set_global_assignment -name FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION ALWAYS
+# Use default routability effort to allow denser LAB packing.
 # Remove equivalent redundant logic before placement. Keep normal setup and
 # default hold repair, as in the working rc.7 build. Mux
 # restructuring and pre-mapping resynthesis were tested together and rejected

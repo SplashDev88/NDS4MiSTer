@@ -29,12 +29,19 @@ module nds_fpga3d_port_mux (
  // must be registered, including the idle/empty-client handoff.
  wire selected=owner;
  wire enqueued=!locked && !reset && (selected?a_request:c_request);
+ // The outer arbiter captures a command into a registered queue.
+ // Present an accelerator read during the local capture cycle. A busy
+ // outer port gets the identical registered payload until it accepts.
+ wire direct_read=!reset && !locked && selected && a_rd && !a_wr;
  always_comb begin
   rd=locked && !issued && read_pending && !reset;
   // Retain the first beat until physical acceptance. The accelerator then
   // supplies each subsequent beat and holds it through DDR waitrequest.
   wr=locked && !read_pending && (!issued || remaining<pending_burst) && !reset;
   burst=pending_burst;addr=pending_addr;din=(issued && remaining<pending_burst)?a_din:pending_data;be=pending_be;
+  if(direct_read)begin
+   rd=1;burst=a_burst;addr=a_addr;be=a_be;din=a_din;
+  end
   c_busy=1;a_busy=1;
   if(!reset && !locked)begin
    if(selected)a_busy=0;else c_busy=0;
@@ -53,7 +60,7 @@ module nds_fpga3d_port_mux (
   end else begin
    if(enqueued)begin
     locked<=1;read_pending<=selected?a_rd:c_rd;
-    remaining<=selected?a_burst:c_burst;grant_dwell<=0;issued<=0;
+    remaining<=selected?a_burst:c_burst;grant_dwell<=0;issued<=direct_read && !busy;
     pending_burst<=selected?a_burst:c_burst;pending_addr<=selected?a_addr:c_addr;
     pending_data<=selected?a_din:c_din;pending_be<=selected?a_be:c_be;
     if(selected ? ((a_wr && a_burst>128)||(a_rd && a_wr)||a_burst==0) :

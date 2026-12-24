@@ -19,6 +19,8 @@ module nds_nitro_console_island (
     input  logic        media_reset,
     input  logic        enable,
     input  logic [1:0]  video_layout_select,
+    input  tri0         video_large_main_select, video_full_screen_select,
+    output logic        video_large_main_active, video_full_screen_active,
     input  logic        video_screen_order_select,
     input  logic [1:0]  video_gap_select,
     input  logic        video_fps_select,
@@ -1647,6 +1649,8 @@ nds_nitro_video_scanout scanout (
     .external_quiescent(h3d_scanout_external_quiescent),
     .pf_frame_bank,.pf_external,
     .layout_select(video_layout_select),
+    .large_main_select(video_large_main_select), .large_main_active(video_large_main_active),
+    .full_screen_select(video_full_screen_select), .full_screen_active(video_full_screen_active),
     .screen_order_select(video_screen_order_select),
     .gap_select(video_gap_select),.fps_select(video_fps_select),
     .fps_words(video_fps_words),
@@ -2183,7 +2187,7 @@ nds_fpga3d_port_mux fpga3d_control_mux (
  .valid(ctl_mux_valid),.accepted(ctl_mux_accepted),.protocol_error(f3d_mux_protocol_error)
 );
 
-nds_h3d_ddr_fabric h3d_ddr_fabric (
+nds_h3d_ddr_fabric #(.H3D_READ_HANDOFF(1'b1)) h3d_ddr_fabric (
     .clk(ddr_clk), .reset(h3d_fabric_reset),
     .legacy_scanout_pending(fb6_pending),
     .legacy_read(DDRAM_RD), .legacy_write(DDRAM_WE),

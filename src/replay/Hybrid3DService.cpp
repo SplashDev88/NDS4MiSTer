@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include "replay/MkdsBUpdateBatch.h"
+#include "replay/KartHorizon.h"
 #include "../common/GraphicsControl.h"
 #include "../common/FrameActivity.h"
 #include "Args.h"
@@ -998,6 +999,8 @@ class FieldLists {
     bool ready_ = false;
     bool nsmb_shapes_ = false;
     std::array<unsigned,9> final_restore_ {};
+    using ShapeWord = std::array<std::uint32_t,2>;
+    std::array<std::vector<ShapeWord>,9> decoded_;
 
 
     static bool token(unsigned cmd, unsigned arg) {
@@ -1072,6 +1075,9 @@ public:
         if (count_>final_restore_.size()) return false;
         for (unsigned i=0;i<count_;++i) {
             unsigned events=0, restore=32;
+            auto& decoded = decoded_[i];
+            decoded.clear();
+            decoded.reserve(lists_[i].size()*3);
             bool begin=false, half=false;
             for (const auto& record: lists_[i]) {
                 const bool packed=frame_packet::record_kind(record)==Kind::GxPacked;
@@ -1081,6 +1087,7 @@ public:
                     const auto arg=packed?frame_packet::packed_gx_data(record,j):unsigned(record.data);
                     ++events;
                     if (half && tag!=0x23) return false;
+                    decoded.push_back({arg,static_cast<std::uint32_t>(tag)});
                     switch (tag) {
                     case 0x14:
                         if (arg>30) return false;
@@ -1101,6 +1108,10 @@ public:
         return true;
     }
     unsigned finalRestore(unsigned i) const { return final_restore_[i]; }
+    const ShapeWord* shapeWords(unsigned i) const {
+        return nsmb_shapes_ && i<count_ && decoded_[i].size()==prefix_events_[i] ?
+            decoded_[i].data() : nullptr;
+    }
     bool loadBones(const std::string& path, unsigned player) {
         if (player==9) {
             count_=9; table_bytes_=47396; crc_=774906067u; max_records_=768;
@@ -1193,12 +1204,12 @@ public:
         for (auto it=packet.begin()+first;it!=packet.end();++it) {
             const auto& r=*it;
             if (!hasRef(r)) {
-                if (!links) {
+                if (!links && !nsmb_shapes_) {
                     if (work_.size()+omitted>=MaxExpanded) return false;
                     work_.push_back(r);
                     continue;
                 }
-                // Small field references are interspersed with ordinary
+                // NSMB shapes and linked field references sit among ordinary
                 // matrix/texture traffic. Copy each ordinary span in one go.
                 auto end=it+1;
                 while (end!=packet.end() && !hasRef(*end)) ++end;
@@ -1864,6 +1875,12 @@ public:
                 << " replay_peak=" << replay_queue_high_water_.load(std::memory_order_relaxed)
                 << " replay_full=" << replay_queue_full_polls_.load(std::memory_order_relaxed)
                 << " capacity=" << ReplayQueueCapacity << '\n';
+        if (mkds_b_batch_) for (unsigned i=0;i<5;i++) {
+            const auto& st=kart_stops_[i];
+            std::cerr << "H3D_KART_STOP id=" << i << " count=" << st.count
+                      << " tag=" << st.last_tag << " data=" << st.last_data << std::endl;
+        }
+        if (mkds_b_batch_) std::cerr << "H3D_KART_LOOKAHEAD packets=" << kart_obsolete_packets_ << " scene=" << kart_scene_checks_ << " age=" << kart_age_checks_ << std::endl;
         if (mkds_b_batch_) std::cerr << "H3D_MKDS_B_BATCH completed=" << mkds_b_batch_->completed
             << " committed=" << mkds_b_batch_->committed << " coalesced=" << mkds_b_batch_->coalesced
             << " fallbacks=" << mkds_b_batch_->fallbacks << '\n';
@@ -2222,8 +2239,10 @@ private:
         std::chrono::steady_clock::time_point readback_received {};
         gx_readback::Snapshot prefix_snapshot {};
         std::uint32_t swap_lcd = 0;
+        kart_horizon::Markers kart;
         bool visible_swap = false;
         bool prefix_published = false;
+        unsigned kart_fence_credit = 0;
     };
 
     // Beta100's NSMB map transition latched the FPGA console-source overflow
@@ -2367,13 +2386,20 @@ private:
         // previous one before display. Keep every geometry command and
         // finish the derived screen coordinates when a bank is used.
         const bool unovaModels = fpga3d::sequelBands || fpga3d::unovaIndexedTextures;
-        const bool deferredModels = unovaModels ||
+        // Kart can replace several complete geometry banks between pictures.
+        // Preserve every command and defer eligible projection until the
+        // existing PrepareModelOutput fence just before Start3DRendering.
+        const bool kartModels = fpga3d::kartTextureBanks &&
+            matched_display_test_ && matched_full_rate_ && !arm_video_engine_b_only_ &&
+            !matched_recovery_skip_enabled_;
+        const bool deferredModels = unovaModels || kartModels ||
             (fpga3d::spiritShadowStrips && matched_display_test_ &&
              !arm_video_engine_b_only_ && !matched_recovery_skip_enabled_);
         // Keep NSMB fixed-W projection and immediate output. Share the
         // exact dense geometry pipeline and adjacent attribute decoding only.
         const bool platformModels = bg_palette_ && matched_display_test_ &&
             !arm_video_engine_b_only_ && !matched_recovery_skip_enabled_;
+        nds_->GPU.GPU3D.SetKartModelRendering(kartModels);
         nds_->GPU.GPU3D.SetDenseModelGeometryEnabled(deferredModels || platformModels);
         // Adjacent texture coordinates and vertices can use the
         // two-command path without changing their order or GX cycles.
@@ -2388,7 +2414,7 @@ private:
         const bool tiled3DLayer = sprite_spans_without_aa_ || colored_quads_;
         nds_->GPU.GPU2D_A.SetVector3DLayerEnabled(tiled3DLayer || bg_palette_);
         nds_->GPU.GPU2D_A.SetWindowlessAffineRows(summon_hud_);
-        nds_->GPU.GPU2D_B.SetWindowlessAffineRows(summon_hud_);
+        nds_->GPU.GPU2D_B.SetWindowlessAffineRows(summon_hud_ || kartModels);
         nds_->GPU.GPU2D_A.SetOpaque3DSeedEnabled(opaque_3d_seed_ || tiled3DLayer, tiled3DLayer);
         nds_->GPU.GPU2D_A.SetZeroBrightnessEnabled(zero_brightness_);
         nds_->GPU.GPU2D_B.SetZeroBrightnessEnabled(zero_brightness_);
@@ -2426,10 +2452,16 @@ private:
         matrix_prefix_.reset();
         matrix_prefix_.materialVector(material_vector_);
         matrix_prefix_.reuse_box_tests(lunar_knights_);
+        kart_on_demand_ = paired_texcoords_ && matrix_prefix_mode_ == 2 &&
+            nds_->ARM9ClockShift == 1;
+        kart_pending_ = kart_tail_ = 0;
+        kart_seed_ready_.store(false, std::memory_order_relaxed);
+        if (kart_on_demand_) matrix_prefix_.invalidate();
         if (mkds_b_batch_) *mkds_b_batch_ = {};
 
         active_prefix_snapshot_ = nullptr;
         active_prefix_published_ = false;
+        active_kart_credit_ = 0;
         arm_video_shadow_ = nds4mister::ArmVideoShadow {};
         if (asynchronous_plane_publication_ || arm_video_render_shadow_ ||
             arm_video_engine_b_only_) {
@@ -2508,6 +2540,7 @@ private:
         arm_video_render_in_flight_ = false;
         arm_video_render_this_frame_ = false;
         last_spirit_capture_ = {};
+        last_kart_capture_ = {};
         arm_video_skipped_frames_ = 0;
         matched_recovery_pacer_.reset();
         last_upper_polygons_ = 0;
@@ -2627,6 +2660,16 @@ private:
 
     PollResult poll_replay_input()
     {
+        // Select once per packet. Keep Kart lookahead and its marker
+        // checks out of the inner loop for other cartridges.
+        if (mkds_b_batch_ || kart_on_demand_ || fpga3d::kartTextureBanks)
+            return poll_replay_input_impl<true>();
+        return poll_replay_input_impl<false>();
+    }
+
+    template<bool Kart>
+    PollResult poll_replay_input_impl()
+    {
         if (!shared_session_current(true))
             return fail_result(
                 FaultBadSession, "H3D1 session changed during packet polling");
@@ -2671,7 +2714,10 @@ private:
         // Keep diagnostics on the expanded stream. The queue can reference a
         // model only with a checked cartridge table and complete shape grammar.
         packet.field_links.clear();
-        if (bones_ && !bones_->expand(packet.records))
+        const bool link_shapes = bones_ && bg_palette_ && matrix_prefix_mode_ &&
+            !phantom_models_.active() && !field_lists_.active() && !gx_capture_ &&
+            !pipeline_profile_enabled_ && texture_trace_path_.empty();
+        if (bones_ && !bones_->expand(packet.records, link_shapes ? &packet.field_links : nullptr))
             return fail_result(FaultBadEvent, "Invalid NSMB geometry reference");
         const bool use_phantom_links = phantom_models_.active() && matrix_prefix_mode_ &&
             !field_lists_.active() && !gx_capture_ && !pipeline_profile_enabled_ &&
@@ -2687,6 +2733,12 @@ private:
         if (field_lists_.active() && !field_lists_.expand(packet.records,
                 link_models ? &packet.field_links : nullptr))
             return fail_result(FaultBadEvent, "Invalid field reference");
+        // Leave the scheduling thresholds in units of expanded records.
+        auto service_records = packet.records.size();
+        if (link_shapes) {
+            for (const auto& link : packet.field_links)
+                service_records += bones_->model(link.id).size() - 1;
+        }
         if (timeline_) {
             const auto query = !packet.records.empty() &&
                 frame_packet::record_kind(packet.records.back()) ==
@@ -2702,17 +2754,17 @@ private:
                 nds4mister::crash::CausalTimeline::micros(consumer_.acquisition_started()));
             trace(TimelineLane::Intake, TimelineKind::AcquireEnd,
                 packet_header_.packet_sequence, packet_header_.frame,
-                static_cast<std::uint32_t>(packet.records.size()), query);
+                static_cast<std::uint32_t>(service_records), query);
         }
         // Do not restart an expired deadline. The same budget covers
         // acquisition, validation and reply on committed NSMB queries.
         if (!startedEarly &&
             scoped_query_priority_ && !packet.records.empty() &&
-            (useQueryPriority(bg_palette_, packet.records.size(), short_reply_limit_) ||
+            (useQueryPriority(bg_palette_, service_records, short_reply_limit_) ||
              (material_vector_ && player_four_ && matrix_prefix_.heavyMaterials() &&
-              nsmb_replies_.combinedQuery(packet_header_.frame, packet.records.size(), short_reply_limit_)) ||
+              nsmb_replies_.combinedQuery(packet_header_.frame, service_records, short_reply_limit_)) ||
              (material_vector_ && player_four_ && bg_palette_ && nsmb_replies_.onePacketTail() &&
-              packet.records.size()>128u && packet.records.size()<=1024u &&
+              service_records>128u && service_records<=1024u &&
               packet_header_.flags==frame_packet::FlagContinuation &&
               !phantom_models_.active() && !field_lists_.active() &&
               !gx_capture_ && texture_trace_path_.empty())) &&
@@ -2725,14 +2777,35 @@ private:
             input_started = std::chrono::steady_clock::now();
 
         packet.header = packet_header_;
+        if (Kart && kart_on_demand_ && kart_pending_) {
+            // While the DS waits it may emit LCD-only packets. They cannot
+            // change an idle matrix bank. Do not adopt a stale seed after
+            // any possible intervening write or a different request.
+            if (kart_seed_ready_.load(std::memory_order_acquire)) {
+                if (kart_seed_id_ == kart_pending_) {
+                    matrix_prefix_ = std::move(kart_seed_);
+                    kart_tail_ = 8;
+                }
+                kart_seed_ready_.store(false, std::memory_order_release);
+                kart_pending_ = 0;
+            } else {
+                for (const auto& e : packet.records)
+                    if (frame_packet::record_kind(e) != frame_packet::RecordKind::HBlank) {
+                        kart_pending_ = 0;
+                        break;
+                    }
+            }
+        }
         packet.prefix_snapshot[0] = 0;
         packet.prefix_published = false;
+        packet.kart_fence_credit = 0;
 
         if (pipeline_profile_enabled_ || pacing_trace_enabled_)
             packet.readback_received = !packet.records.empty() &&
                 frame_packet::record_kind(packet.records.back()) ==
                     frame_packet::RecordKind::GxReadbackFence ?
                 input_started : std::chrono::steady_clock::time_point {};
+        packet.kart = {};
         bool saw_swap = false;
         // The existing list verifier requires complete BEGIN/END pairs,
         // no matrix writes and no incomplete VTX_16 parameters.
@@ -2744,6 +2817,11 @@ private:
         auto next_phantom=use_phantom_links ? phantom_models_.start(0) : std::size_t(-1);
         unsigned slice_index=0;
         auto next_slice=field_vertices_ ? field_lists_.next_slice(0) : std::size_t(-1);
+        // With no matrix shadow or diagnostics, the intake side only
+        // validates tag triples. The replay worker still sees every word.
+        const bool kartValidateRuns = Kart && kart_on_demand_ && !matrix_prefix_.valid() &&
+            !bones_ && !use_phantom_links && !field_vertices_ &&
+            !gx_capture_ && !pipeline_profile_enabled_ && texture_trace_path_.empty();
         for (std::size_t index = 0; index < packet.records.size(); ++index) {
             // Do not let an unusually expensive prefix retain extra priority
             // indefinitely. Check every64 records; a single record (including
@@ -2756,6 +2834,57 @@ private:
                     FaultBadFrame,
                     "record followed SWAP_BUFFERS in one frame packet");
             const auto kind = frame_packet::record_kind(record);
+            if (kartValidateRuns && kind == frame_packet::RecordKind::GxPacked &&
+                !matrix_prefix_.valid()) {
+                // Bound each run at both existing service checkpoints. Keep
+                // NOP payload and SWAP placement checks on the scalar path.
+                const auto limit = std::min<std::size_t>(
+                    packet.records.size()-index, std::min<std::size_t>(
+                        64u-(index&63u), HeartbeatPollInterval-heartbeat_poll_count_));
+                std::size_t n=0;
+                for (; n<limit; ++n) {
+                    const auto& item=packet.records[index+n];
+                    if (frame_packet::record_kind(item)!=frame_packet::RecordKind::GxPacked ||
+                        !kartPackedTags(item.metadata)) break;
+                }
+                if (n) {
+                    events_applied_+=3*n;
+                    heartbeat_poll_count_+=static_cast<std::uint32_t>(n-1);
+                    heartbeat();
+                    index+=n-1;
+                    continue;
+                }
+            }
+            if (Kart && mkds_b_batch_) {
+                auto reject = [&](unsigned index) {
+                    auto& st=kart_stops_[index];
+                    ++st.count;
+                    st.last_tag=record.metadata;
+                    st.last_data=record.data;
+                    packet.kart.stop();
+                };
+                using K = frame_packet::RecordKind;
+                if (kind == K::HBlank) {
+                    if (record.address_or_aux == 0 || record.address_or_aux == 192)
+                        packet.kart.line(record.address_or_aux);
+                } else if (kind == K::GxReadbackFence) reject(0);
+                else if (kind == K::GxRegister || kind == K::Gpu2DRegister) {
+                    const auto addr = record.address_or_aux & ~3u;
+                    // The map refresh rewrites the same B display word twice.
+                    // Only accept the precise full write in the batch parser.
+                    // The consumer separately requires B to have that value.
+                    const bool redundantB = record.address_or_aux == 0x04001000u &&
+                        (record.metadata & 0xfffffu) == 0xf0205u &&
+                        record.data == nds4mister::replay::MkdsBUpdateBatch::RaceDisplay;
+                    // The current A/B controls are also checked by kartScene.
+                    const bool redundantA = record.address_or_aux == 0x04000000u &&
+                        (record.metadata & 0xfffffu) == 0xf0205u && record.data == 0x1f108u;
+                    if (addr == 0x04001000u && !redundantB) reject(1);
+                    if (addr == 0x04000000u && !redundantA) reject(2);
+                    if (addr == 0x04000064u) reject(3);
+                    if (addr == 0x04000304u) reject(4);
+                }
+            }
             if (kind == frame_packet::RecordKind::HBlank && bg_palette_)
                 nsmb_replies_.noteLine(record.address_or_aux);
             if (kind == frame_packet::RecordKind::HBlank && (timeline_ || field_lists_.active())) {
@@ -2776,6 +2905,18 @@ private:
                     if (restore<31) matrix_prefix_.command(0x14,restore);
                     events_applied_+=block.events;
                     index+=block.size-1;
+                    heartbeat();
+                    continue;
+                }
+                // A busy prefix cannot use the shape summary. Replay the
+                // checked commands in order, including every matrix restore.
+                if (link_shapes) {
+                    std::size_t n=0;
+                    for (const auto& command : bones_->model(block.model)) {
+                        if ((n++ & 63u)==0) query_priority.checkpoint();
+                        if (!apply_matrix_prefix(command,packet)) return PollResult::Fault;
+                    }
+                    events_applied_+=block.events;
                     heartbeat();
                     continue;
                 }
@@ -2828,7 +2969,8 @@ private:
                     continue;
                 }
             }
-            if ((colored_quads_ || bg_palette_ || field_vertices_) && frame_packet::packed_vertex_words(record)) {
+            if ((colored_quads_ || bg_palette_ || field_vertices_ || fpga3d::kartTextureBanks) &&
+                frame_packet::packed_vertex_words(record)) {
                 // These words accept any 32-bit payload. The matrix prefix is
                 // their only intake-side consumer; the renderer still replays all three.
                 if (matrix_prefix_mode_) {
@@ -2923,7 +3065,8 @@ private:
         field_reply_.disarm();
         std::uint64_t replyStamp = 0;
         if (matrix_prefix_mode_ == 2 && packet.prefix_snapshot[0] &&
-            !(packet.prefix_snapshot[gx_readback::StatusWord] & 0x08000001u)) {
+            (!(packet.prefix_snapshot[gx_readback::StatusWord] & 0x08000001u) ||
+             (Kart && kart_on_demand_ && matrix_prefix_.kartFrozen()))) {
             // Keep the canonical response for local replay verification.
             // Only the prepared reader understands the additional transforms.
             gx_readback::Snapshot packet_copy;
@@ -2974,7 +3117,7 @@ private:
             if (startedEarly)
                 trace(TimelineLane::Intake,static_cast<TimelineKind>(23),
                     packet_header_.packet_sequence,packet_header_.frame,
-                    packet.records.size(),boosted);
+                    service_records,boosted);
         } else {
             query_priority.release();
         }
@@ -3003,13 +3146,24 @@ private:
             replay_slot_reuses_.fetch_add(1, std::memory_order_relaxed);
 
         // Store this with the published packet, never on a shared live cursor.
+        if (Kart && kart_on_demand_) {
+            if (!packet.records.empty() && frame_packet::record_kind(packet.records.back()) ==
+                frame_packet::RecordKind::GxReadbackFence) {
+                kart_tail_ = 8;
+                if (!packet.prefix_published)
+                    kart_pending_ = packet.records.back().address_or_aux;
+            } else if (saw_swap && kart_tail_ && !--kart_tail_) {
+                matrix_prefix_.invalidate();
+            }
+        }
+        if (Kart && mkds_b_batch_ && saw_swap) packet.kart.add(kart_horizon::Markers::Swap);
         packet.visible_swap = saw_swap && timeline_input_line_ < 192u;
         packet.swap_lcd = timeline_input_lcd_;
         if (saw_swap)
             trace(TimelineLane::Intake, TimelineKind::InputSwap,
                 packet_header_.packet_sequence, timeline_input_lcd_,
                 timeline_input_line_, packet_header_.frame);
-        const auto record_count = packet.records.size();
+        const auto record_count = service_records;
         if (bg_palette_)
             nsmb_replies_.finishPacket(static_cast<unsigned>(record_count),
                                         packet.prefix_published, saw_swap);
@@ -3095,9 +3249,11 @@ private:
             kind == frame_packet::RecordKind::GxPacked;
     }
 
+    template<bool ScanDuringReplay = false>
     bool apply_replay_geometry_run(
         const frame_packet::Record* records, std::size_t count,
-        std::size_t command_count)
+        std::size_t command_count, std::size_t* consumed = nullptr,
+        const std::array<std::uint32_t,2>* shape = nullptr)
     {
         if (!records || count == 0 || command_count == 0)
             return fail(FaultBadEvent, "empty mixed GX command run");
@@ -3120,6 +3276,27 @@ private:
         if (command_count > (limit - packet_timestamp_) / step)
             return fail(FaultBadEvent, "mixed GX run timestamp overflow");
 
+#ifndef NDS4MISTER_GEOMETRY_REPEAT_OBSERVER
+        // NSMB shapes are immutable after indexShapes checks their grammar.
+        // No SWAP can occur here. Each slice stops at the original GX flush,
+        // even if the next command completes a partial vertex.
+        if (shape) {
+            while (command_count) {
+                const auto n = static_cast<std::uint32_t>(std::min<std::size_t>(
+                    command_count, GeometryRunBatch - pending_geometry_commands_));
+                nds_->GPU.GPU3D.QueueShapeWords(shape, n);
+                pending_geometry_commands_ += n;
+                packet_timestamp_ += step * n;
+                last_timestamp_ = packet_timestamp_;
+                have_timestamp_ = true;
+                if (pending_geometry_commands_ == GeometryRunBatch)
+                    flush_pending_geometry();
+                shape += n;
+                command_count -= n;
+            }
+            return true;
+        }
+#endif
         const auto enqueue = [this, step](
                                  std::uint8_t command,
                                  std::uint32_t data) {
@@ -3169,8 +3346,14 @@ private:
         for (std::size_t record_index = 0;
              record_index < count; ++record_index) {
             const auto& record = records[record_index];
-            if (frame_packet::record_kind(record) ==
-                frame_packet::RecordKind::GxCommand) {
+            const auto kind = frame_packet::record_kind(record);
+            if constexpr (ScanDuringReplay) {
+                if (!geometry_record_kind(kind)) {
+                    *consumed = record_index;
+                    return true;
+                }
+            }
+            if (kind == frame_packet::RecordKind::GxCommand) {
                 enqueue(
                     frame_packet::record_tag(record),
                     static_cast<std::uint32_t>(record.data));
@@ -3184,7 +3367,7 @@ private:
             // the dense geometry path. Never cross a state change, fence
             // or batch boundary. The ordinary replay loop handles leftovers.
             if ((fpga3d::sequelBands || fpga3d::unovaIndexedTextures ||
-                 (bg_palette_ &&
+                 ((bg_palette_ || fpga3d::kartTextureBanks) &&
                   nds_->GPU.GPU3D.DenseModelGeometryEnabled())) &&
                 count - record_index >= 2 &&
                 pending_geometry_commands_ <= GeometryRunBatch - 6 &&
@@ -3229,6 +3412,7 @@ private:
                     frame_packet::packed_gx_data(record, command_index));
             }
         }
+        if constexpr (ScanDuringReplay) *consumed = count;
         return true;
     }
 
@@ -3251,6 +3435,20 @@ private:
             // applies its effect mask later in the raster worker.
             return display == 0x1f108u && sub == raceDisplay && control == 0x1du &&
                 polygons > 128u && polygons <= 2048u && (flags & 17u) == 0;
+        }
+
+        // Preview cameras capture engine A to LCDC C or D. Only let the
+        // next geometry bank run ahead. Keep the capture path's normal
+        // drain on readbacks, registers, memory traffic and end of frame.
+        static bool kartPreview(unsigned capture, unsigned banks, unsigned display,
+                                unsigned sub, unsigned control, unsigned polygons,
+                                unsigned flags) noexcept {
+            return control == 0x1du && polygons && polygons <= 2048u &&
+                (flags == 4u || flags == 6u) &&
+                ((capture == 0x80320010u && (banks & 4u) &&
+                  display == 0x11308u && sub == 0x11025u) ||
+                 (capture == 0x80330010u && (banks & 8u) &&
+                  display == 0x10308u && sub == 0x10425u));
         }
 
         // A blend from engine A and LCDC bank D back into bank D must
@@ -3367,6 +3565,18 @@ private:
             return johtoScene(display, control, polygons, flags) ||
                    (retryQueue > 16u && retryQueue <= 24u && flags == 5u && polygons >= 200u);
         }
+        static bool kartLatchedWrite(std::uint32_t addr, std::uint64_t val,
+                                     unsigned width, std::uint32_t current) noexcept {
+            // During a regular Kart race the current renderer reads
+            // RenderToonTable, copied at VBlank. Writes update ToonTable
+            // only. Pending rows finish before line 192. Keep the ordinary
+            // GX flush, access validation and ordered IO below.
+            if (addr >= 0x04000380u && addr < 0x040003c0u && width <= 2u &&
+                !(addr & ((1u << width)-1u))) return true;
+            // Identical DISP3DCNT refresh, without clearing status flags.
+            return addr == 0x04000060u && (width == 1u || width == 2u) &&
+                val == 0x1du && (current & 0x4fffu) == 0x1du;
+        }
         static bool sameUnovaControl(std::uint32_t addr, std::uint64_t val,
                                      unsigned width, std::uint32_t current) noexcept {
             // Repeat writes of the active DISP3DCNT value have no effect
@@ -3401,7 +3611,11 @@ private:
     } map_rows_;
 
     std::uint64_t kart_deferred_draws_ = 0, kart_deferred_rows_ = 0;
-    bool draw_pending_map_rows() {
+    // Private trace. 24 marks the pending row barrier, 25 its completion.
+    bool draw_pending_map_rows(unsigned why, unsigned addr=0) {
+        const unsigned rows=map_rows_.count;
+        if (mkds_b_batch_) trace(TimelineLane::Replay,static_cast<TimelineKind>(24),
+            timeline_replay_sequence_,map_rows_.frame,(why<<8)|rows,addr);
         if (mkds_b_batch_ && fpga3d::profileEnabled) {
             ++kart_deferred_draws_;
             kart_deferred_rows_ += map_rows_.count;
@@ -3409,7 +3623,7 @@ private:
         if (field_lists_.active() || map_rows_.modelCapture)
             matched_3d_trace_flags_ |= map_rows_.count << 8;
         map_rows_.modelCapture = false;
-        return map_rows_.drain(
+        const bool ok=map_rows_.drain(
             [this](unsigned line, std::uint32_t frame) {
                 return nds_->GPU.ApplyExternalRendererPhase(
                     0, line, line, 0u, 0u, frame, true, false, false);
@@ -3417,6 +3631,41 @@ private:
             [this](unsigned line, std::uint32_t frame) {
                 return finish_video_row(line, frame, 0u, true, false, {});
             });
+        if (mkds_b_batch_) trace(TimelineLane::Replay,static_cast<TimelineKind>(25),
+            timeline_replay_sequence_,map_rows_.frame,(why<<8)|rows,addr);
+        return ok;
+    }
+
+    struct KartStops {
+        std::uint64_t count=0;
+        std::uint32_t last_tag=0;
+        std::uint64_t last_data=0;
+    };
+    KartStops kart_stops_[5] {};
+    std::uint64_t kart_obsolete_packets_ = 0, kart_scene_checks_ = 0, kart_age_checks_ = 0;
+    bool old_kart_bank(const ReplayPacket& head) noexcept {
+        if (!mkds_b_batch_ || !fpga3d::kartTextureBanks || !matched_display_test_ ||
+            !matched_full_rate_ || matched_recovery_skip_enabled_ || !arm_video_render_shadow_ ||
+            arm_video_engine_b_only_ || !asynchronous_arm_video_replay_ || !arm_video_frame_ready_ ||
+            perf_replay_admission_ || gx_capture_ || head.records.size() != 1024 ||
+            late_blank_hold_) return false;
+        const auto& g=nds_->GPU;
+        if (!g.ScreensEnabled || g.CaptureEnable || (g.CaptureCnt & (1u<<31)) ||
+            !PendingMapRows::kartScene(g.GPU2D_A.DispCnt,g.GPU2D_B.DispCnt,
+                nds4mister::replay::MkdsBUpdateBatch::RaceDisplay,g.GPU3D.RenderDispCnt,
+                g.GPU3D.RenderNumPolygons,matched_3d_trace_flags_)) return false;
+        ++kart_scene_checks_;
+        const auto count=replay_queue_count();
+        if (!count || count>ReplayQueueCapacity) return false;
+        const auto latest=replay_state_.latest_input_frame();
+        if (latest < head.header.frame || latest-head.header.frame < 2) return false;
+        ++kart_age_checks_;
+        return kart_horizon::superseded(count+1, latest, [&](unsigned i)->const ReplayPacket& {
+            if (!i) return head;
+            auto index=replay_read_index_+i-1;
+            if (index>=ReplayArenaCapacity) index-=ReplayArenaCapacity;
+            return replay_queue_[index];
+        });
     }
 
     bool apply_replay_packet(const ReplayPacket& packet)
@@ -3433,6 +3682,7 @@ private:
         active_prefix_snapshot_ = packet.prefix_snapshot[0] ?
             &packet.prefix_snapshot : nullptr;
         active_prefix_published_ = packet.prefix_published;
+        active_kart_credit_ = packet.kart_fence_credit;
         if (pipeline_profile_enabled_ || pacing_trace_enabled_)
             active_readback_received_ = packet.readback_received;
         replay_packet_frame_ = packet.header.frame;
@@ -3450,10 +3700,12 @@ private:
                 // batch and timestamps span all adjacent geometry runs.
                 const auto id = packet.field_links[link++].id;
                 const bool phantom = phantom_models_.active() && !field_lists_.active();
-                const auto& model = phantom ? phantom_models_.model(id) : field_lists_.model(id);
-                const auto events = phantom ? phantom_models_.model_events(id) :
-                                              field_lists_.model_events(id);
-                if (!apply_replay_geometry_run(model.data(), model.size(), events))
+                const auto& table = bones_ && !field_lists_.active() ? *bones_ : field_lists_;
+                const auto& model = phantom ? phantom_models_.model(id) : table.model(id);
+                const auto events = phantom ? phantom_models_.model_events(id) : table.model_events(id);
+                const auto* decoded = !phantom && bones_ && &table == bones_.get() ?
+                    table.shapeWords(id) : nullptr;
+                if (!apply_replay_geometry_run(model.data(), model.size(), events, nullptr, decoded))
                     return false;
                 ++index;
                 next_link = limit();
@@ -3470,11 +3722,29 @@ private:
                     kind == frame_packet::RecordKind::GxReadbackFence)) ||
                  (kind != frame_packet::RecordKind::GxReadbackFence &&
                   kind != frame_packet::RecordKind::GxRegister)) &&
-                !draw_pending_map_rows()) return false;
+                !draw_pending_map_rows(unsigned(kind), packet.records[index].address_or_aux)) return false;
             const auto kind_index =
                 static_cast<std::uint32_t>(kind) - 1u;
             std::size_t run_end = index + 1;
             std::size_t geometry_command_count = 0;
+            // Kart packets often contain hundreds of mixed GX records. Bound
+            // the clock by three words per remaining record and find the end
+            // while queuing. Keep the exact-count path near clock overflow,
+            // at unusual shifts and for detailed record profiling.
+            if (fpga3d::kartTextureBanks && geometry_record_kind(kind) &&
+                !pipeline_profile_enabled_ && next_link - index >= 8 &&
+                next_link - index <= frame_packet::MaxRecordCount &&
+                nds_->ARM9ClockShift <= 8 && packet_timestamp_ < (1ull << 48)) {
+                const auto remaining = next_link - index;
+                std::size_t consumed = 0;
+                if (!apply_replay_geometry_run<true>(
+                        packet.records.data() + index, remaining, remaining * 3, &consumed))
+                    return false;
+                index += consumed;
+                if (packet_saw_swap_ && index != packet.records.size())
+                    return fail(FaultBadFrame, "record followed queued SWAP_BUFFERS");
+                continue;
+            }
             if (geometry_record_kind(kind)) {
                 geometry_command_count =
                     kind == frame_packet::RecordKind::GxPacked ? 3 : 1;
@@ -3701,9 +3971,18 @@ private:
                 if (!arm_video_render_shadow_ &&
                     !prepare_replay_frame(packet_frame))
                     return;
-                if (!apply_replay_packet(*packet)) return;
+                // Only BEGINs inside this packet can start omission. The
+                // owner still replays every word and every display transition.
+                const bool obsolete = old_kart_bank(*packet);
+                if (obsolete) {
+                    ++kart_obsolete_packets_;
+                    nds_->GPU.GPU3D.SetExternalGeometryDiscard(true);
+                }
+                const bool applied = apply_replay_packet(*packet);
+                if (obsolete) nds_->GPU.GPU3D.SetExternalGeometryDiscard(false);
+                if (!applied) return;
                 if (map_rows_.count && !replay_queue_count() &&
-                    !draw_pending_map_rows()) return;
+                    !draw_pending_map_rows(32)) return;
                 latest_replay_frame_.store(
                     packet_frame, std::memory_order_relaxed);
                 if (packet_flags == frame_packet::FlagFrameEnd &&
@@ -4001,7 +4280,7 @@ private:
             address_in_range(address, bytes, 0x04000600u, 0x04000613u);
     }
 
-    static bool valid_gx_command(std::uint8_t command)
+    static constexpr bool valid_gx_command(std::uint8_t command)
     {
         return command == 0 ||
             (command >= 0x10 && command <= 0x1c) ||
@@ -4010,6 +4289,17 @@ private:
             (command >= 0x40 && command <= 0x41) ||
             command == 0x50 || command == 0x60 ||
             (command >= 0x70 && command <= 0x72);
+    }
+
+    static bool kartPackedTags(std::uint32_t meta)
+    {
+        static constexpr auto legal=[] {
+            std::array<std::uint8_t,256> t{};
+            for (unsigned i=1; i<256; ++i)
+                t[i]=i!=0x50 && valid_gx_command(static_cast<std::uint8_t>(i));
+            return t;
+        }();
+        return legal[(meta>>8)&255] & legal[(meta>>16)&255] & legal[meta>>24];
     }
 
     static bool valid_gx_record(const frame_packet::Record& record)
@@ -5081,7 +5371,7 @@ private:
                 ++map_rows_.count;
                 return true;
             }
-            if (!draw_pending_map_rows()) return false;
+            if (!draw_pending_map_rows(33,line)) return false;
         }
 
         if (line == 192 && mkds_b_batch_ && !mkds_b_batch_->blank(
@@ -5365,10 +5655,39 @@ private:
                 const bool spirit_due = spirit_pair && !near_head && new_geometry &&
                     display_frame - last_spirit_capture_[bank] >= 8u && other_age < 6u &&
                     std::uint32_t(latest - replay_packet_frame_) <= 4u && queued <= 80u;
+                // The two screens share a single 3D engine during course
+                // previews. When the queue repeatedly selects just one bank,
+                // allow a fresh view of the other one before it gets older.
+                // Never drop an already eligible picture or wait for a mate.
+                const bool kart_pair = fpga3d::kartTextureBanks && gpu.ScreensEnabled &&
+                    matched_full_rate_ && !matched_recovery_skip_enabled_ &&
+                    !arm_video_engine_b_only_ && !late_blank_hold_ &&
+                    ((main_display == 0x11308u && gpu.GPU2D_B.DispCnt == 0x11025u &&
+                      capture == 0x80320010u) ||
+                     (main_display == 0x10308u && gpu.GPU2D_B.DispCnt == 0x10425u &&
+                      capture == 0x80330010u));
+                const bool kart_due = kart_pair && !near_head && new_geometry &&
+                    display_frame - last_kart_capture_[bank] >= 4u &&
+                    display_frame - last_kart_capture_[1u-bank] == 1u &&
+                    ((std::uint32_t(latest - replay_packet_frame_) <= 2u && queued <= 24u) ||
+                     (display_frame - last_kart_capture_[bank] >= 6u &&
+                      std::uint32_t(latest - replay_packet_frame_) <= 3u && queued <= 36u));
+                // Dawn streams several packets per picture. After one missed
+                // picture, admit the next complete swap at age two if the
+                // normal packet limit still holds. Do not extend the window
+                // again until another picture has actually been presented.
+                const bool dawn_due = dawn_damage_probe_ && !near_head &&
+                    matched_full_rate_ && !matched_recovery_skip_enabled_ &&
+                    arm_video_frame_ready_ && arm_video_skipped_frames_ == 1u &&
+                    new_geometry && std::uint32_t(latest - replay_packet_frame_) == 2u &&
+                    queued <= matched_packet_limit_ && queued <= 16u &&
+                    !arm_video_engine_b_only_ && !late_blank_hold_ &&
+                    !gpu.CaptureEnable && !(capture & (1u << 31));
                 const bool allowed = golden_title ? capture_camera : menu_capture ||
                     (unova_backdrop_enabled_ && unova_room_capture()) || prologue_camera ||
-                    !repeat_geometry && (spirit_due || outdoor_fresh || center_retry || blend_due || model_due || field_due || map_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
+                    !repeat_geometry && (kart_due || spirit_due || outdoor_fresh || center_retry || blend_due || model_due || field_due || map_due || dawn_due || late_view || fresh_scene || (matched_recovery_skip_enabled_ ?
                         matched_recovery_pacer_.can_draw(near_head) : near_head));
+                if (kart_pair && allowed) last_kart_capture_[bank] = display_frame;
                 if (spirit_pair && allowed) last_spirit_capture_[bank] = display_frame;
                 if (allowed && field_capture) last_field_capture_[bank] = display_frame;
                 if (cabin_views_) {
@@ -5540,7 +5859,14 @@ private:
             arm_video_render_shadow_ && asynchronous_arm_video_replay_ &&
             !arm_video_engine_b_only_ && !pipeline_profile_enabled_ &&
             !black_event_trace_enabled_ && !golden_sun_display_ && !late_blank_hold_ &&
-            ((fpga3d::spiritShadowStrips && matched_full_rate_ &&
+            ((fpga3d::kartTextureBanks && matched_full_rate_ &&
+              !matched_recovery_skip_enabled_ && nds_->GPU.ScreensEnabled &&
+              nds_->GPU.CaptureEnable && PendingMapRows::kartPreview(
+                nds_->GPU.CaptureCnt, nds_->GPU.VRAMMap_LCDC,
+                nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU2D_B.DispCnt,
+                nds_->GPU.GPU3D.RenderDispCnt, nds_->GPU.GPU3D.RenderNumPolygons,
+                matched_3d_trace_flags_)) ||
+             (fpga3d::spiritShadowStrips && matched_full_rate_ &&
               !matched_recovery_skip_enabled_ && nds_->GPU.ScreensEnabled &&
               nds_->GPU.CaptureEnable && PendingMapRows::trainScene(
                 nds_->GPU.CaptureCnt, nds_->GPU.VRAMMap_LCDC,
@@ -5552,7 +5878,10 @@ private:
                 nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU3D.RenderDispCnt,
                 nds_->GPU.GPU3D.RenderNumPolygons, matched_3d_trace_flags_) ||
              (!nds_->GPU.CaptureEnable && !(nds_->GPU.CaptureCnt & (1u << 31)) &&
-            ((mkds_b_batch_ && fpga3d::kartTextureBanks && matched_full_rate_ &&
+            ((dawn_damage_probe_ && matched_full_rate_ &&
+              !matched_recovery_skip_enabled_ && nds_->GPU.ScreensEnabled &&
+              nds_->GPU.GPU3D.RenderNumPolygons >= 256) ||
+             (mkds_b_batch_ && fpga3d::kartTextureBanks && matched_full_rate_ &&
               !matched_recovery_skip_enabled_ && nds_->GPU.ScreensEnabled &&
               PendingMapRows::kartScene(nds_->GPU.GPU2D_A.DispCnt, nds_->GPU.GPU2D_B.DispCnt,
                 nds4mister::replay::MkdsBUpdateBatch::RaceDisplay, nds_->GPU.GPU3D.RenderDispCnt,
@@ -5577,6 +5906,21 @@ private:
                                 phase_2d_only, phase_started);
     }
 
+    // Keep the standings buttons visible through the current picture once
+    // BG0 is enabled. The game briefly clears BG0 while refreshing the menu.
+    // Release at blank, a missed row or any other Engine B layout.
+    struct KartResultsLayer {
+        unsigned previous=~0u;
+        bool visible=false;
+        bool hold(unsigned line, unsigned display) {
+            if (line==0 || line>=192 || line!=previous+1u) visible=false;
+            previous=line;
+            if (display==0x40011f00u && line<192) visible=true;
+            else if (display!=0x40011e00u) visible=false;
+            return visible && display==0x40011e00u;
+        }
+    } kart_results_layer_;
+
     bool finish_video_row(std::uint32_t line, std::uint32_t display_frame,
                           unsigned vblank, bool render_phase, bool phase_2d_only,
                           std::chrono::steady_clock::time_point phase_started)
@@ -5592,8 +5936,13 @@ private:
         const auto display = main.DispCnt;
         if (camera_caption)
             main.DispCnt = (display & ~(1u << 9)) | (unsigned(golden_sun_render_camera_) << 9);
+        auto& touch = nds_->GPU.GPU2D_B;
+        const auto touch_display = touch.DispCnt;
+        const bool hold_results = mkds_b_batch_ && kart_results_layer_.hold(line,touch_display);
+        if (hold_results) touch.DispCnt |= 1u << 8;
         const bool hblank_ok = nds_->GPU.ApplyExternalRendererPhase(
             1, line, line, vblank | 2u, vblank | 2u, display_frame, render_phase, false, phase_2d_only);
+        if (hold_results) touch.DispCnt = touch_display;
         if (camera_caption) main.DispCnt = display;
         if (!hblank_ok)
             return fail(FaultBadFrame, "melonDS rejected LCD HBlank phase");
@@ -5895,12 +6244,15 @@ private:
             // Check every write, even consecutive records of the same kind.
             // The normal I/O path below still applies the write in order.
             if (map_rows_.count &&
+                !(mkds_b_batch_ && fpga3d::kartTextureBanks && !map_rows_.modelCapture &&
+                  PendingMapRows::kartLatchedWrite(record.address_or_aux, record.data,
+                      static_cast<unsigned>(packet_width(record)), nds_->GPU.GPU3D.DispCnt)) &&
                 !(field_lists_.originalScheduling() && !field_lists_.johto() &&
                   PendingMapRows::sameUnovaControl(record.address_or_aux, record.data,
                     static_cast<unsigned>(packet_width(record)), nds_->GPU.GPU3D.DispCnt)) &&
                 !PendingMapRows::sameControl(record.address_or_aux, record.data,
                     static_cast<unsigned>(packet_width(record)), nds_->GPU.GPU3D.DispCnt) &&
-                !draw_pending_map_rows()) return false;
+                !draw_pending_map_rows(34,record.address_or_aux)) return false;
             if (packet_saw_swap_)
                 return fail(
                     FaultBadEvent,
@@ -6011,7 +6363,9 @@ private:
         // read-only burst after VBlank can keep returning the pre-SWAP matrix
         // indefinitely, until an unrelated future GX write advances time.
         // This adds no command and never forces VBlank or a renderer join.
-        if (!advance_packet_geometry()) return false;
+        const auto extra = active_kart_credit_;
+        active_kart_credit_ = 0;
+        if (!advance_packet_geometry(extra)) return false;
         flush_pending_geometry();
         // Preserve incomplete commands and snapshots taken before VBlank;
         // their busy status prevents the FPGA from reusing this generation.
@@ -6022,7 +6376,8 @@ private:
         if (active_prefix_snapshot_) {
             const auto& expected = *active_prefix_snapshot_;
             if (expected[1] != session_ || expected[2] != request_id ||
-                ((expected[gx_readback::StatusWord] ^ snapshot[gx_readback::StatusWord]) & 2u) ||
+                ((expected[gx_readback::StatusWord] ^ snapshot[gx_readback::StatusWord]) &
+                 (kart_on_demand_ ? 0xffffffffu : 2u)) ||
                 !std::equal(expected.begin() + gx_readback::ClipWord,
                     expected.begin() + gx_readback::CommitWord,
                     snapshot.begin() + gx_readback::ClipWord))
@@ -6033,6 +6388,12 @@ private:
             mapping_ + gx_readback::MappingOffset);
         // Intake can already have answered a later request. Never overwrite
         // its commit with this older renderer-side verification snapshot.
+        if (kart_on_demand_ && !active_prefix_published_ &&
+            !kart_seed_ready_.load(std::memory_order_acquire) &&
+            kart_seed_.seedKart(nds_->GPU.GPU3D)) {
+            kart_seed_id_ = request_id;
+            kart_seed_ready_.store(true, std::memory_order_release);
+        }
         if (!active_prefix_published_ && !gx_readback::publish(snapshot,
                 [this] { return shared_session_current(true); },
                 [words](std::size_t index, std::uint32_t value) {
@@ -6047,7 +6408,9 @@ private:
         }
         if (!active_prefix_published_)
             trace(TimelineLane::Replay, TimelineKind::QueryOrderedReply,
-                timeline_replay_sequence_, replay_packet_frame_, request_id);
+                timeline_replay_sequence_, replay_packet_frame_, request_id,
+                kart_on_demand_ ? (snapshot[gx_readback::StatusWord] & 0x08000001u) |
+                    (std::min(0xffffu, nds4mister::replay::GxMatrixPrefix::kartQueueDepth(nds_->GPU.GPU3D)) << 1) : 0);
         // Count only a real ordered reply, never the later verification of a
         // reply already published by intake. Timing begins after packet copy,
         // so this is an ARM-side lower bound, not total guest CPU stall time.
@@ -6094,14 +6457,24 @@ private:
             matrix_prefix_.power(access->address, access->value, access->bytes);
             matrix_prefix_.gxstat(access->address, access->value, access->bytes);
         } else if (kind == K::GxReadbackFence && matrix_prefix_.valid()) {
-            matrix_prefix_.settle();
+            if (kart_on_demand_ && fpga3d::kartTextureBanks)
+                packet.kart_fence_credit = matrix_prefix_.settleKartFence();
+            else
+                matrix_prefix_.settle();
             if (!matrix_prefix_.valid()) return true;
+            // An extended Kart tail may still lag behind the renderer.
+            // Leave both publication and verification to ordered replay
+            // until every command through this fence is accounted for.
+            if (paired_texcoords_ && (matrix_prefix_.status() & 0x08000001u) &&
+                !(kart_on_demand_ && matrix_prefix_.kartFrozen()))
+                return true;
             auto& result = packet.prefix_snapshot;
             result = {};
             result[0] = gx_readback::Magic; result[1] = session_;
             result[2] = record.address_or_aux;
             result[gx_readback::CommitWord] = result[2];
-            result[gx_readback::StatusWord] = matrix_prefix_.status();
+            result[gx_readback::StatusWord] = kart_on_demand_ ?
+                matrix_prefix_.kartFenceStatus() : matrix_prefix_.status();
             const auto clip = matrix_prefix_.clip();
             for (unsigned i = 0; i < 16; ++i)
                 result[gx_readback::ClipWord + i] = static_cast<std::uint32_t>(clip[i]);
@@ -6113,7 +6486,7 @@ private:
         return true;
     }
 
-    bool advance_packet_geometry()
+    bool advance_packet_geometry(unsigned extra = 0)
     {
         // Replay3D's proven non-exact fallback advances the raw ARM9 clock by
         // 1<<16 after each normalized command. Packet time is stored in the
@@ -6121,7 +6494,7 @@ private:
         // it here.
         constexpr std::uint64_t RawArm9ClockStep = 1u << 16;
         const auto normalized_clock_step =
-            RawArm9ClockStep >> nds_->ARM9ClockShift;
+            (RawArm9ClockStep >> nds_->ARM9ClockShift) + extra;
         const auto limit =
             std::numeric_limits<std::uint64_t>::max() >>
             nds_->ARM9ClockShift;
@@ -8099,6 +8472,7 @@ private:
     // Indexed by the capture destination, C or D, in the dual-camera field.
     std::array<std::uint32_t, 2> last_field_capture_ {};
     std::array<std::uint32_t, 2> last_spirit_capture_ {};
+    std::array<std::uint32_t, 2> last_kart_capture_ {};
     bool infinite_space_priority_ = false;
     bool quest_field_captures_ = false;
     bool window_row_reuse_ = false;
@@ -8271,10 +8645,18 @@ private:
 #if NDS4MISTER_LOGIC_MARKERS
     std::unique_ptr<nds4mister::perf::LogicMarkerCapture> logic_capture_;
 #endif
+    // One replay producer, one intake consumer. The release/acquire
+    // exchange transfers exclusive ownership in both directions.
+    bool kart_on_demand_ = false;
+    unsigned kart_pending_ = 0, kart_tail_ = 0;
+    std::atomic<bool> kart_seed_ready_ {false};
+    unsigned kart_seed_id_ = 0;
+    nds4mister::replay::GxMatrixPrefix kart_seed_;
     unsigned matrix_prefix_mode_ = 0;
     nds4mister::replay::GxMatrixPrefix matrix_prefix_;
     const gx_readback::Snapshot* active_prefix_snapshot_ = nullptr;
     bool active_prefix_published_ = false;
+    unsigned active_kart_credit_ = 0;
     std::uint64_t matrix_prefix_verified_ = 0, matrix_prefix_published_ = 0;
     std::uint64_t matrix_prefix_reply_samples_ = 0;
     std::uint64_t matrix_prefix_reply_total_ns_ = 0, matrix_prefix_reply_max_ns_ = 0;
@@ -10796,6 +11178,54 @@ void run_self_test()
     run_texture_remap_coherence_test();
     run_gx_readback_self_test();
     run_gx_readback_swap_self_test();
+    {
+        Fixture fixture(918, true, true);
+        auto owned_service = std::make_unique<Hybrid3DService>(
+            fixture.bytes.data(), fixture.bytes.size(), std::string{},
+            false, false, true, true, false, false, nullptr, nullptr,
+            false, false, false, true, true, 2);
+        auto& service = *owned_service;
+        service.configure_paired_texcoords(true);
+        if (!service.initialize()) self_test_fail("fast prefix burst init");
+        service.stop_replay_worker();
+        auto* reply = reinterpret_cast<std::uint32_t*>(
+            fixture.bytes.data() + gx_readback::MappingOffset);
+        const auto gx = [](std::uint8_t tag, std::uint32_t data) {
+            return packet_record(frame_packet::RecordKind::GxCommand,
+                tag, 0, 0, data);
+        };
+        if (!service.kart_on_demand_ || service.matrix_prefix_.valid())
+            self_test_fail("Kart idle prefix was active");
+        const auto drain = [&](unsigned count) {
+            service.start_replay_worker();
+            const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(5);
+            while (service.replay_packets_applied() != count) {
+                if (service.faulted_.load() || std::chrono::steady_clock::now()>deadline)
+                    self_test_fail("Kart replay drain");
+                std::this_thread::yield();
+            }
+            service.stop_replay_worker();
+        };
+        fixture.publish(1, 1, frame_packet::FlagContinuation,
+            {gx(0x10,2),gx(0x15,0),gx(0x1c,42),gx(0x1c,0),gx(0x1c,0),
+             gx(0x13,7),gx(0x15,0),{10,1,0}});
+        if (service.poll()!=PollResult::Applied || service.matrix_prefix_published_)
+            self_test_fail("Kart first reply bypassed renderer");
+        drain(1);
+        if (!service.kart_seed_ready_.load()) self_test_fail("Kart missing seed");
+        for (unsigned id=2; id<=120; ++id) {
+            fixture.publish(id,1,frame_packet::FlagContinuation,
+                {gx(0x14,7),gx(0x1c,id),gx(0x1c,0),gx(0x1c,0),{10,id,0}});
+            if (service.poll()!=PollResult::Applied ||
+                load_acquire(reply+gx_readback::CommitWord)!=id ||
+                reply[gx_readback::ClipWord+12]!=42+id)
+                self_test_fail("Kart restored matrix reply");
+        }
+        drain(120);
+        if (service.matrix_prefix_verified_!=119 || service.matrix_prefix_published_!=119)
+            self_test_fail("Kart fast verification");
+        std::cout<<"H3D_KART_SEED_PASS ordered=1 verified=119\n";
+    }
     {
         // Hold the renderer behind 256 independently answered queries, then
         // let it catch up. Verification of older snapshots must never replace

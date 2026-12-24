@@ -73,6 +73,36 @@ struct PreparedTextures {
   sourceRevision=revision;
   return true;
  }
+ // A Kart camera turn often changes only a few bindings. Keep the
+ // owned copies for surviving materials. A nonzero loader revision
+ // certifies the bytes only while the owner and extent still match.
+ template<class Uses> void rememberKart(const Uses& uses,
+      const std::map<const uint32_t*,uint32_t>& offsets,uint64_t revision){
+  const bool same=ready && revision && sourceRevision==revision;
+  ++generation;
+  ready=false;certifiedSizes.clear();bindings.clear();staged.clear();
+  decltype(sources) old;
+  old.swap(sources);
+  if(uses.size()>512 || uses.size()!=offsets.size())return;
+  size_t bytes=0;
+  for(const auto& u:uses){
+   if(!u.pixels || !u.count || u.count>(MaxSourceBytes-bytes)/4 ||
+      !offsets.count(u.pixels)){sources.clear();return;}
+   bytes+=u.count*4;
+   auto entry=old.extract(u.pixels);
+   if(entry.empty()){
+    if(!sources.emplace(u.pixels,std::vector<uint32_t>(u.pixels,u.pixels+u.count)).second){
+     sources.clear();return;
+    }
+   }else{
+    auto& v=entry.mapped();
+    if(v.size()!=u.count || (!same && std::memcmp(v.data(),u.pixels,u.count*4)))
+     v.assign(u.pixels,u.pixels+u.count);
+    sources.insert(std::move(entry));
+   }
+  }
+  sourceRevision=revision;ready=true;
+ }
  template<class Uses> void remember(const Uses& uses,const std::vector<uint32_t>& data,
                                    const std::map<const uint32_t*,uint32_t>& offsets,uint64_t revision=0,bool deferBuffers=false,bool ownerOnly=false){
   ++generation;

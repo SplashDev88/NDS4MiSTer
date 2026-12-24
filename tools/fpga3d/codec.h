@@ -49,7 +49,7 @@ struct FieldWords {
    ((s.mode&3)<<15)|((s.mode&4)<<16)|((fmt&1)<<17)|((fmt&2)<<28)
   };
  }
- template<bool OpaqueStrip=false>
+ template<bool OpaqueStrip=false, bool ConvexUV=false>
  bool encode(PackedCommand& p, int first,int end,int x,int width,
        int wl,int wr,int zl,int zr, uint32_t yEdge, uint32_t lc,uint32_t rc,
        uint32_t le,uint32_t rb, int rl,int gl,int bl,int sl,int tl,
@@ -62,8 +62,8 @@ struct FieldWords {
       ((uint32_t(wl)|uint32_t(wr))>>16) || ((uint32_t(zl)|uint32_t(zr))>>24) ||
       (yEdge&~12u) || le>rb || rb>256)) return false;
   auto bias=[](int v){return uint32_t(v)+32768u;};
-  if ((bias(rl)|bias(gl)|bias(bl)|bias(sl)|bias(tl)|
-       bias(rr)|bias(gr)|bias(br)|bias(sr)|bias(tr))>>16) return false;
+  if (((bias(rl)|bias(gl)|bias(bl)|bias(rr)|bias(gr)|bias(br)) |
+       (ConvexUV ? 0u : bias(sl)|bias(tl)|bias(sr)|bias(tr)))>>16) return false;
   auto cov=[](uint32_t c){return (c&1023)|(((c>>12)&1023)<<10)|((c>>31)<<20);};
   auto pair=[](int l,int r){return uint16_t(l)|(uint32_t(r)<<16);};
   uint32_t dx=uint32_t(first-x),left=OpaqueStrip?0u:cov(lc),right=OpaqueStrip?0u:cov(rc);

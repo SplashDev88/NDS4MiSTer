@@ -82,6 +82,7 @@ module emu
     assign save_sd_ack=media_sd_ack[0];
     wire [1:0] video_layout_active;
     wire video_screen_order_active;
+    wire video_large_main_active, video_full_screen_active;
     wire [1:0] video_gap_active;
     wire video_fps_active;
     wire video_crt_active;
@@ -96,15 +97,19 @@ module emu
 
     // Request the largest exact integer multiple of the frame-boundary-latched
     // source canvas. This keeps menu changes and scaler geometry atomic.
-    wire [12:0] normal_arx, normal_ary, rotated_arx, rotated_ary;
     // Retain v0.4.0-beta's stored Off/CCW values. New CW uses option 2;
     // reserved option 3 is Off. Controls remain native for a turned monitor.
     wire [1:0] rotation_select = {status[11] & ~status[12],
                                  status[12] & ~status[11]};
-    assign VIDEO_ROTATION = rotation_select;
+    // A rotated 816x396 ARGB frame would exceed the 1 MiB TATE slot.
+    // Switch to native side-by-side on rotation, including the transition
+    // frame before the new geometry is latched.
+    assign VIDEO_ROTATION = video_large_main_active ? 2'd0 : rotation_select;
     assign VIDEO_SOURCE_WIDTH = video_crt_active ? 10'd320 : video_layout_active == 0
-        ? 10'd512 + {video_gap_active,3'd0} : 10'd256;
-    assign VIDEO_SOURCE_HEIGHT = video_crt_active ? 10'd240 : (video_layout_active == 1
+        ? (video_large_main_active ? 10'd768 + {video_gap_active,4'd0} :
+                                      10'd512 + {video_gap_active,3'd0}) : 10'd256;
+    assign VIDEO_SOURCE_HEIGHT = video_crt_active ? 10'd240 :
+        video_large_main_active ? (video_fps_active ? 10'd396 : 10'd384) : (video_layout_active == 1
         ? 10'd384 + {video_gap_active,3'd0} : 10'd192) +
         (video_fps_active ? 10'd6 : 10'd0);
     (* async_reg = "true" *) reg [1:0] rotation_meta=0, rotation_applied=0;
@@ -112,18 +117,12 @@ module emu
         rotation_meta <= VIDEO_ROTATION_APPLIED;
         rotation_applied <= rotation_meta;
     end
-    assign VIDEO_ARX = rotation_applied != 0 ? rotated_arx : video_crt_active ? 13'd4 : normal_arx;
-    assign VIDEO_ARY = rotation_applied != 0 ? rotated_ary : video_crt_active ? 13'd3 : normal_ary;
-    nds_tate_scale tate_scale (
-        .clk(clk_sys), .reset(RESET), .hdmi_width(HDMI_WIDTH),
-        .hdmi_height(HDMI_HEIGHT), .source_width(VIDEO_SOURCE_WIDTH),
-        .source_height(VIDEO_SOURCE_HEIGHT), .arx(rotated_arx), .ary(rotated_ary)
-    );
     nds_nitro_integer_scale integer_scale (
-        .hdmi_width(HDMI_WIDTH),.hdmi_height(HDMI_HEIGHT),
-        .layout(video_layout_active),.gap(video_gap_active),
-        .fps_enabled(video_fps_active),
-        .video_arx(normal_arx),.video_ary(normal_ary)
+        .clk(clk_sys), .reset(RESET),
+        .hdmi_width(HDMI_WIDTH), .hdmi_height(HDMI_HEIGHT),
+        .source_width(VIDEO_SOURCE_WIDTH), .source_height(VIDEO_SOURCE_HEIGHT),
+        .rotated(rotation_applied != 0), .full_screen(video_full_screen_active),
+        .video_arx(VIDEO_ARX), .video_ary(VIDEO_ARY)
     );
 
     wire clk_sys,shell_pll_locked;
@@ -202,6 +201,10 @@ module emu
         .media_reset(media_reset),
         .enable(console_enabled),
         .video_layout_select(status[6:5]),
+        // Standalone-only flags travel in the same SPI word as the
+        // legacy layout and gap so a frame cannot see a partial update.
+        .video_large_main_select(status[1] && rotation_select == 0), .video_large_main_active,
+        .video_full_screen_select(status[2]), .video_full_screen_active,
         .video_screen_order_select(status[7]),
         .video_gap_select(video_gap_select),
         .video_fps_select(status[4]), .video_fps_words(status[63:16]),

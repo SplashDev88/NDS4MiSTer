@@ -13,10 +13,10 @@ old="count-index>fetch_limit?fetch_limit:5\x27(count-index)";assert s.count(old)
 Path("build-fpga3d/prefix_mutant.sv").write_text(s.replace(old,"count-index>=fetch_limit?fetch_limit:5\x27(count-index+1)"))
 old="page_commands>16?5\x27d16:page_commands[4:0]";assert s.count(old)==1
 Path("build-fpga3d/page_mutant.sv").write_text(s.replace(old,"5\x27d16"))
-s=Path("tools/fpga3d/transport.h").read_text();old=" bool submit(uint32_t* destination,size_t stride){";assert s.count(old)==1
+s=Path("tools/fpga3d/transport.h").read_text();old=" bool submit(uint32_t* destination,size_t stride,unsigned end=192,bool map=false){";assert s.count(old)==1
 Path("build-fpga3d/cancel_mutant.h").write_text(s.replace(old,old+"\n  if(!valid)return false;"))
 s=Path("tools/fpga3d/stream_transport_test.cpp").read_text().replace("#include \"transport.h\"","#include \"cancel_mutant.h\"")
-Path("build-fpga3d/cancel_mutant.cpp").write_text(s)
+Path("build-fpga3d/cancel_mutant.cpp").write_text(s.replace("../../src/replay/", "../src/replay/"))
 PY
 verilator --cc --exe --build -j 4 -Wno-fatal --top-module nds_fpga3d -GPOLL_CYCLES=8 --Mdir build-fpga3d/prefix-mutant -CFLAGS "-O2 -std=c++17 -I/work/tools/fpga3d" build-fpga3d/prefix_mutant.sv rtl/nds_fpga3d_pixels.sv /work/tools/fpga3d/sim.cpp > build-fpga3d/prefix-mutant-build.log 2>&1
 if build-fpga3d/prefix-mutant/Vnds_fpga3d > build-fpga3d/prefix-mutant-test.log 2>&1; then echo "FAIL: unpublished prefetch mutation survived";exit 1;fi

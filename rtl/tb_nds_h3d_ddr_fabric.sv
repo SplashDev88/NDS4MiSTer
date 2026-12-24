@@ -1,4 +1,4 @@
-module tb_nds_h3d_ddr_fabric;
+module tb_nds_h3d_ddr_fabric #(parameter bit HANDOFF = 0);
     logic clk = 1'b0;
     logic reset = 1'b1;
     always #5 clk = ~clk;
@@ -72,6 +72,7 @@ module tb_nds_h3d_ddr_fabric;
     integer control_beats = 0;
 
     nds_h3d_ddr_fabric #(
+        .H3D_READ_HANDOFF(HANDOFF),
         .RESET_QUIET_CYCLES(4),
         .STICKY_GRANT_LIMIT(3)
     ) dut (
@@ -560,6 +561,12 @@ module tb_nds_h3d_ddr_fabric;
         @(posedge clk);
         @(negedge clk);
         ddram_busy = 1'b1;
+        // A held accelerator request can enqueue only on the last response.
+        if (HANDOFF) begin
+            control_burst_count = 1;
+            control_address = 29'h0411ffaa;
+            control_read = 1;
+        end
         for (i = 0; i < 4; i = i + 1) begin
             repeat ((i % 2) + 1) @(posedge clk);
             @(negedge clk);
@@ -567,9 +574,31 @@ module tb_nds_h3d_ddr_fabric;
             ddram_read_data_ready = 1'b1;
             require_only_event_beat(
                 64'he300000000000000 + 64'(i));
+            if (HANDOFF && (control_busy !== (i != 3) || control_command_accepted))
+                $fatal(1, "wrong grant during event burst at beat %d", i);
             @(posedge clk);
             @(negedge clk);
             ddram_read_data_ready = 1'b0;
+        end
+        if (HANDOFF) begin
+            control_read = 0;
+            control_address = 0;
+            repeat (3) begin
+                @(negedge clk);
+                if (!ddram_read || ddram_address !== 29'h0411ffaa ||
+                    ddram_burst_count !== 1 || control_command_accepted)
+                    $fatal(1, "handoff command changed under backpressure");
+            end
+            ddram_busy = 0;
+            #1;
+            if (!control_command_accepted) $fatal(1, "handoff lost");
+            @(negedge clk);
+            ddram_busy = 1;
+            ddram_read_data = 64'h98765432;
+            ddram_read_data_ready = 1;
+            require_only_control_beat(64'h98765432);
+            @(negedge clk);
+            ddram_read_data_ready = 0;
         end
         if (event_beats != 4)
             $fatal(1, "event burst lost or duplicated a response beat");
@@ -623,7 +652,7 @@ module tb_nds_h3d_ddr_fabric;
         @(posedge clk);
         @(negedge clk);
         ddram_read_data_ready = 1'b0;
-        if (plane_beats != 1 || control_beats != 1)
+        if (plane_beats != 1 || control_beats != (HANDOFF ? 2 : 1))
             $fatal(1, "plane/control response was lost or duplicated");
 
         // Reset first with a command sitting in the physical waitrequest

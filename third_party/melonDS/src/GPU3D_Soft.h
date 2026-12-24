@@ -3213,6 +3213,7 @@ private:
     // can be read without taking the same 192 semaphore locks again.
     bool RenderFrameFinished = false;
     bool DeferredWhiteRaster = false;
+    bool KartCameraPair = false;
     bool DisplayHides3D() const noexcept;
 
     // Used by the main thread to tell the render thread to start rendering a frame

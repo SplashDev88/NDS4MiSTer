@@ -22,14 +22,15 @@ module tb_nds_crt_video;
     reg lb_valid=1;
     wire ce_pixel,de,hsync,vsync;
     wire [7:0] red,green,blue;
-    nds_nitro_video_scanout dut(.split_select(1'b0), .analog_screen_select(1'b0), .split_active(), .analog_screen_active(), .pf_slot(), .pf_ticket(), .split_frame_toggle(), .pf_completed(4'b0), .lb_acquire(), .lb_hold(), .lb_selected_slot(4'b0), .analog_ce(), .analog_de(), .analog_hs(), .analog_vs(), .analog_r(), .analog_g(), .analog_b(), .*);
+    nds_nitro_video_scanout dut(.fps_words(48'd0),.large_main_select(1'b0), .full_screen_select(1'b0),
+        .large_main_active(), .full_screen_active(), .split_select(1'b0), .analog_screen_select(1'b0), .split_active(), .analog_screen_active(), .pf_slot(), .pf_ticket(), .split_frame_toggle(), .pf_completed(4'b0), .lb_acquire(), .lb_hold(), .lb_selected_slot(4'b0), .analog_ce(), .analog_de(), .analog_hs(), .analog_vs(), .analog_r(), .analog_g(), .analog_b(), .*);
     integer ticks=0, previous_hs=0, previous_vs=0, vs_end=0, hs_start=0;
     integer fixed_frames=0, fixed_origins=0;
     reg old_hs=1, old_vs=1, old_de=0, first_active=0, monitor=0;
     always @(negedge clk_video) begin
         ticks=ticks+1;
         if(monitor && old_hs && !hsync) begin
-            if(previous_hs && ticks-previous_hs != 3840)
+            if(previous_hs && ticks-previous_hs != 3828)
                 $fatal(1,"CRT line period is not 63.55 us at the 60 MHz shell clock");
             previous_hs=ticks;
             hs_start=ticks;
@@ -38,20 +39,20 @@ module tb_nds_crt_video;
             $fatal(1,"CRT horizontal sync width changed");
         if(monitor && old_vs && !vsync) begin
             if(previous_vs) begin
-                if(ticks-previous_vs != 3840*262)
+                if(ticks-previous_vs != 3828*262)
                     $fatal(1,"CRT refresh period changed between frames");
                 fixed_frames=fixed_frames+1;
             end
             previous_vs=ticks;
         end
         if(monitor && !old_vs && vsync && previous_vs) begin
-            if(ticks-previous_vs != 3840*3)
+            if(ticks-previous_vs != 3828*3)
                 $fatal(1,"CRT vertical sync width changed");
             vs_end=ticks;
             first_active=1;
         end
         if(monitor && first_active && !old_de && de) begin
-            if(ticks-vs_end != 3840*16)
+            if(ticks-vs_end != 3828*16)
                 $fatal(1,"CRT picture moved relative to vertical sync");
             first_active=0;
             fixed_origins=fixed_origins+1;
@@ -89,7 +90,7 @@ module tb_nds_crt_video;
             end
             if(dots != 320*240 || painted != 256*192 || requests != 192)
                 $fatal(1,"CRT frame geometry/fetch mismatch: %0d %0d %0d",dots,painted,requests);
-            if(ticks-first_tick != 3840*262)
+            if(ticks-first_tick != 3828*262)
                 $fatal(1,"wrong CRT frame cadence %0d",ticks-first_tick);
         end
     endtask
@@ -117,11 +118,10 @@ module tb_nds_crt_video;
         wait(!crt_active);
         @(negedge hsync); normal_hs_tick=ticks;
         @(negedge hsync);
-        if(ticks-normal_hs_tick != 640*6)
+        if(ticks-normal_hs_tick != 638*6)
             $fatal(1,"normal raster not restored");
-        // Re-enter while the normal raster is using its extra line. It must
-        // never carry a 263rd line into the first CRT frame.
-        wait(dut.frame_extra); crt_select=1;
+        // Change mode on the last non-CRT scanline.
+        wait(dut.vcount == 261); crt_select=1;
         wait(crt_active);
         @(negedge clk_video);
         // The following full frame checks CRT timing independently of native phase.

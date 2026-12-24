@@ -91,6 +91,8 @@ module nds_nitro_video_scanout #(
     // Invalidate session pixels without interrupting the HDMI raster.
     input  logic        session_reset,
     input  logic [1:0]  layout_select,
+    input  tri0         large_main_select, full_screen_select,
+    output logic        large_main_active, full_screen_active,
     input  logic        screen_order_select,
     input  logic [1:0]  gap_select,
     input  logic        fps_select,
@@ -152,8 +154,6 @@ module nds_nitro_video_scanout #(
     localparam logic [1:0] LAYOUT_STACK  = 2'd1;
     localparam logic [1:0] LAYOUT_LEFT   = 2'd2;
     localparam logic [1:0] LAYOUT_RIGHT  = 2'd3;
-    localparam logic [15:0] V_EXTRA_STEP_NORMAL = 16'd11379;
-    localparam logic [15:0] V_EXTRA_STEP_STACK  = 16'd22758;
 
     logic [9:0] hcount;
     logic [9:0] vcount;
@@ -186,10 +186,11 @@ module nds_nitro_video_scanout #(
         ((hcount == 0 && pixel_divider == 0) ? 4'b0011 : 4'b0000) |
         ((analog_hcount == 0 && analog_divider == 0) ?
             (4'b0001 << analog_context) : 4'b0000);
-    wire [35:0] scan_pair = split_active ? digital_pair : lb_q;
-    wire scan_valid = split_active ? digital_valid : lb_valid;
-    logic [15:0] frame_phase;
-    logic frame_extra;
+    // Large Main consumes the synchronous RAM response at phase 1,
+    // the same edge that caches it for the slower split rasters.
+    wire held_pair = split_active && !large_main_active;
+    wire [35:0] scan_pair = held_pair ? digital_pair : lb_q;
+    wire scan_valid = held_pair ? digital_valid : lb_valid;
     (* async_reg = "true" *) logic [1:0] published_toggle_sync;
     (* async_reg = "true" *) logic [1:0] published_bank_sync_0;
     (* async_reg = "true" *) logic [1:0] published_bank_sync_1;
@@ -236,28 +237,47 @@ module nds_nitro_video_scanout #(
     logic pointer_outline_pixel;
 
     wire [4:0] gap_pixels = {gap_active,3'b000};
-    // 320x240/384 total at 6 MHz keeps the same 64 us line period as the
-    // normal 640-dot raster. Center the unscaled 256x192 DS panel inside
+    // 320x240/384 total keeps the same line period as the
+    // split digital raster. Center the unscaled 256x192 DS panel inside
     // that 4:3 canvas; no new framebuffer or renderer work is needed.
     wire [9:0] screen_left = crt_active ? 10'd32 : 10'd0;
-    wire [9:0] screen_top = crt_active ? 10'd24 : (fps_active ? 10'd6 : 10'd0);
-    wire [9:0] second_x = 10'd256 + gap_pixels;
+    // The existing large_main flag selects the shared 2:1 layout. Double
+    // the left panel in both axes and keep the right panel at native size.
+    wire tall_raster = layout_active == LAYOUT_STACK || large_main_active;
+    wire [9:0] screen_top = crt_active ? 10'd24 : !fps_active ? 10'd0 :
+                             large_main_active ? 10'd12 : 10'd6;
+    wire [9:0] main_width = large_main_active ? 10'd512 : 10'd256;
+    wire [9:0] main_end = screen_top + (large_main_active ? 10'd384 : 10'd192);
+    wire [9:0] second_x = large_main_active ? 10'd512 + {gap_active,4'd0} :
+                                              10'd256 + gap_pixels;
     wire [9:0] second_y = screen_top + 10'd192 + gap_pixels;
     wire [9:0] canvas_width = crt_active ? 10'd320 : layout_active == LAYOUT_SIDE ?
-                              10'd512 + gap_pixels : 10'd256;
+        second_x + 10'd256 : 10'd256;
+    wire [9:0] thumb_top = screen_top + 10'd96;
+    wire [9:0] thumb_end = screen_top + 10'd288;
+    wire [9:0] side_x = hcount - second_x;
+    wire [9:0] thumb_y = vcount - thumb_top;
+    wire [9:0] main_y = vcount - screen_top;
     wire [9:0] canvas_height = crt_active ? 10'd240 : layout_active == LAYOUT_STACK ?
-        10'd384 + gap_pixels + (fps_active ? 10'd6 : 10'd0) :
-        10'd192 + (fps_active ? 10'd6 : 10'd0);
-    wire [9:0] horizontal_total = crt_active ? 10'd384 : 10'd640;
-    wire [9:0] vertical_total = !crt_active && layout_active == LAYOUT_STACK ?
-                                (split_active ? 10'd523 : 10'd522) : 10'd261;
-    wire [3:0] pixel_divider_limit = crt_active ? 4'd9 : layout_active == LAYOUT_STACK ?
-                                     4'd2 : 4'd5;
-    wire [15:0] frame_step = layout_active == LAYOUT_STACK ?
-                             V_EXTRA_STEP_STACK : V_EXTRA_STEP_NORMAL;
-    wire [16:0] frame_sum = {1'b0,frame_phase} + {1'b0,frame_step};
-    wire frame_end = vcount == vertical_total - 1'b1 + frame_extra;
+        second_y + 10'd192 : main_end;
+    // Fixed 262-line analog and split modes use 3828 clocks/line.
+    // Preload on the aligned 376..379 group to shorten four blank dots.
+    // The 320 active dots and HS pulse retain ten clocks per dot.
+    wire analog_tick = analog_divider == 4'd9;
+    // Both tall layouts run twice as many lines at 1914 clocks/line.
+    // 60 MHz / (262 * 3828) = 59.82436 Hz. Retain a fixed line
+    // count in every layout so switching outputs cannot add an extra row.
+    wire [9:0] horizontal_total = crt_active ? 10'd384 : large_main_active ? 10'd957 : 10'd638;
+    wire [9:0] vertical_total = !crt_active && tall_raster ? 10'd524 : 10'd262;
+    wire frame_end = vcount == vertical_total - 1'b1;
+    wire [3:0] pixel_divider_limit = crt_active ? 4'd9 : large_main_active ? 4'd1 :
+                                     layout_active == LAYOUT_STACK ? 4'd2 : 4'd5;
     wire [9:0] vnext = frame_end ? 10'd0 : vcount + 1'b1;
+    wire [9:0] next_main_y = vnext - screen_top;
+    // When left-panel rows repeat, the line-store banks still alternate on
+    // every output line. Both panels have even vertical offsets.
+    wire next_row_bank = !split_active && (large_main_active ? vnext[0] : next_local_y[0]);
+    wire [9:0] next_thumb_y = vnext - thumb_top;
     wire [9:0] hsync_begin = crt_active ? 10'd328 : canvas_width + 10'd16;
     wire [9:0] hsync_end = crt_active ? 10'd356 : canvas_width + 10'd64;
     wire [9:0] vsync_begin = canvas_height + 10'd3;
@@ -284,8 +304,10 @@ module nds_nitro_video_scanout #(
         external_bank_sync_1 : pending_external_bank;
     wire external_screen_for_boundary = external_event ?
         external_screen_sync[1] : pending_external_screen;
+    // In the large raster the host drives screen order with the enlarged
+    // physical panel (0 Main, 1 Touch). GPU engine swaps remain independent.
     wire first_screen = screen_order_active;
-    wire second_screen = !screen_order_active;
+    wire second_screen = !first_screen;
 
     function automatic logic [1:0] request_frame_bank(
         input logic requested_screen
@@ -371,16 +393,17 @@ module nds_nitro_video_scanout #(
         local_screen = first_screen;
         case (layout_active)
             LAYOUT_SIDE: begin
-                if (vcount >= screen_top && vcount < screen_top + 10'd192) begin
-                    local_y = vcount - screen_top;
-                    if (hcount < 10'd256) begin
+                if (vcount >= screen_top && vcount < main_end) begin
+                    local_y = large_main_active ? main_y[8:1] : main_y[7:0];
+                    if (hcount < main_width) begin
                         screen_pixel = 1'b1;
-                        local_x = hcount[7:0];
+                        local_x = large_main_active ? hcount[8:1] : hcount[7:0];
                         local_screen = first_screen;
-                    end else if (hcount >= second_x &&
-                                 hcount < second_x + 10'd256) begin
-                        screen_pixel = 1'b1;
-                        local_x = hcount - second_x;
+                    end else if (hcount >= second_x && hcount < canvas_width) begin
+                        screen_pixel = !large_main_active ||
+                                       (vcount >= thumb_top && vcount < thumb_end);
+                        local_x = side_x[7:0];
+                        if (large_main_active) local_y = thumb_y[7:0];
                         local_screen = second_screen;
                     end
                 end
@@ -435,13 +458,13 @@ module nds_nitro_video_scanout #(
                 next_local_y = vnext - second_y;
                 next_local_screen = second_screen;
             end
-        end else if (vnext >= screen_top &&
-                     vnext < screen_top + 10'd192) begin
+        end else if (vnext >= screen_top && vnext < main_end) begin
             next_screen_line = 1'b1;
-            next_local_y = vnext - screen_top;
+            next_local_y = large_main_active ? next_main_y[8:1] : next_main_y[7:0];
             if (layout_active == LAYOUT_SIDE) begin
                 next_local_screen = first_screen;
-                next_second_screen_line = 1'b1;
+                next_second_screen_line = !large_main_active ||
+                    (vnext >= thumb_top && vnext < thumb_end);
             end else begin
                 next_local_screen = layout_active == LAYOUT_RIGHT ?
                     second_screen : first_screen;
@@ -521,16 +544,18 @@ module nds_nitro_video_scanout #(
                 (glyph[14 - (row * 3 + col)] || three_by_five_segment_pixel(col,row,bars));
         end
     endfunction
-    assign fps_font_pixel = strip_pixel(hcount,vcount);
+    assign fps_font_pixel = strip_pixel(large_main_active ? hcount >> 1 : hcount,
+                                         large_main_active ? vcount >> 1 : vcount);
 
     always_comb lb_raddr = analog_read ?
         {analog_context,analog_x[7:1]} :
-        {split_active ? 1'b0 : local_y[0],local_screen,local_x[7:1]};
+        {split_active ? 1'b0 : (large_main_active ? vcount[0] : local_y[0]),
+         local_screen,local_x[7:1]};
 
     wire analog_pointer_white, analog_pointer_red, analog_pointer_outline;
     nds_nitro_touch_pointer analog_pointer (
         .clk(clk_video), .reset(reset),
-        .frame_boundary(analog_divider == 9 && analog_hcount == 383 && analog_vcount == 261),
+        .frame_boundary(analog_tick && analog_hcount == 383 && analog_vcount == 261),
         .touch_pressed, .touch_x, .touch_y,
         .pixel_valid(analog_pixel && analog_screen_active),
         .pixel_x(analog_x), .pixel_y(analog_y), .pointer_visible(),
@@ -539,7 +564,10 @@ module nds_nitro_video_scanout #(
         .pointer_outline_pixel(analog_pointer_outline)
     );
 
-    wire analog_fps_pixel = strip_pixel({1'b0,analog_hcount},{1'b0,analog_vcount});
+    // Align the strip with the native DS panel. The outer 240p border
+    // can be lost to overscan. Row 23 stays black above the first game row.
+    wire analog_fps_pixel = strip_pixel({1'b0,analog_hcount} - 10'd32,
+                                         {1'b0,analog_vcount} - 10'd18);
 
     always_ff @(posedge clk_video or posedge reset) begin
         if (reset) begin
@@ -554,8 +582,8 @@ module nds_nitro_video_scanout #(
             completed_meta <= pf_completed;
             completed_sync <= completed_meta;
             completed_settled <= completed_sync;
-            // Digital owns the RAM at phase zero, including the 20 MHz
-            // stacked raster. Analog uses a free clock early in its 10-clock
+            // Digital owns the RAM at phase zero, including the 30 MHz
+            // Large Main raster. Analog uses a free clock early in its 10-clock
             // dot, then captures the synchronous result on the next clock.
             if (pixel_divider == 1) begin
                 digital_pair <= lb_q;
@@ -567,14 +595,14 @@ module nds_nitro_video_scanout #(
                 analog_pair <= lb_q;
                 analog_valid <= lb_valid;
             end
-            analog_ce <= split_active && analog_divider == 9;
+            analog_ce <= split_active && analog_tick;
             if (!split_active) begin
                 analog_hcount <= 0; analog_vcount <= 0; analog_divider <= 0;
                 analog_read_done <= 0;
                 analog_de <= 0; analog_hs <= 1; analog_vs <= 1;
                 analog_r <= 0; analog_g <= 0; analog_b <= 0;
-            end else if (analog_divider == 9) begin
-                analog_divider <= 0;
+            end else if (analog_tick) begin
+                analog_divider <= (analog_hcount[8:2] == 7'd94) ? 4'd3 : 4'd0;
                 analog_read_done <= 0;
                 analog_hs <= !(analog_hcount >= 328 && analog_hcount < 356);
                 analog_vs <= !(analog_vcount >= 243 && analog_vcount < 246);
@@ -615,7 +643,7 @@ module nds_nitro_video_scanout #(
         .touch_pressed,
         .touch_x,
         .touch_y,
-        .pixel_valid(screen_pixel && (!external_enable || local_screen == 1'b1)),
+        .pixel_valid(screen_pixel && (local_screen || (!external_enable && !large_main_active))),
         .pixel_x(local_x),
         .pixel_y(local_y),
         .pointer_visible,
@@ -629,9 +657,9 @@ module nds_nitro_video_scanout #(
             hcount <= 0;
             vcount <= 0;
             pixel_divider <= 0;
-            frame_phase <= 0;
-            frame_extra <= 0;
             layout_active <= LAYOUT_SIDE;
+            large_main_active <= 0;
+            full_screen_active <= 0;
             screen_order_active <= 1'b0;
             gap_active <= 2'd0;
             fps_active <= 1'b0;
@@ -698,8 +726,8 @@ module nds_nitro_video_scanout #(
                 row_ready <= 0;
             end
             // Analog prefetch uses a clock position distinct from digital's
-            // h=16/64 requests in all three pixel cadences (3/6/10 clocks).
-            if (split_active && !session_reset && analog_divider == 9 &&
+            // h=16 and h=64 (Large Main h=256) requests at every cadence.
+            if (split_active && !session_reset && analog_tick &&
                 analog_hcount == 96 && analog_vnext >= 24 && analog_vnext < 216 &&
                 row_ready[analog_context] && !busy[analog_context] &&
                 (request_is_external(analog_screen_active) ? active_external_valid : normal_frame_valid)) begin
@@ -773,7 +801,7 @@ module nds_nitro_video_scanout #(
             lb_half <= local_x[0];
             ce_pixel <= pixel_divider == pixel_divider_limit;
             if (pixel_divider == pixel_divider_limit) begin
-                pixel_divider <= 0;
+                pixel_divider <= (crt_active && hcount[9:2] == 8'd94) ? 4'd3 : 4'd0;
                 hsync <= !(hcount >= hsync_begin && hcount < hsync_end);
                 vsync <= !(vcount >= vsync_begin && vcount < vsync_end);
                 de <= hcount < canvas_width && vcount < canvas_height;
@@ -852,7 +880,7 @@ module nds_nitro_video_scanout #(
                         (normal_frame_valid || (!split_active && frame_end && publication_available)))) begin
                     pf_scr <= next_local_screen;
                     pf_line <= next_local_y;
-                    pf_bank <= split_active ? 1'b0 : next_local_y[0];
+                    pf_bank <= next_row_bank;
                     if (split_active) begin
                         row_ready[{1'b0,next_local_screen}] <= 0;
                         pf_slot <= ~lb_selected_slot[{1'b0,next_local_screen}];
@@ -862,14 +890,14 @@ module nds_nitro_video_scanout #(
                     pf_frame_bank <= request_frame_bank(next_local_screen);
                     pf_external <= request_is_external(next_local_screen);
                     pf_tgl <= ~pf_tgl;
-                end else if (!session_reset && hcount == 64 &&
+                end else if (!session_reset && hcount == (large_main_active ? 256 : 64) &&
                              next_second_screen_line &&
                              (!split_active || (row_ready[{1'b0,next_second_local_screen}] && !busy[{1'b0,next_second_local_screen}])) &&
                     (request_is_external(next_second_local_screen) ?
                         active_external_valid : normal_frame_valid)) begin
                     pf_scr <= next_second_local_screen;
-                    pf_line <= next_local_y;
-                    pf_bank <= split_active ? 1'b0 : next_local_y[0];
+                    pf_line <= large_main_active ? next_thumb_y[7:0] : next_local_y;
+                    pf_bank <= next_row_bank;
                     if (split_active) begin
                         row_ready[{1'b0,next_second_local_screen}] <= 0;
                         pf_slot <= ~lb_selected_slot[{1'b0,next_second_local_screen}];
@@ -893,7 +921,13 @@ module nds_nitro_video_scanout #(
                          layout_active} <= {fps_select,gap_select,
                                             screen_order_select,
                                             (crt_select && !split_select && !layout_select[1]) ? LAYOUT_LEFT : layout_select};
-                        crt_active <= split_select ? layout_select[1] : crt_select;
+                        large_main_active <= large_main_select && layout_select == LAYOUT_SIDE &&
+                                             (split_select || !crt_select);
+                        full_screen_active <= full_screen_select;
+                        // The host only requests full-screen scaling on a
+                        // scaled output. Keep the independent analog raster
+                        // untouched and avoid scaling a black CRT border.
+                        crt_active <= split_select ? layout_select[1] && !full_screen_select : crt_select;
                         split_active <= split_select;
                         analog_screen_active <= analog_screen_select;
                         if (fps_window_frames == FPS_WINDOW_FRAMES-1) begin
@@ -916,18 +950,6 @@ module nds_nitro_video_scanout #(
                         end else begin
                             fps_window_frames <= fps_window_frames + 1'b1;
                         end
-                        if (frame_sum >= 17'd65536) begin
-                            frame_phase <= frame_sum - 17'd65536;
-                            frame_extra <= 1;
-                        end else begin
-                            frame_phase <= frame_sum[15:0];
-                            // Keep CRT sync at a fixed 262 lines. Fractional
-                            // 261/262-line frames make analog receivers move
-                            // the picture origin. Retain the existing 3840-clock
-                            // line and all emulation clocks; only presentation
-                            // becomes a fixed 59.6374 Hz at the 60 MHz shell.
-                            frame_extra <= crt_select || split_select;
-                        end
                     end
                 end else begin
                     hcount <= hcount + 1'b1;
@@ -936,119 +958,5 @@ module nds_nitro_video_scanout #(
                 pixel_divider <= pixel_divider + 1'b1;
             end
         end
-    end
-endmodule
-
-// Request a large exact integer multiple for the standard 720p/1080p/1440p/4K
-// HDMI modes used by MiSTer. The explicit shift/add table deliberately avoids
-// a variable multiplier and divider: this nearly-full Cyclone V cannot afford
-// the generalized arithmetic cone. Bit 12 selects explicit-size mode.
-module nds_nitro_integer_scale (
-    input  logic [11:0] hdmi_width,
-    input  logic [11:0] hdmi_height,
-    input  logic [1:0]  layout,
-    input  logic [1:0]  gap,
-    input  logic        fps_enabled,
-    output logic [12:0] video_arx,
-    output logic [12:0] video_ary
-);
-    logic [9:0] source_width;
-    logic [9:0] source_height;
-    logic [3:0] scale;
-    logic [2:0] resolution_tier;
-    wire [12:0] source_width_13 = {3'd0,source_width};
-    wire [12:0] source_height_13 = {3'd0,source_height};
-
-    always_comb begin
-        source_width = layout == 2'd0 ? 10'd512 + {gap,3'b000} : 10'd256;
-        source_height = layout == 2'd1 ?
-            10'd384 + {gap,3'b000} + (fps_enabled ? 10'd6 : 10'd0) :
-            10'd192 + (fps_enabled ? 10'd6 : 10'd0);
-        // Standard MiSTer modes are distinguishable from the upper height
-        // bits alone: 720p, 1080p, 1440p and 2160p. Avoid twelve-bit
-        // magnitude comparators on every layout branch.
-        if (hdmi_height[11])
-            resolution_tier = 3'd4;
-        else if (hdmi_height[10] && (hdmi_height[9] || hdmi_height[8]))
-            resolution_tier = 3'd3;
-        else if (hdmi_height[10])
-            resolution_tier = 3'd2;
-        else if (hdmi_height[9])
-            resolution_tier = 3'd1;
-        else
-            resolution_tier = 3'd0;
-        scale = 0;
-        case (layout)
-            2'd0: begin
-                case (resolution_tier)
-                    4: scale = 7;
-                    3: scale = gap == 0 && !fps_enabled ? 5 : 4;
-                    2: scale = 3;
-                    1: scale = 2;
-                    default: scale = 0;
-                endcase
-            end
-            2'd1: begin
-                case (resolution_tier)
-                    4: scale = 5;
-                    3: scale = 3;
-                    2: scale = 2;
-                    1: scale = 1;
-                    default: scale = 0;
-                endcase
-            end
-            default: begin
-                case (resolution_tier)
-                    4: scale = fps_enabled ? 10 : 11;
-                    3: scale = 7;
-                    2: scale = 5;
-                    1: scale = 3;
-                    default: scale = 0;
-                endcase
-            end
-        endcase
-
-        case (scale)
-            1: begin
-                video_arx = 13'h1000 + source_width_13;
-                video_ary = 13'h1000 + source_height_13;
-            end
-            2: begin
-                video_arx = 13'h1000 + (source_width_13 << 1);
-                video_ary = 13'h1000 + (source_height_13 << 1);
-            end
-            3: begin
-                video_arx = 13'h1000 + (source_width_13 << 1) + source_width_13;
-                video_ary = 13'h1000 + (source_height_13 << 1) + source_height_13;
-            end
-            4: begin
-                video_arx = 13'h1000 + (source_width_13 << 2);
-                video_ary = 13'h1000 + (source_height_13 << 2);
-            end
-            5: begin
-                video_arx = 13'h1000 + (source_width_13 << 2) + source_width_13;
-                video_ary = 13'h1000 + (source_height_13 << 2) + source_height_13;
-            end
-            7: begin
-                video_arx = 13'h1000 + (source_width_13 << 3) - source_width_13;
-                video_ary = 13'h1000 + (source_height_13 << 3) - source_height_13;
-            end
-            10: begin
-                video_arx = 13'h1000 + (source_width_13 << 3) +
-                            (source_width_13 << 1);
-                video_ary = 13'h1000 + (source_height_13 << 3) +
-                            (source_height_13 << 1);
-            end
-            11: begin
-                video_arx = 13'h1000 + (source_width_13 << 3) +
-                            (source_width_13 << 1) + source_width_13;
-                video_ary = 13'h1000 + (source_height_13 << 3) +
-                            (source_height_13 << 1) + source_height_13;
-            end
-            default: begin
-                video_arx = source_width;
-                video_ary = source_height;
-            end
-        endcase
     end
 endmodule

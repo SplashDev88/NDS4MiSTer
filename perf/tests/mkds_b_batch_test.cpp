@@ -43,10 +43,11 @@ int main(int argc,char** argv) try {
     const GameQuerySelection regions[] = {
         {GameQueryProfile::Fast, {{{'A','M','C','P'}},0,0x28ceb5be},true},
         {GameQueryProfile::Fast, {{{'A','M','C','J'}},0,0xc30013a9},true},
+        {GameQueryProfile::Fast, {{{'A','M','C','K'}},0,0x0ffc15f1},true},
     };
     for (const auto& region : regions) {
         require(!mkds_b_batch_profile(region,"1"));
-        require(mkds_b_batch_profile(region,"1","1") == (region.identity.code[3] == 'P'));
+        require(mkds_b_batch_profile(region,"1","1"));
         require(!mkds_approximate_factors_profile(region));
         for (const char* f : {static_cast<const char*>(nullptr),"","0","11","true"}) {
             require(!mkds_b_batch_profile(region,"1",f));

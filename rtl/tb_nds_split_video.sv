@@ -9,6 +9,7 @@ module tb_nds_split_video #(parameter MATCHED=0);
     reg reset=1, session_reset=1;
     reg [1:0] layout=2, gap=0;
     reg order=0, analog_screen=1, split=1;
+    reg large_main=0, full_screen=0, fps=0;
     reg external_enable=1, touch_pressed=0;
     reg published=0, external_toggle=0, external_screen=1;
     reg [1:0] normal_bank=0, external_bank=1;
@@ -28,7 +29,9 @@ module tb_nds_split_video #(parameter MATCHED=0);
 
     nds_nitro_video_scanout dut (
         .clk_video(clk),.reset,.session_reset,.layout_select(layout),
-        .screen_order_select(order),.gap_select(gap),.fps_words(48'd0), .fps_select(1'b0),.crt_select(1'b1),
+        .screen_order_select(order),.gap_select(gap),.fps_words(48'd0),.fps_select(fps),.crt_select(split),
+        .large_main_select(large_main),.large_main_active(),
+        .full_screen_select(full_screen),.full_screen_active(),
         .split_select(split),.analog_screen_select(analog_screen),
         .split_active,.analog_screen_active(analog_active),.crt_active(),
         .touch_pressed,.touch_x(8'd128),.touch_y(8'd96),
@@ -138,7 +141,7 @@ module tb_nds_split_video #(parameter MATCHED=0);
     always @(negedge clk) begin
         clock_count=clock_count+1;
         if(split_active && dut.analog_hcount==0 && dut.analog_vcount==0 && dut.analog_divider==0) begin
-            if(checking && last_analog_frame && clock_count-last_analog_frame!=3840*262)
+            if(checking && last_analog_frame && clock_count-last_analog_frame!=3828*262)
                 $fatal(1,"analog frame duration %0d",clock_count-last_analog_frame);
             last_analog_frame=clock_count;
             analog_frames=analog_frames+1;
@@ -151,14 +154,27 @@ module tb_nds_split_video #(parameter MATCHED=0);
             $fatal(1,"visible line slot overwritten");
         if(checking && ce) begin
             x=dut.hcount==0 ? dut.horizontal_total-1 : dut.hcount-1;
-            y=dut.hcount==0 ? (dut.vcount==0 ? dut.vertical_total+dut.frame_extra-1 : dut.vcount-1) : dut.vcount;
+            y=dut.hcount==0 ? (dut.vcount==0 ? dut.vertical_total-1 : dut.vcount-1) : dut.vcount;
             in_panel=0;sx=0;sy=0;scr=0;
             second_x=256+8*dut.gap_active;
             second_y=192+8*dut.gap_active;
-            if(dut.crt_active) begin
+            if(dut.large_main_active) begin
+                second_x=512+16*dut.gap_active;
+                if(de!== (x<second_x+256 && y<384+12*fps)) $fatal(1,"bad Large Main extent");
+                y=y-12*fps;
+                in_panel=(x<512 && y>=0 && y<384) ||
+                    (x>=second_x && x<second_x+256 && y>=96 && y<288);
+                scr=order ^ (x>=second_x);
+                sx=x>=second_x ? x-second_x : x/2;
+                sy=x>=second_x ? y-96 : y/2;
+            end else if(dut.crt_active) begin
                 in_panel=x>=32 && x<288 && y>=24 && y<216;
                 sx=x-32;sy=y-24;
                 scr=dut.screen_order_active ^ (dut.layout_active==3);
+            end else if(dut.layout_active[1]) begin
+                if(de!==(x<256 && y<192)) $fatal(1,"single full-screen border");
+                in_panel=x<256 && y<192;
+                sx=x;sy=y;scr=dut.screen_order_active ^ (dut.layout_active==3);
             end else if(dut.layout_active==0) begin
                 in_panel=y<192 && (x<256 || (x>=second_x && x<second_x+256));
                 sx=x<256 ? x : x-second_x;sy=y;
@@ -169,14 +185,14 @@ module tb_nds_split_video #(parameter MATCHED=0);
                 scr=dut.screen_order_active ^ (y>=second_y);
             end
             if(in_panel) check_pixel(scr,sx,sy,scr,{r,g,b});
-            else if({r,g,b}!==0) $fatal(1,"digital border not black");
+            else if(!(fps && y<0) && {r,g,b}!==0) $fatal(1,"digital border not black");
         end
         if(checking && ace) begin
             x=dut.analog_hcount==0 ? 383 : dut.analog_hcount-1;
             y=dut.analog_hcount==0 ? (dut.analog_vcount==0 ? 261 : dut.analog_vcount-1) : dut.analog_vcount;
             if(x>=32 && x<288 && y>=24 && y<216)
                 check_pixel(2,x-32,y-24,analog_active,{ar,ag,ab});
-            else if({ar,ag,ab}!==0) $fatal(1,"analog border not black");
+            else if(!(fps && x>=40 && x<128 && y>=18 && y<23) && {ar,ag,ab}!==0) $fatal(1,"analog border not black");
             if(ade!==(x<320 && y<240) || ahs!==!(x>=328 && x<356) || avs!==!(y>=243 && y<246))
                 $fatal(1,"analog sync/DE changed with digital layout");
         end
@@ -196,6 +212,25 @@ module tb_nds_split_video #(parameter MATCHED=0);
             checking=1;frame();checking=0;
             $display("PASS layout=%0d analog=%0d order=%0d gap=%0d",layout,analog_screen,order,gap);
         end
+        // Check each panel at both sizes with simultaneous full-size analog.
+        // The crosshair belongs to physical Touch, regardless of placement.
+        for(integer k=0;k<8;k=k+1) begin
+            layout=0;gap=k[2:1];order=k[0];analog_screen=k[2];
+            large_main=1;fps=k[1];full_screen=k[2];touch_pressed=1;
+            frame();frame();
+            if(!dut.large_main_active || dut.full_screen_active!==full_screen ||
+               dut.fps_active!==fps || dut.crt_active) $fatal(1,"new layout not latched");
+            checking=1;frame();checking=0;
+        end
+        large_main=0;fps=0;touch_pressed=0;
+        for(integer k=2;k<=3;k=k+1) begin
+            layout=k;full_screen=1;
+            frame();frame();
+            if(dut.crt_active || dut.large_main_active) $fatal(1,"unexpected CRT padding");
+            checking=1;frame();checking=0;
+        end
+        full_screen=0;
+        $display("PASS Large Main, Large Touch and full-screen single panels with independent 240p analog");
         // Publish AFTER the shared h=0 adoption edge but BEFORE h=16
         // prefetch. Neither normal nor external pending data may be consumed
         // early, even though the request is on the final raster line.
@@ -276,6 +311,20 @@ module tb_nds_split_video #(parameter MATCHED=0);
         if(split_active) $fatal(1,"split mode did not disable");
         split=1;layout=1;
         frame();frame();frame();checking=1;frame();checking=0;
+        // Scaled VGA shares the digital raster. Its legacy line store uses
+        // alternating row banks even though each left-panel line repeats.
+        // Exchange the two source planes as well.
+        split=0;layout=0;large_main=1;touch_pressed=1;
+        for(integer k=0;k<8;k=k+1) begin
+            gap=k[1:0];order=k[2];fps=k[0];full_screen=k[1];
+            external_screen=k[0];external_toggle=~external_toggle;
+            normal_bank=k[1];published=~published;
+            frame();frame();frame();
+            if(split_active || !dut.large_main_active || dut.crt_active)
+                $fatal(1,"shared Large Main not active");
+            checking=1;frame();checking=0;
+        end
+        $display("PASS Large Main and Large Touch with shared digital raster and alternating line banks");
         $display("PASS split video: %0d pixel comparisons, %0d DDR lines, %0d fixed analog frames",comparisons,requests,analog_frames);
         $finish;
     end

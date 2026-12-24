@@ -19,7 +19,8 @@
 // bounded fairness all come from the separately tested four-client arbiter.
 module nds_h3d_ddr_fabric #(
     parameter integer RESET_QUIET_CYCLES = 4,
-    parameter integer STICKY_GRANT_LIMIT = 8
+    parameter integer STICKY_GRANT_LIMIT = 8,
+    parameter bit H3D_READ_HANDOFF = 0
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -100,6 +101,7 @@ module nds_h3d_ddr_fabric #(
                          (legacy_read || legacy_write || !epoch_quiescent);
 
     nds_ddram_arbiter_4client #(
+        .H3D_READ_HANDOFF(H3D_READ_HANDOFF),
         .RESET_QUIET_CYCLES(RESET_QUIET_CYCLES),
         .STICKY_GRANT_LIMIT(STICKY_GRANT_LIMIT),
         .CLIENT_ENABLE_MASK(4'b1111),

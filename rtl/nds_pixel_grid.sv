@@ -28,7 +28,17 @@ module nds_pixel_grid (
     wire standard_mode=(raster_width==1280 && raster_height==720) ||
                        (raster_width==1920 && raster_height==1080);
 
-    // Search 2x..5x in four enabled clocks after VS starts, during vertical
+    // Only Large Main and Large Touch have this scaler canvas. Both repeat
+    // each left-panel DS pixel 2x2 before scaling. The optional 12-row FPS
+    // strip and 0/16/32/48-column gap preserve the phase of both panels.
+    wire large_canvas=(source_width==768 || source_width==784 ||
+                       source_width==800 || source_width==816) &&
+                      (source_height==384 || source_height==396);
+    reg large_frame=0;
+    reg [8:0] cell_x=0;
+    wire right_panel=large_frame && cell_x[8];
+
+    // Search 1x..5x in five enabled clocks after VS starts, during vertical
     // blanking. Share one adder/comparator per axis instead of evaluating
     // every scale in parallel. The captured geometry is the only input to
     // the search; a mid-frame change still triggers the pixel bypass below.
@@ -98,9 +108,14 @@ module nds_pixel_grid (
                               geometry[35:24]==geometry_frame[35:24],
                               geometry[23:12]==geometry_frame[23:12],
                               geometry[11:0]==geometry_frame[11:0]};
-            base_gain<=cell_gain(scale,xphase,yphase);
+            // Count in left-panel cells. After 256 cells the right panel
+            // uses just the low phase bits at 1080p, or passes through at
+            // native resolution at 720p. Both panels share the same DSPs.
+            base_gain<=right_panel ?
+                cell_gain(3'd2,{2'b0,xphase[0]},{2'b0,yphase[0]}) :
+                cell_gain(scale,xphase,yphase);
             strength_q<=control_frame[1:0];
-            active_q<=control_frame[2] && scale!=0;
+            active_q<=control_frame[2] && (right_panel ? scale==4 : scale>=2);
             picture_q<=picture;
         end
     end
@@ -122,6 +137,7 @@ module nds_pixel_grid (
         control_sync<=control_meta;
         if(reset) begin
             control_frame<=0; geometry_frame<=0; scale<=0;
+            large_frame<=0; cell_x<=0;
             scaled_w<=0; scaled_h<=0; scale_step<=0;
             xphase<=0; yphase<=0; picture_prev<=0; vs_prev<=0;
         end else if(ce) begin
@@ -129,16 +145,18 @@ module nds_pixel_grid (
             picture_prev<=picture;
             if(vs_in && !vs_prev) begin
                 geometry_frame<=geometry;
+                large_frame<=large_canvas;
                 control_frame<={control_sync[2] && standard_mode,control_sync[1:0]};
                 scale<=0;
-                scaled_w<={2'd0,source_width,1'b0};
-                scaled_h<={2'd0,source_height,1'b0};
+                scaled_w<={3'd0,source_width};
+                scaled_h<={3'd0,source_height};
                 scale_step<=source_width!=0 && source_height!=0 &&
-                    image_width<=raster_width && image_height<=raster_height ? 3'd2 : 3'd0;
+                    image_width<=raster_width && image_height<=raster_height ? 3'd1 : 3'd0;
             end else if(scale_step!=0) begin
                 if(scaled_w=={3'd0,geometry_frame[47:36]} &&
                    scaled_h=={3'd0,geometry_frame[35:24]}) begin
-                    scale<=scale_step;
+                    // A large canvas can fit only 1x or 2x in these modes.
+                    scale<=large_frame ? (scale_step << 1) : scale_step;
                     scale_step<=0;
                 end else if(scale_step==5) scale_step<=0;
                 else begin
@@ -147,6 +165,8 @@ module nds_pixel_grid (
                     scale_step<=scale_step+1'b1;
                 end
             end
+            if(!picture) cell_x<=0;
+            else if(xphase+3'd1>=scale) cell_x<=cell_x+1'b1;
             if(!picture || xphase+3'd1>=scale) xphase<=0;
             else xphase<=xphase+1'b1;
             if(vs_in) yphase<=0;

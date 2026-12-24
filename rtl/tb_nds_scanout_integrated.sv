@@ -239,7 +239,7 @@ module tb_nds_scanout_integrated #(parameter MATCHED=1, PRIORITY=1, OUTER_PRIORI
     always @(negedge clk) begin
         clock_count=clock_count+1;
         if(split_active && dut.analog_hcount==0 && dut.analog_vcount==0 && dut.analog_divider==0) begin
-            if(checking && last_analog_frame && clock_count-last_analog_frame!=3840*262)
+            if(checking && last_analog_frame && clock_count-last_analog_frame!=3828*262)
                 $fatal(1,"analog frame duration %0d",clock_count-last_analog_frame);
             last_analog_frame=clock_count;
             analog_frames=analog_frames+1;
@@ -252,7 +252,7 @@ module tb_nds_scanout_integrated #(parameter MATCHED=1, PRIORITY=1, OUTER_PRIORI
             $fatal(1,"visible line slot overwritten");
         if(checking && ce) begin
             x=dut.hcount==0 ? dut.horizontal_total-1 : dut.hcount-1;
-            y=dut.hcount==0 ? (dut.vcount==0 ? dut.vertical_total+dut.frame_extra-1 : dut.vcount-1) : dut.vcount;
+            y=dut.hcount==0 ? (dut.vcount==0 ? dut.vertical_total-1 : dut.vcount-1) : dut.vcount;
             in_panel=0;sx=0;sy=0;scr=0;
             second_x=256+8*dut.gap_active;
             second_y=192+8*dut.gap_active;

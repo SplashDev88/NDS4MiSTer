@@ -475,8 +475,12 @@ inline bool mkds_b_batch_profile(const GameQuerySelection& selected, const char*
     if (mkds_approximate_factors_profile(selected) &&
         selected.identity.header_crc32 == 0x04eee567u) return true;
     if (!regional_flag || regional_flag[0] != '1' || regional_flag[1] != '\0') return false;
-    return selected.identity.code == std::array<std::uint8_t,4>{{'A','M','C','P'}} &&
-           selected.identity.header_crc32 == 0x28ceb5beu;
+    constexpr GameQueryIdentity regions[] = {
+        {{{'A','M','C','P'}}, 0, 0x28ceb5beu},
+        {{{'A','M','C','J'}}, 0, 0xc30013a9u},
+        {{{'A','M','C','K'}}, 0, 0x0ffc15f1u},
+    };
+    return matches_game_cartridge(selected, regions);
 }
 
 #if NDS4MISTER_LOGIC_MARKERS

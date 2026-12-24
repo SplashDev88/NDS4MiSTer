@@ -46,16 +46,17 @@ inline void bind(void* c,void* p,bool allowed,bool wc=false){
  ++bindingSerial;
  control=static_cast<volatile uint32_t*>(c);publication=static_cast<volatile uint32_t*>(p);permitted=allowed;writeCombined=wc;
 }
+inline bool hashedCapability(uint32_t value){return value==HashedMagic || value==TiledMagic;}
 inline bool available(){
  if(!permitted || !control || !publication)return false;
  uint32_t session=control[2];
  return session && session!=poisonedSession && control[0]==0x31443348 &&
-   (control[(Mailbox-0x3fc00000+24)/4]==Magic || control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || control[(Mailbox-0x3fc00000+24)/4]==HashedMagic || control[(Mailbox-0x3fc00000+24)/4]==CompactMagic) &&
+   (control[(Mailbox-0x3fc00000+24)/4]==Magic || control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || hashedCapability(control[(Mailbox-0x3fc00000+24)/4]) || control[(Mailbox-0x3fc00000+24)/4]==CompactMagic) &&
    control[(Mailbox-0x3fc00000+28)/4]==session;
 }
 inline bool segmentedAvailable(bool denseMap=false){return (segmentedCommandsEnabled || denseMap) && writeCombined && available() &&
- (control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || control[(Mailbox-0x3fc00000+24)/4]==HashedMagic);}
-inline bool hashingAvailable(){return hashedTexturesEnabled && writeCombined && available() && control[(Mailbox-0x3fc00000+24)/4]==HashedMagic;}
+ (control[(Mailbox-0x3fc00000+24)/4]==SegmentedMagic || hashedCapability(control[(Mailbox-0x3fc00000+24)/4]));}
+inline bool hashingAvailable(){return hashedTexturesEnabled && writeCombined && available() && hashedCapability(control[(Mailbox-0x3fc00000+24)/4]);}
 inline bool compactAvailable(){return compactEnabled && available() && control[(Mailbox-0x3fc00000+24)/4]==CompactMagic;}
 // Compact physical descriptors use fixed 64-byte spacing. Logical commands
 // remain 128 bytes so native fixtures retain their independent readable ABI.
@@ -83,6 +84,36 @@ inline void copyOutput(uint32_t* destination,size_t stride,unsigned first=0,unsi
  for(unsigned y=first;y<end;y++){
   if(writeCombined){
 #if defined(__arm__) && defined(__ARM_NEON)
+   // Each Kart WC row is immutable by this point. Alternate two
+   // 64-byte groups so destination stores can overlap later reads.
+   if(kartTextureBanks){
+    auto* src=publication+y*256;
+    auto* dst=destination+y*stride;
+    unsigned n=15;
+    asm volatile(
+      "vld1.64 {d16-d19}, [%[src]]!\n\t"
+      "vld1.64 {d20-d23}, [%[src]]!\n\t"
+      "1:\n\t"
+      "vld1.64 {d24-d27}, [%[src]]!\n\t"
+      "vst1.64 {d16-d19}, [%[dst]]!\n\t"
+      "vld1.64 {d28-d31}, [%[src]]!\n\t"
+      "vst1.64 {d20-d23}, [%[dst]]!\n\t"
+      "subs %[n], %[n], #2\n\t"
+      "blo 2f\n\t"
+      "vld1.64 {d16-d19}, [%[src]]!\n\t"
+      "vst1.64 {d24-d27}, [%[dst]]!\n\t"
+      "vld1.64 {d20-d23}, [%[src]]!\n\t"
+      "vst1.64 {d28-d31}, [%[dst]]!\n\t"
+      "b 1b\n\t"
+      "2:\n\t"
+      "vst1.64 {d24-d27}, [%[dst]]!\n\t"
+      "vst1.64 {d28-d31}, [%[dst]]!"
+      : [src] "+&r"(src), [dst] "+&r"(dst), [n] "+&r"(n)
+      :
+      : "cc","memory","d16","d17","d18","d19","d20","d21","d22","d23",
+        "d24","d25","d26","d27","d28","d29","d30","d31");
+    continue;
+   }
    // Qualified overworld and Spirit Tracks frames have full WC rows.
    if(spiritShadowStrips || map){
     // Exactly one published row. Use consecutive aligned reads from the
@@ -123,9 +154,45 @@ inline void uploadPackedCommand(volatile uint32_t* target,const PackedCommand& p
 inline void uploadCommand(volatile uint32_t* target,const Command& c,bool wc){
  uploadPackedCommand(target,pack(c),wc);
 }
+template<unsigned n> static void copyKartTileRows(unsigned char* __restrict dst,const unsigned char* __restrict src,unsigned stride,unsigned h){
+ for(unsigned y=0;y<h;y+=2){
+  unsigned x=0;
+#if defined(__arm__) && defined(__ARM_NEON)
+  for(;x+64<=stride;x+=64){
+   const auto* a=src+x;const auto* b=a+stride;auto* d=dst+2*x;
+   if constexpr(n==16)
+    asm volatile("vld1.8 {d16-d17}, [%0]!\n\t"
+                 "vld1.8 {d18-d19}, [%1]!\n\t"
+                 "vld1.8 {d20-d21}, [%0]!\n\t"
+                 "vld1.8 {d22-d23}, [%1]!\n\t"
+                 "vld1.8 {d24-d25}, [%0]!\n\t"
+                 "vld1.8 {d26-d27}, [%1]!\n\t"
+                 "vld1.8 {d28-d29}, [%0]\n\t"
+                 "vld1.8 {d30-d31}, [%1]\n\t"
+                 "vstmia %2, {d16-d31}" : "+&r"(a),"+&r"(b) : "r"(d) : "memory","d16","d17","d18","d19","d20","d21","d22","d23","d24","d25","d26","d27","d28","d29","d30","d31");
+   else if constexpr(n==32)
+    asm volatile("vld1.8 {d16-d19}, [%0]!\n\t"
+                 "vld1.8 {d20-d23}, [%1]!\n\t"
+                 "vld1.8 {d24-d27}, [%0]\n\t"
+                 "vld1.8 {d28-d31}, [%1]\n\t"
+                 "vstmia %2, {d16-d31}" : "+&r"(a),"+&r"(b) : "r"(d) : "memory","d16","d17","d18","d19","d20","d21","d22","d23","d24","d25","d26","d27","d28","d29","d30","d31");
+   else
+    asm volatile("vldmia %0, {d16-d23}\n\t"
+                 "vldmia %1, {d24-d31}\n\t"
+                 "vstmia %2, {d16-d31}" :: "r"(a),"r"(b),"r"(d):"memory","d16","d17","d18","d19","d20","d21","d22","d23","d24","d25","d26","d27","d28","d29","d30","d31");
+  }
+#endif
+  for(;x<stride;x+=n){
+   std::memcpy(dst+x*2,src+x,n);
+   std::memcpy(dst+x*2+n,src+x+stride,n);
+  }
+  src+=2*stride;dst+=2*stride;
+ }
+}
+
 struct Frame {
- struct TextureUse {const uint32_t* pixels;size_t count;uint64_t rows;};
- struct IndexedTexture {std::vector<uint32_t> source,encoded;uint64_t used=0;};
+ struct TextureUse {const uint32_t* pixels;size_t count;uint64_t rows;unsigned width=0;};
+ struct IndexedTexture {std::vector<uint32_t> source,encoded;uint64_t used=0;bool binary=false;};
  static constexpr size_t IndexedCacheBytes=4*1024*1024;
  std::map<const uint32_t*,IndexedTexture> indexedCache;
  size_t indexedCacheBytes=0;
@@ -349,7 +416,26 @@ struct Frame {
    }
    return PaletteResult::Exact;
  }
- bool addTexture(const uint32_t* pixels,size_t count){
+ // Both encodings share the original 4 MiB eviction budget. A binary
+ // entry is installed only after palette encoding failed on these bytes.
+ void cacheMaterial(const uint32_t* pixels,size_t count,size_t aligned,bool binary){
+    const size_t bytes=(count+textures.size()-aligned)*4;
+    if(bytes<=IndexedCacheBytes){
+     auto cached=indexedCache.find(pixels);
+     if(cached!=indexedCache.end()){
+      indexedCacheBytes-=(cached->second.source.size()+cached->second.encoded.size())*4;
+      indexedCache.erase(cached);
+     }
+     while(!indexedCache.empty() && (indexedCacheBytes+bytes>IndexedCacheBytes || indexedCache.size()>=512)){
+      auto oldest=std::min_element(indexedCache.begin(),indexedCache.end(),[](const auto& a,const auto& b){return a.second.used<b.second.used;});
+      indexedCacheBytes-=(oldest->second.source.size()+oldest->second.encoded.size())*4;indexedCache.erase(oldest);
+     }
+     auto& entry=indexedCache[pixels];entry.binary=binary;entry.source.assign(pixels,pixels+count);
+     entry.encoded.assign(textures.begin()+aligned,textures.end());entry.used=++indexedCacheSerial;
+     indexedCacheBytes+=bytes;
+    }
+ }
+ bool addTexture(const uint32_t* pixels,size_t count,bool camera=false){
   const auto reject=[&](Outcome why){failure=why;return false;};
   if(active)return reject(Outcome::TextureState);
   if(textureOffsets.count(pixels))return true;
@@ -359,17 +445,20 @@ struct Frame {
   // This keeps the fixed, non-overlapping DDR arena while admitting up to
   // nearly four times the decoded texture data. Every binding uses current
   // pixels; cached encodings require a full source-content comparison below.
-  if(allowIndexed && count>=2048 && count+1024<=TextureBytes){
+  const bool paletteCandidate=allowIndexed && count>=2048 && count+1024<=TextureBytes;
+  if(paletteCandidate){
    auto cached=indexedCache.find(pixels);
    // Pointer identity alone is insufficient: texture palettes animate and
    // decoded-cache storage can be recycled. Compare every current source byte
    // before reusing the lossless encoding; all DDR bindings are still fresh.
    if(cached!=indexedCache.end() && cached->second.source.size()==count &&
+      (!cached->second.binary || (camera && packedTexturesEnabled)) &&
       !std::memcmp(cached->second.source.data(),pixels,count*4)){
     const auto& encoded=cached->second.encoded;
     const size_t aligned=(textures.size()+15)&~size_t(15);
     if(aligned+encoded.size()>TextureBytes/4)return reject(Outcome::TextureCapacity);
-    textures.resize(aligned,0);textureOffsets[pixels]=(Textures+uint32_t(aligned*4))|1u;
+    textures.resize(aligned,0);
+    textureOffsets[pixels]=(Textures+uint32_t(aligned*4))|(cached->second.binary?2u:1u);
     textures.insert(textures.end(),encoded.begin(),encoded.end());
     cached->second.used=++indexedCacheSerial;++indexedCacheHits;return true;
    }
@@ -384,20 +473,7 @@ struct Frame {
     textureOffsets[pixels]=(Textures+uint32_t(aligned*4))|1u;
     textures.insert(textures.end(),palette.begin(),palette.end());
     textures.insert(textures.end(),indices.begin(),indices.end());
-    const size_t bytes=(count+palette.size()+indices.size())*4;
-    if(bytes<=IndexedCacheBytes){
-     if(cached!=indexedCache.end()){
-      indexedCacheBytes-=(cached->second.source.size()+cached->second.encoded.size())*4;
-      indexedCache.erase(cached);
-     }
-     while(!indexedCache.empty() && (indexedCacheBytes+bytes>IndexedCacheBytes || indexedCache.size()>=512)){
-      auto oldest=std::min_element(indexedCache.begin(),indexedCache.end(),[](const auto& a,const auto& b){return a.second.used<b.second.used;});
-      indexedCacheBytes-=(oldest->second.source.size()+oldest->second.encoded.size())*4;indexedCache.erase(oldest);
-     }
-     auto& entry=indexedCache[pixels];entry.source.assign(pixels,pixels+count);
-     entry.encoded.assign(textures.begin()+aligned,textures.end());entry.used=++indexedCacheSerial;
-     indexedCacheBytes+=bytes;
-    }
+    cacheMaterial(pixels,count,aligned,false);
     return true;
    }
   }
@@ -408,7 +484,9 @@ struct Frame {
    if(packTexture16(pixels,count,packed)) {
     if(textures.size()+packed.size()>TextureBytes/4)return reject(Outcome::TextureCapacity);
     textureOffsets[pixels]=(Textures+uint32_t(textures.size()*4))|2u;
+    const size_t start=textures.size();
     textures.insert(textures.end(),packed.begin(),packed.end());
+    if(camera && paletteCandidate && count>=16384)cacheMaterial(pixels,count,start,true);
     return true;
    }
   }
@@ -566,7 +644,81 @@ struct Frame {
   }
   textures.swap(packed);
  }
- bool start(const std::vector<uint32_t>* compactWords=nullptr,bool fieldHash=false,bool denseMap=false){
+ // Keep the canonical staging buffer linear. Only the copy to the
+ // write-combined texture aperture changes. Compare the complete plan
+ // before reusing an already resident generation.
+ struct TileBlock {
+  unsigned offset,stride,rows,bytes;
+  bool operator==(const TileBlock& b)const{
+   return offset==b.offset && stride==b.stride && rows==b.rows && bytes==b.bytes;
+  }
+ };
+ std::vector<TileBlock> residentTiles,pendingTiles;
+ uint64_t subsetHits=0;
+ bool kartSubset(const std::vector<TextureUse>& uses,uint64_t rev,size_t limit) const {
+  const auto& saved=preparedTextures;
+  if(!rev || rev!=saved.sourceRevision || !saved.ready || !residentValid ||
+     residentPreparedGeneration!=saved.generation || !saved.generation ||
+     saved.sources.size()!=saved.bindings.size() || saved.staged.empty() ||
+     saved.staged.size()>limit/4 || uses.empty() || uses.size()>=saved.sources.size() ||
+     saved.sources.size()>512 || residentTiles.size()!=saved.sources.size())return false;
+  for(const auto& u:uses){
+   auto it=saved.sources.find(u.pixels);
+   if(it==saved.sources.end() || it->second.size()!=u.count)return false;
+  }
+  return true;
+ }
+ bool tilesCovered() const {
+  size_t i=0;
+  for(const auto& tile:pendingTiles){
+   while(i<residentTiles.size() && residentTiles[i].offset<tile.offset)++i;
+   if(i==residentTiles.size() || !(residentTiles[i++]==tile))return false;
+  }
+  return !pendingTiles.empty();
+ }
+ bool planTiles(const std::vector<TextureUse>& uses){
+  pendingTiles.clear();
+  if(uses.empty() || uses.size()>512)return false;
+  const size_t limit=textures.size()*4;
+  for(const auto& u:uses){
+   unsigned w=u.width;
+   if(w<8 || w>1024 || (w&(w-1)) || !u.count || u.count>TextureBytes || u.count%w)return false;
+   unsigned h=unsigned(u.count/w);
+   if(h<8 || h>1024 || (h&(h-1)))return false;
+   auto it=textureOffsets.find(u.pixels);
+   if(it==textureOffsets.end() || it->second<Textures)return false;
+   const unsigned flags=it->second&63u;
+   if(flags>2)return false;
+   unsigned offset=(it->second&~63u)-Textures;
+   unsigned bytes=flags==1?1:flags==2?2:4;
+   if(flags==1)offset+=1024;
+   if(offset>limit || u.count*bytes>limit-offset)return false;
+   pendingTiles.push_back({offset,w*bytes,h,w<16?0u:bytes});
+  }
+  std::sort(pendingTiles.begin(),pendingTiles.end(),[](auto a,auto b){return a.offset<b.offset;});
+  unsigned end=0;
+  for(const auto& b:pendingTiles){
+   if(b.offset<end)return false;
+   end=b.offset+b.stride*b.rows;
+  }
+  return true;
+ }
+ void copyTiles(volatile uint32_t* target)const{
+  auto out=reinterpret_cast<unsigned char*>(const_cast<uint32_t*>(target));
+  auto src=reinterpret_cast<const unsigned char*>(textures.data());
+  unsigned end=0;
+  for(const auto& b:pendingTiles){
+   if(!b.bytes)continue;
+   unsigned j=b.offset;
+   if(end<j)std::memcpy(out+end,src+end,j-end);
+   if(b.bytes==1)copyKartTileRows<16>(out+j,src+j,b.stride,b.rows);
+   else if(b.bytes==2)copyKartTileRows<32>(out+j,src+j,b.stride,b.rows);
+   else copyKartTileRows<64>(out+j,src+j,b.stride,b.rows);
+   end=j+b.stride*b.rows;
+  }
+  if(end<textures.size()*4)std::memcpy(out+end,src+end,textures.size()*4-end);
+ }
+ bool start(const std::vector<uint32_t>* compactWords=nullptr,bool fieldHash=false,bool denseMap=false,const std::vector<TextureUse>* tileUses=nullptr){
   if(active)return compactWords?false:true;
   if(!valid || !available() || textures.size()>TextureBytes/4)return false;
   if(compactWords && (!compactAvailable() || compactWords->size()<16 ||
@@ -581,7 +733,7 @@ struct Frame {
   // selected small view, with positive firmware negotiation. Both mode
   // bits remain fixed for the entire job, including streamed publication.
   const bool useFieldHash=fieldHash && !compact && useWC && segmentedAvailable() &&
-      control[(Mailbox-0x3fc00000+24)/4]==HashedMagic;
+      hashedCapability(control[(Mailbox-0x3fc00000+24)/4]);
   segmented=!compact && !useFieldHash && segmentedAvailable(denseMap);
   hashed=useFieldHash || (!compact && !segmented && hashingAvailable());
   commandBase=compact?(writeCombined?PaddedCommands:Commands):
@@ -594,15 +746,28 @@ struct Frame {
   sequence=mailbox[1]+1;if(!sequence)sequence=1;
   uploadUs=waitUs=copyUs=0;published=0;transportError=false;
   const bool exactPrepared=uploadPreparedSet && preparedTextures.ready && preparedTextures.generation!=0;
-  const bool owned=(exactPrepared || textureResidencyEnabled) && residentValid && residentSession==frameSession &&
+  const bool tiled=tileUses && exactPrepared && segmented && writeCombined &&
+   !textureResidencyEnabled && !mapParentGeneration &&
+   mailbox[6]==TiledMagic && planTiles(*tileUses);
+  if(!tiled)pendingTiles.clear();
+  const bool continuous=(exactPrepared || textureResidencyEnabled) && residentValid && residentSession==frameSession &&
    residentBinding==bindingSerial && residentWriter==textureWriterSerial &&
    mailbox[1]==residentSequence && mailbox[4]==residentSequence && mailbox[5]==0;
+  // Only inherit extra tiled ranges from an uninterrupted, identical image.
+  if(continuous && tiled && residentPreparedGeneration==preparedTextures.generation &&
+     pendingTiles.size()<residentTiles.size() && tilesCovered()){
+   pendingTiles=residentTiles;
+   ++subsetHits;
+  }
+  const bool owned=continuous && residentTiles==pendingTiles;
   residentValid=false;residentWriter=++textureWriterSerial;residentBinding=bindingSerial;
   auto textureTarget=publication+(Textures-0x3fd00000)/4;
   // The prepared generation changes on every rebuild, including a failed rebuild.
   // Only a successful submission in the same unbroken writer chain can establish residency.
   if(exactPrepared && owned && residentPreparedGeneration==preparedTextures.generation){
    textureUploadedBytes=0;
+  }else if(tiled){
+   copyTiles(textureTarget);textureUploadedBytes=textures.size()*4;
   }else if(exactPrepared && owned && writeCombined && mapParentGeneration &&
            residentPreparedGeneration==mapParentGeneration &&
            preparedTextures.generation==mapParentGeneration+1 &&
@@ -618,6 +783,7 @@ struct Frame {
     else for(size_t i=0;i<count;i++)textureTarget[offset+i]=source[i];
    });
   }else{uploadTextures(textureTarget,textures);textureUploadedBytes=textures.size()*4;}
+  residentTiles.swap(pendingTiles);
   ++residencyFrames;residencyRequested+=textures.size()*4;residencyUploaded+=textureUploadedBytes;
   // The fixed mailbox gap has the same Device mapping as control. Preserve
   // both parity rows across hardware/software transitions, including timeout.
@@ -642,15 +808,15 @@ struct Frame {
    published=(*compactWords)[7];mailbox[14]=compactWords->size()*4;
   }
   mailbox[15]=commandBase;mailbox[2]=compact?(0x80000000u|uint32_t(published)):0;
-  mailbox[3]=frameSession;mailbox[0]=compact?CompactMagic:segmented?SegmentedMagic:hashed?HashedMagic:Magic;
+  mailbox[3]=frameSession;mailbox[0]=compact?CompactMagic:tiled?TiledMagic:segmented?SegmentedMagic:hashed?HashedMagic:Magic;
   barrier();mailbox[1]=sequence;barrier();active=true;
   uploadUs=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count();
   return true;
  }
  // Native fixture generation keeps batch behavior; live WC rendering starts
  // only after feature/texture admission and before scanline command emission.
- void startStream(bool fieldHash=false,bool denseMap=false){
-  if(writeCombined && streaming && start(nullptr,fieldHash,denseMap)){
+ void startStream(bool fieldHash=false,bool denseMap=false,const std::vector<TextureUse>* tileUses=nullptr){
+  if(writeCombined && streaming && start(nullptr,fieldHash,denseMap,tileUses)){
    recyclePublished=true;
    for(const auto& c:commands)packedCommands.push_back(pack(c));
    commands.clear();
@@ -876,9 +1042,9 @@ struct Frame {
   residentPreparedGeneration=uploadPreparedSet && preparedTextures.ready ? preparedTextures.generation : 0;
   residentValid=textureResidencyEnabled || residentPreparedGeneration!=0;
   if(profileEnabled && residencyFrames%120==0)
-   std::fprintf(stderr,"FPGA3D_RESIDENCY enabled=%u frames=%llu requested_bytes=%llu uploaded_bytes=%llu\n",
+   std::fprintf(stderr,"FPGA3D_RESIDENCY enabled=%u frames=%llu requested_bytes=%llu uploaded_bytes=%llu subset_frames=%llu\n",
     unsigned(textureResidencyEnabled),(unsigned long long)residencyFrames,
-    (unsigned long long)residencyRequested,(unsigned long long)residencyUploaded);
+    (unsigned long long)residencyRequested,(unsigned long long)residencyUploaded,(unsigned long long)subsetHits);
   mailbox[8]=uploadUs;mailbox[9]=waitUs;mailbox[10]=copyUs;
   mailbox[11]=uint32_t(completedFrames);mailbox[12]=uint32_t(failedFrames);mailbox[13]=frameSession;
   barrier();mailbox[14]=sequence;

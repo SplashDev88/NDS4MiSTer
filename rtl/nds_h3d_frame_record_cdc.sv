@@ -3,8 +3,8 @@
 // Ordered clk1x record normalizer and CDC transport for H3B1 frame packets.
 // One source is accepted per source-clock edge. Raw GPU geometry writes pass
 // through the exact standalone GX normalizer; other GPU and VRAM writes are
-// converted directly to the shared 128-bit record ABI. A 172-bit asynchronous
-// FIFO transports {boundary, frame_end, logical_frame, record} to DDR.
+// converted directly to the shared 128-bit record ABI. A 120-bit asynchronous
+// FIFO carries the frame, scanline and packed record to DDR.
 module nds_h3d_frame_record_cdc #(
     parameter integer ASYNC_LGDEPTH = 4,
     // Production Engine-B scanout needs LCD phase information, but sending
@@ -694,20 +694,36 @@ module nds_h3d_frame_record_cdc #(
     assign source_active = source_up && ddr_up_source_sync &&
         !source_reset_local && !source_fault;
 
+    // Single GX words have a full opcode and zero byte enables. All
+    // other sources have at most two access bits and no upper tag bits.
+    // Share the top opcode nibble with byte enables inside the FIFO.
+    // The 128-bit record is reconstructed before the DDR-side packer.
+    wire [119:0] crossing_in = {
+        async_write_data[171:128], async_write_data[95:32],
+        async_write_data[19:16] | async_write_data[15:12],
+        async_write_data[11:8], async_write_data[3:0]};
+    wire [119:0] crossing_out;
+    wire crossing_gx = crossing_out[3:0] == KIND_GX_COMMAND[3:0];
+    assign async_read_data = {
+        crossing_out[119:76], 32'd0, crossing_out[75:12], 12'd0,
+        crossing_gx ? 4'd0 : crossing_out[11:8],
+        crossing_gx ? crossing_out[11:8] : 4'd0,
+        crossing_out[7:4], 4'd0, crossing_out[3:0]};
+
     nds_h3d_event_async_fifo #(
-        .WIDTH(CDC_WIDTH),
+        .WIDTH(120),
         .LGDEPTH(ASYNC_LGDEPTH)
     ) crossing (
         .write_clk(source_clk),
         .write_reset(source_reset_local),
         .write_valid(async_write_valid),
         .write_ready(async_write_ready),
-        .write_data(async_write_data),
+        .write_data(crossing_in),
         .read_clk(ddr_clk),
         .read_reset(ddr_reset_local),
         .read_valid(async_read_valid),
         .read_ready(async_read_ready),
-        .read_data(async_read_data)
+        .read_data(crossing_out)
     );
 
     (* async_reg = "true" *) logic source_fault_ddr_meta;
@@ -747,14 +763,19 @@ module nds_h3d_frame_record_cdc #(
     // fences already drain the tail first. This lets ordinary CPU command
     // writes pack just as densely as DMA bursts without changing GX order.
     logic [1:0] gx_pack_count;
-    logic [127:0] gx_pack_first;
-    logic [127:0] gx_pack_second;
+    // Both capture strobes require async_head_structural_gx. Only the
+    // tag and parameter vary. Restore the fixed fields on a tail flush.
+    logic [39:0] gx_pack_first;
+    logic [39:0] gx_pack_second;
     logic [31:0] gx_pack_frame;
     logic pack_capture_first;
     logic pack_capture_second;
     logic pack_emit_three;
     logic pack_flush_one;
 
+    wire [127:0] gx_tail_record = {
+        32'd0, gx_pack_first[39:8], 48'd0, gx_pack_first[7:0], KIND_GX_COMMAND
+    };
     wire async_head_boundary = async_read_data[171];
     wire async_head_structural_gx = !async_head_boundary &&
         async_read_data[7:0] == KIND_GX_COMMAND &&
@@ -809,11 +830,11 @@ module nds_h3d_frame_record_cdc #(
                     record_valid = 1'b1;
                     record = {
                         async_read_data[95:64],
-                        gx_pack_second[95:64],
-                        gx_pack_first[95:64],
+                        gx_pack_second[39:8],
+                        gx_pack_first[39:8],
                         async_read_data[15:8],
-                        gx_pack_second[15:8],
-                        gx_pack_first[15:8],
+                        gx_pack_second[7:0],
+                        gx_pack_first[7:0],
                         KIND_GX_PACKED
                     };
                     record_frame = gx_pack_frame;
@@ -824,7 +845,7 @@ module nds_h3d_frame_record_cdc #(
                     // A SWAP cannot be buffered as command two because no
                     // later same-frame command exists to complete the triplet.
                     record_valid = 1'b1;
-                    record = gx_pack_first;
+                    record = gx_tail_record;
                     record_frame = gx_pack_frame;
                     pack_flush_one = record_ready;
                 end
@@ -832,7 +853,7 @@ module nds_h3d_frame_record_cdc #(
                 // Preserve order by draining the tail before the held
                 // non-GX/different-frame record or boundary.
                 record_valid = 1'b1;
-                record = gx_pack_first;
+                record = gx_tail_record;
                 record_frame = gx_pack_frame;
                 pack_flush_one = record_ready;
             end
@@ -847,11 +868,11 @@ module nds_h3d_frame_record_cdc #(
             gx_pack_frame <= 0;
         end else begin
             if (pack_capture_first) begin
-                gx_pack_first <= async_read_data[127:0];
+                gx_pack_first <= {async_read_data[95:64], async_read_data[15:8]};
                 gx_pack_frame <= async_read_data[169:138];
                 gx_pack_count <= 1;
             end else if (pack_capture_second) begin
-                gx_pack_second <= async_read_data[127:0];
+                gx_pack_second <= {async_read_data[95:64], async_read_data[15:8]};
                 gx_pack_count <= 2;
             end else if (pack_emit_three) begin
                 gx_pack_count <= 0;

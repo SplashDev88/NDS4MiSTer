@@ -204,6 +204,8 @@ module tb_nds_tate_video #(parameter integer TILE_ROWS=4, parameter integer CCW_
         // Both native maximum canvases must work in both directions, with
         // non-tile-aligned heights from gaps and the optional FPS overlay.
         for(rot=1;rot<=2;rot=rot+1) begin
+            frame(392,192,id,rot);verify_frame(392,192,id,rot);id=id+1;
+            frame(408,198,id,rot);verify_frame(408,198,id,rot);id=id+1;
             frame(536,198,id,rot);verify_frame(536,198,id,rot);id=id+1;
             frame(256,414,id,rot);verify_frame(256,414,id,rot);id=id+1;
         end

@@ -42,6 +42,34 @@ struct HostTest {
     assert(h.full_status==words && bytes(cfg)==original); // No automatic disk rewrite.
     assert(!h.direct_video_metadata);
 
+    // Cycle is an edge-triggered action. Both bindings work independently.
+    {
+      Host cycle((root/"kit").string(),(root/"sd/games/NDS").string(),root/"sd");
+      Pad pad;pad.id="native-video";pad.fd=open("/dev/null",O_RDONLY);
+      pad.map[Host::VIDEO_LAYOUT_BUTTON]=BTN_TR | (uint32_t(BTN_TL)<<16);
+      cycle.pads.push_back(pad);
+      auto &p=cycle.pads.front();
+      for(unsigned flags : {0u,4u,4096u}) {
+        discover(cycle,flags);cycle.menu=false;
+        for(unsigned analog=0;analog<2;analog++) for(unsigned layout=0;layout<4;layout++) {
+          const uint16_t initial=REQUIRED_STATUS|INDEPENDENT_OUTPUTS|(analog<<15)|(layout<<5);
+          cycle.status=initial;
+          cycle.key(p,BTN_TR,true);
+          const auto expected=(initial & ~(3u<<5)) | (((layout+1)%4)<<5);
+          const auto changed=(layout<2 ? initial ^ 128u : expected) ^ (flags==0 ? ANALOG_TOUCH : 0);
+          assert(cycle.liveStatus()==changed && cycle.spi.history.back().words[0]==changed);
+          cycle.key(p,BTN_TR,true);cycle.key(p,BTN_TL,true);
+          cycle.key(p,BTN_TR,false);cycle.key(p,BTN_TL,false);
+          assert(cycle.liveStatus()==changed);
+          cycle.key(p,BTN_TL,true);cycle.key(p,BTN_TL,false);
+          assert((cycle.liveStatus()&ANALOG_TOUCH)==(initial&ANALOG_TOUCH));
+          if (layout<2) assert(cycle.liveStatus()==expected);
+          cycle.status=initial;cycle.changeDigitalLayout(1);
+          assert(cycle.liveStatus()==expected);
+        }
+      }
+      assert(bytes(cfg)==original);
+    }
     // Upgrade every legacy layout/order/CRT combination without changing its
     // effective digital selection; analog retains the first/selected DS panel.
     for(unsigned crt=0;crt<2;++crt) for(unsigned layout=0;layout<4;++layout)

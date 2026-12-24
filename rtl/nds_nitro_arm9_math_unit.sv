@@ -242,8 +242,6 @@ module nds_nitro_arm9_math_unit #(
     logic [5:0] div_cycles_remaining;
     logic div_time_done;
     logic div_calculation_done;
-    logic [63:0] div_pending_quotient;
-    logic [63:0] div_pending_remainder;
 
     // Restoring unsigned divide, one quotient bit per clk.  Signed behavior
     // is handled only at the input/output boundaries, so the live datapath is
@@ -256,10 +254,11 @@ module nds_nitro_arm9_math_unit #(
         {{64{1'b0}}, div_quotient_work[63]};
     wire [64:0] div_denominator_extended =
         {1'b0, div_denominator_magnitude};
-    wire div_step_subtract =
-        div_shifted_remainder >= div_denominator_extended;
+    wire [65:0] div_difference =
+        {1'b0, div_shifted_remainder} - {1'b0, div_denominator_extended};
+    wire div_step_subtract = !div_difference[65];
     wire [64:0] div_step_remainder = div_step_subtract
-        ? div_shifted_remainder - div_denominator_extended
+        ? div_difference[64:0]
         : div_shifted_remainder;
     wire [63:0] div_step_quotient =
         {div_quotient_work[62:0], div_step_subtract};
@@ -282,10 +281,13 @@ module nds_nitro_arm9_math_unit #(
         div_time_ready_now && div_calculation_ready_now;
     wire [15:0] div_completed_cnt = (div_cnt & 16'h3fff) |
         (div_flag_zero ? 16'h4000 : 16'h0000);
+    // After the final iteration the shifters are idle until the next
+    // operand write. Hold signed results there while waiting for credit.
+    // Same-edge completion still bypasses the registers.
     wire [63:0] div_completion_quotient = div_calculation_done
-        ? div_pending_quotient : div_final_step_quotient;
+        ? div_quotient_work : div_final_step_quotient;
     wire [63:0] div_completion_remainder = div_calculation_done
-        ? div_pending_remainder : div_final_step_remainder;
+        ? div_remainder_work[63:0] : div_final_step_remainder;
 
     logic [15:0] sqrt_start_cnt;
     logic [63:0] sqrt_start_parameter;
@@ -311,7 +313,6 @@ module nds_nitro_arm9_math_unit #(
     logic [3:0] sqrt_cycles_remaining;
     logic sqrt_time_done;
     logic sqrt_calculation_done;
-    logic [31:0] sqrt_pending_result;
 
     // Digit-by-digit unsigned integer square root, one root bit per clk.  A
     // 34-bit remainder is sufficient for all 64 input bits and avoids the
@@ -323,9 +324,11 @@ module nds_nitro_arm9_math_unit #(
         {sqrt_root_work[30:0], 1'b0};
     wire [33:0] sqrt_trial =
         ({2'd0, sqrt_shifted_root} << 1) + 34'd1;
-    wire sqrt_step_subtract = sqrt_shifted_remainder >= sqrt_trial;
+    wire [34:0] sqrt_difference =
+        {1'b0, sqrt_shifted_remainder} - {1'b0, sqrt_trial};
+    wire sqrt_step_subtract = !sqrt_difference[34];
     wire [33:0] sqrt_step_remainder = sqrt_step_subtract
-        ? sqrt_shifted_remainder - sqrt_trial
+        ? sqrt_difference[33:0]
         : sqrt_shifted_remainder;
     wire [31:0] sqrt_step_root =
         {sqrt_shifted_root[31:1], sqrt_step_subtract};
@@ -342,7 +345,7 @@ module nds_nitro_arm9_math_unit #(
     wire sqrt_calculation_ready_now = sqrt_calculation_done ||
         sqrt_calculation_finishes_now;
     wire [31:0] sqrt_completion_result = sqrt_calculation_done
-        ? sqrt_pending_result : sqrt_step_root;
+        ? sqrt_root_work : sqrt_step_root;
 
     assign div_busy = div_cnt[15];
     assign sqrt_busy = sqrt_cnt[15];
@@ -378,8 +381,6 @@ module nds_nitro_arm9_math_unit #(
             div_cycles_remaining <= 6'd0;
             div_time_done <= 1'b0;
             div_calculation_done <= 1'b0;
-            div_pending_quotient <= 64'd0;
-            div_pending_remainder <= 64'd0;
 
             sqrt_cnt <= 16'd0;
             sqrt_parameter <= 64'd0;
@@ -393,7 +394,6 @@ module nds_nitro_arm9_math_unit #(
             sqrt_cycles_remaining <= 4'd0;
             sqrt_time_done <= 1'b0;
             sqrt_calculation_done <= 1'b0;
-            sqrt_pending_result <= 32'd0;
         end else begin
             done <= 1'b0;
 
@@ -434,8 +434,8 @@ module nds_nitro_arm9_math_unit #(
                     div_iterations <= div_iterations + 1'b1;
                     if (div_calculation_finishes_now) begin
                         div_calculation_done <= 1'b1;
-                        div_pending_quotient <= div_final_step_quotient;
-                        div_pending_remainder <= div_final_step_remainder;
+                        div_quotient_work <= div_final_step_quotient;
+                        div_remainder_work <= {1'b0, div_final_step_remainder};
                     end
                 end
 
@@ -492,25 +492,22 @@ module nds_nitro_arm9_math_unit #(
                     // Mode 0 sign-expands +/-1 and then inverts its high word.
                     // Modes 1/2/3 return the ordinary signed 64-bit value.
                     if (div_start_mode == 2'd0)
-                        div_pending_quotient <=
+                        div_quotient_work <=
                             div_start_numerator_negative
                                 ? 64'hffffffff00000001
                                 : 64'h00000000ffffffff;
                     else
-                        div_pending_quotient <=
+                        div_quotient_work <=
                             div_start_numerator_negative
                                 ? 64'd1 : 64'hffffffffffffffff;
-                    div_pending_remainder <= div_start_signed_numerator;
+                    div_remainder_work <= {1'b0, div_start_signed_numerator};
                 end else if (div_start_overflow) begin
                     div_calculation_done <= 1'b1;
-                    div_pending_quotient <= div_start_mode == 2'd0
+                    div_quotient_work <= div_start_mode == 2'd0
                         ? 64'h0000000080000000
                         : 64'h8000000000000000;
-                    div_pending_remainder <= 64'd0;
                 end else begin
                     div_calculation_done <= 1'b0;
-                    div_pending_quotient <= 64'd0;
-                    div_pending_remainder <= 64'd0;
                 end
             end
 
@@ -523,7 +520,6 @@ module nds_nitro_arm9_math_unit #(
                     sqrt_iterations <= sqrt_iterations + 1'b1;
                     if (sqrt_calculation_finishes_now) begin
                         sqrt_calculation_done <= 1'b1;
-                        sqrt_pending_result <= sqrt_step_root;
                     end
                 end
 
@@ -558,7 +554,6 @@ module nds_nitro_arm9_math_unit #(
                 sqrt_cycles_remaining <= 4'd13;
                 sqrt_time_done <= 1'b0;
                 sqrt_calculation_done <= 1'b0;
-                sqrt_pending_result <= 32'd0;
             end
         end
     end

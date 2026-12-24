@@ -12,19 +12,30 @@ module tb_nds_tate_controls;
     reg [11:0] hdmi_width=0, hdmi_height=0;
     reg [9:0] source_width=0, source_height=0;
     wire [12:0] arx,ary;
-    nds_tate_scale scaler (.*);
+    reg rotated=0, full_screen=0;
+    nds_nitro_integer_scale scaler (.video_arx(arx), .video_ary(ary), .*);
     integer rot,x,y,u,v,b,layout,gap,fps,w,h,k,expected_x,expected_y;
     task automatic scale_case(input integer sw,sh,dw,dh);
-        integer n;
+        integer n, fx, fy;
         begin
             @(negedge clk);
             source_width=sw;source_height=sh;hdmi_width=dw;hdmi_height=dh;
-            repeat(40) @(negedge clk);
-            n=dw/sh;if(dh/sw<n)n=dh/sw;
-            expected_x=n==0 ? sh : 4096+n*sh;
-            expected_y=n==0 ? sw : 4096+n*sw;
-            if(arx!==13'(expected_x) || ary!==13'(expected_y))
-                $fatal(1,"scale %0dx%0d HDMI %0dx%0d got %0d/%0d expected %0d/%0d",sw,sh,dw,dh,arx,ary,expected_x,expected_y);
+            for (integer turn=0; turn<2; turn++) begin
+                rotated=turn[0]; full_screen=0;
+                fx=turn ? sh : sw;
+                fy=turn ? sw : sh;
+                repeat(40) @(negedge clk);
+                n=dw/fx;if(dh/fy<n)n=dh/fy;
+                expected_x=n==0 ? fx : 4096+n*fx;
+                expected_y=n==0 ? fy : 4096+n*fy;
+                if(arx!==13'(expected_x) || ary!==13'(expected_y))
+                    $fatal(1,"integer scale %0dx%0d HDMI %0dx%0d got %0d/%0d expected %0d/%0d",
+                        fx,fy,dw,dh,arx,ary,expected_x,expected_y);
+                full_screen=1;
+                @(negedge clk);
+                if(arx!==13'(fx) || ary!==13'(fy))
+                    $fatal(1,"full screen should request exact source aspect ratio");
+            end
         end
     endtask
     initial begin
@@ -48,17 +59,20 @@ module tb_nds_tate_controls;
                 if((rot==0||rot==3)&&buttons_out!==buttons_in)$fatal(1,"Off buttons");
             end
         end
-        for(layout=0;layout<4;layout=layout+1)
+        for(layout=0;layout<5;layout=layout+1)
         for(gap=0;gap<4;gap=gap+1)
         for(fps=0;fps<2;fps=fps+1)begin
-            w=layout==0?512+gap*8:256;
-            h=(layout==1?384+gap*8:192)+fps*6;
+            w=layout==0?512+gap*8:layout==4?768+gap*16:256;
+            h=layout==4?384+fps*12:(layout==1?384+gap*8:192)+fps*6;
             scale_case(w,h,1280,720);scale_case(w,h,1920,1080);
             scale_case(w,h,2560,1440);scale_case(w,h,3840,2160);
             scale_case(w,h,1080,1920);scale_case(w,h,640,480);
             scale_case(w,h,320,200);scale_case(w,h,0,0);
+            scale_case(w,h,1366,768);scale_case(w,h,1280,1024);
         end
-        $display("PASS 262144 touch coordinates, D-pad/non-D-pad controls, 256 rotated scaling cases including portrait and small HDMI modes");
+        scale_case(320,240,1920,1080);
+        scale_case(320,240,1280,720);
+        $display("PASS 262144 touch coordinates, controls, 1608 normal/rotated integer and Full Screen scale cases");
         $finish;
     end
 endmodule

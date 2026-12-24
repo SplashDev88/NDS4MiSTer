@@ -75,6 +75,8 @@ initial begin
  raster(320,240,384,261,10,1);
  raster(320,240,384,262,10,3);
  raster(536,198,640,262,6,0);
+ raster(784,384,960,524,2,0);
+ raster(816,396,960,524,2,0);
  raster(256,192,640,262,6,0);
  raster(256,414,640,524,3,0);
  $display("PASS native OSD equivalent across %0d samples",checks);

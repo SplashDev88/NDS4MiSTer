@@ -1717,6 +1717,32 @@ void SoftRenderer3D::SetupPolygon(
     }
 }
 
+// W-buffer shadow masks carry no interpolated color or UV channels.
+// The caller checked the complete packed field ranges and clipped X.
+static inline void EncodeKartWMask(fpga3d::PackedCommand& p, unsigned first,
+    unsigned end, unsigned width, unsigned dx, unsigned wl, unsigned wr,
+    unsigned zl, unsigned zr, unsigned flags, unsigned alpha, unsigned ref)
+{
+    using fpga3d::put;
+    p = fpga3d::PackedCommand{};
+    put<0,3>(p,2);
+    put<3,8>(p,first);
+    put<11,8>(p,end);
+    put<19,8>(p,width);
+    put<27,8>(p,dx);
+    put<35,6>(p,flags);
+    put<41,5>(p,ref);
+    put<46,5>(p,alpha);
+    put<54,24>(p,zl);
+    put<78,24>(p,zr);
+    put<102,32>(p,wl | (wr<<16));
+    put<167,1>(p,flags>>4);
+    put<169,21>(p,31);
+    put<190,21>(p,31);
+    put<220,9>(p,256);
+    put<495,2>(p,2);
+}
+
 void SoftRenderer3D::RenderShadowMaskScanline(
     RendererPolygon* rp, s32 y, bool& prevIsShadowMask,
     u8* stencilBuffer, s32 clipStartX, s32 clipEndX)
@@ -1841,12 +1867,34 @@ void SoftRenderer3D::RenderShadowMaskScanline(
         if(l_filledge)finish=std::max(finish,leftEnd);
         if(r_filledge)finish=std::max(finish,clampX(xend+1));
         if(begin<finish && FpgaFrame.valid){
-            fpga3d::Span sp;sp.first=begin;sp.end=finish;sp.origin=xstart;sp.width=xend+1-xstart;
-            sp.w0=wl;sp.w1=wr;sp.z0=zl;sp.z1=zr;sp.mode=2;sp.polyAlpha=polyalpha;sp.alphaRef=GPU3D.RenderAlphaRef;
-            sp.flags=((wl==wr && !(wl&127))?fpga3d::Linear:0)|(polygon->WBuffer?fpga3d::WBuffer:0)|
+            const unsigned flags = ((wl==wr && !(wl&127))?fpga3d::Linear:0)|(polygon->WBuffer?fpga3d::WBuffer:0)|
                 (rp->DepthTest==DepthTest_LessThan_FrontFacing?fpga3d::Front:0)|((rp->PolyAttr&16)?fpga3d::Back:0)|
                 ((rp->DepthTest==DepthTest_Equal_Z || rp->DepthTest==DepthTest_Equal_W)?fpga3d::Equal:0);
-            try{FpgaFrame.append(fpga3d::span(sp));}catch(const std::invalid_argument&){FpgaFrame.valid=false;FpgaFrame.failure=fpga3d::Outcome::Span;}
+            const int width = xend+1-xstart;
+            if (fpga3d::kartTextureBanks && EffectiveDispCnt == 0x0d &&
+                FpgaFrame.recyclePublished && polygon->WBuffer &&
+                width > 0 && width <= 256 && begin >= xstart && finish <= xend+1 &&
+                (u32(wl)|u32(wr)) <= 65535 && (u32(zl)|u32(zr)) <= 0xffffff &&
+                polyalpha <= 31 && GPU3D.RenderAlphaRef <= 31)
+            {
+                fpga3d::PackedCommand mask;
+                EncodeKartWMask(mask,begin,finish,width,begin-xstart,wl,wr,zl,zr,
+                                flags,polyalpha,GPU3D.RenderAlphaRef);
+                FpgaFrame.appendPacked(mask);
+                rp->XL=rp->SlopeL.Step();rp->XR=rp->SlopeR.Step();return;
+            }
+            fpga3d::Span sp;sp.first=begin;sp.end=finish;sp.origin=xstart;sp.width=xend+1-xstart;
+            sp.w0=wl;sp.w1=wr;sp.z0=zl;sp.z1=zr;sp.mode=2;sp.polyAlpha=polyalpha;sp.alphaRef=GPU3D.RenderAlphaRef;
+            sp.flags=flags;
+            try {
+                if (fpga3d::kartTextureBanks && FpgaFrame.recyclePublished && (EffectiveDispCnt & (1u<<7)))
+                    FpgaFrame.appendPacked(fpga3d::packedKartMask(sp));
+                else
+                    FpgaFrame.append(fpga3d::span(sp));
+            } catch(const std::invalid_argument&) {
+                FpgaFrame.valid=false;
+                FpgaFrame.failure=fpga3d::Outcome::Span;
+            }
         }
         rp->XL=rp->SlopeL.Step();rp->XR=rp->SlopeR.Step();return;
     }
@@ -2135,17 +2183,16 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
         static_assert(!DirectZ || (OpaquePolygon && Corrected && !BatchWDepth));
         if constexpr ((BatchWDepth || DirectZ) && Corrected && OpaquePolygon)
         {
-            interpX.GetCorrectedFactors4(firstX,factors);
             if constexpr (DirectZ)
             {
-                // Keep native Z recurrence and scalar tail synchronization.
-                // Only the color and texture pipeline is shared with W spans.
                 if (!spanDepth.GetNativeZFour(firstX,depths))
                     break;
-                interpX.SetPerspectiveBatchX(firstX+3, factors[3]);
             }
             else
+            {
+                interpX.GetCorrectedFactors4(firstX,factors);
                 spanDepth.InterpolatePerspectiveDepthBatch4(factors,depths);
+            }
             const u32 first=rowAddress+firstX;
             const auto oldZ=vreinterpretq_s32_u32(vld1q_u32(DepthBuffer+first));
             auto front=vcltq_s32(vld1q_s32(depths),oldZ);
@@ -2157,9 +2204,16 @@ SoftRenderer3D::RenderCachedModulatePerspectiveInteriorBatch4(
                 const auto back=vceqq_u32(vandq_u32(vld1q_u32(AttrBuffer+first),
                     vdupq_n_u32(0x00400010)),vdupq_n_u32(0x10));
                 front=vorrq_u32(front,vandq_u32(equal,back));
-                if (!vget_lane_u64(vreinterpret_u64_u32(vorr_u32(
-                        vget_low_u32(front),vget_high_u32(front))),0))
-                    continue;
+                // Z advances independently. Derive perspective factors only
+                // for visible groups and the final group needed by the scalar
+                // tail. W mode is invariant throughout this span.
+                const bool hidden=!vget_lane_u64(vreinterpret_u64_u32(vorr_u32(
+                    vget_low_u32(front),vget_high_u32(front))),0);
+                if (hidden && firstX+7 < endX) continue;
+                interpX.GetCorrectedFactors4(firstX,factors);
+                if (firstX+7 >= endX)
+                    interpX.SetPerspectiveBatchX(firstX+3, factors[3]);
+                if (hidden) continue;
             }
             // A hidden group cannot reach either the alpha or blend path
             // with the lower layer disabled. Ties need the native edge test.
@@ -3809,11 +3863,18 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
                 else if (polygon->WBuffer && (fpga3d::spiritShadowStrips ||
                     (Grouped && fpga3d::kartTextureBanks && display == 0x0d)))
                 {
-                    // Each edge row needs only its perspective
-                    // quotient. Use the exact bounded W divider, retaining
-                    // SetX for endpoints and degenerate edges.
-                    rp->XL=rp->SlopeL.StepMap<true>();
-                    rp->XR=rp->SlopeR.StepMap<true>();
+                    // Finish a used Kart edge by setting up its successor
+                    // directly. The other edge still advances normally.
+                    if (Grouped && fpga3d::kartTextureBanks && display == 0x0d && y+1 >= rp->NextEdgeY)
+                    {
+                        // Prepare a successor only if another raster row can consume it.
+                        if (y+1 < polygon->YBottom) AdvanceMapRow<true>(rp,y+1);
+                    }
+                    else
+                    {
+                        rp->XL=rp->SlopeL.StepMap<true>();
+                        rp->XR=rp->SlopeR.StepMap<true>();
+                    }
                 }
                 else
                 {
@@ -3850,7 +3911,10 @@ void SoftRenderer3D::RenderPolygonScanlineImpl(
                 const auto emitSpan=[&](const fpga3d::Span& value){
                     if(value.first>=value.origin && value.end<=value.origin+value.width)
                     {
-                        if (FpgaFrame.recyclePublished && GPU3D.CompressedPaletteRangeEnabled())
+                        if (FpgaFrame.recyclePublished && fpga3d::kartTextureBanks && !(EffectiveDispCnt & (1u << 7)) &&
+                            !(value.flags & fpga3d::Linear))
+                            packed(fpga3d::packedKartPerspective(value));
+                        else if (FpgaFrame.recyclePublished && GPU3D.CompressedPaletteRangeEnabled())
                             packed(fpga3d::packedPerspectiveW(value));
                         else
                             ordinary(fpga3d::span(value));
@@ -6340,7 +6404,9 @@ template<bool Cull, bool Dense, bool Outdoor>
             Interpolator<1>::MapAttributes(fr, v2, v3, red2, green2, blue2, s2, t2);
         }
         auto& dst = row.emplace_back(fpga3d::PackedCommand::ForOverwrite{});
-        if (!words.encode<Dense || Outdoor>(dst, begin, finish, start, end - start,
+        // Both MapFraction calls proved a weight in [0,512]. Floor
+        // interpolation of two signed 16-bit UV values stays in range.
+        if (!words.encode<Dense || Outdoor, true>(dst, begin, finish, start, end - start,
             wl, wr, zl, zr, edge, lc, rc, leftEnd, rightBegin,
             red, green, blue, s, t, red2, green2, blue2, s2, t2))
         {
@@ -6377,8 +6443,16 @@ template<bool Cull, bool Dense, bool Outdoor>
         else if (fpga3d::spiritShadowStrips ||
                  (fpga3d::kartTextureBanks && EffectiveDispCnt == 0x0d))
         {
-            rp->XL = l.StepMap<true>();
-            rp->XR = r.StepMap<true>();
+            if (fpga3d::kartTextureBanks && EffectiveDispCnt == 0x0d && y+1 >= rp->NextEdgeY)
+            {
+                // Prepare a successor only if another raster row can consume it.
+                if (y+1 < p.YBottom) AdvanceMapRow<true>(rp,y+1);
+            }
+            else
+            {
+                rp->XL = l.StepMap<true>();
+                rp->XR = r.StepMap<true>();
+            }
         }
         else
         {
@@ -6517,18 +6591,89 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
             __builtin_prefetch(&next->SlopeR);
             __builtin_prefetch(&next->XL);
             if (FieldCommandsActive) __builtin_prefetch(&FieldCommands[i]);
+            if (kartInterior)
+            {
+                // Pull in both the pointer array and the normalized depths.
+                __builtin_prefetch(next->PolyData);
+                __builtin_prefetch(next->PolyData->FinalW);
+            }
             if (pending >= 0) emit(pending);
             pending = i;
         }
         if (suffix != CurrentPolygonCount) break;
     }
     if (pending >= 0) emit(pending);
-    if (shadowRows)
+    // If every row has a regular prefix, no shadow run can carry into
+    // the next row. Track the last mask independently per row. This
+    // preserves stencil clears and lets each polygon advance in Y order
+    // without rescanning every polygon for each row in the strip.
+    if (KartCameraPair && shadowRows && kartInterior && suffix < CurrentPolygonCount &&
+        prefixRows == (1u << height) - 1u && !FpgaSpanCacheEnabled)
+    {
+        unsigned masks = 0;
+        for (int w = suffix / 32; w < ActivePolygonMaskWords; ++w)
+        {
+            u32 active = ActivePolygonMask[w];
+            if (w == suffix / 32) active &= ~0u << (suffix & 31);
+            while (active)
+            {
+                const int i = 32*w + __builtin_ctz(active);
+                active &= active - 1;
+                const int lo = std::max(first, int(PolygonFirstScanline[i]));
+                const int hi = std::min(end, int(PolygonEndScanline[i]));
+                if (lo >= hi) continue;
+                const unsigned rows = ((1u << (hi-lo))-1u) << (lo-first);
+                auto* rp = PolygonList + i;
+                if (!rp->PolyData->IsShadowMask)
+                {
+                    masks &= ~rows;
+                    emit(i);
+                    continue;
+                }
+                for (int y=lo; y<hi; ++y)
+                {
+                    auto& row = StripRows[y-first];
+                    bool previous = (masks >> (y-first)) & 1u;
+                    work.swap(row);
+                    RenderShadowMaskScanline(rp, y, previous, StencilBuffer, 0, 256);
+                    work.swap(row);
+                }
+                masks |= rows;
+            }
+        }
+        PrevIsShadowMask = (masks >> (height-1)) & 1u;
+    }
+    else if (shadowRows)
     {
         // A nonempty regular prefix always clears the previous-mask flag.
         // Empty rows inherit the preceding row's final state, including
         // across strip boundaries. The mask renderer emits stencil clears
         // into the selected private row, exactly as in RenderScanline.
+        // Compile the strip suffix into (row mask, polygon) pairs once.
+        // Walk in scanline order so even empty rows carry the prior stencil.
+        // Fall back to the original walk for unusually long suffixes.
+        u32 suffixRows[128];
+        unsigned used = 0;
+        bool compact = kartInterior && suffix < CurrentPolygonCount && height <= 16;
+        if (compact)
+        {
+            for (int w = suffix / 32; compact && w < ActivePolygonMaskWords; ++w)
+            {
+                u32 active = ActivePolygonMask[w];
+                if (w == suffix / 32) active &= ~0u << (suffix & 31);
+                while (active)
+                {
+                    const int i = w*32 + __builtin_ctz(active);
+                    active &= active - 1;
+                    const int lo = std::max(first, int(PolygonFirstScanline[i]));
+                    const int hi = std::min(end, int(PolygonEndScanline[i]));
+                    if (hi <= lo) continue;
+                    if (used == 128) { compact = false; break; }
+                    const u32 rows = ((1u << (hi-lo))-1u) << (lo-first);
+                    suffixRows[used++] = (rows << 16) | u32(i);
+                }
+            }
+        }
         PrevIsShadowMask = incomingMask;
         for (int y = first; y < end; ++y)
         {
@@ -6536,6 +6681,23 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
             if (suffix == CurrentPolygonCount) continue;
             auto& row = StripRows[y - first];
             work.swap(row);
+            if (compact)
+            {
+                const u32 bit = 1u << (16 + y-first);
+                for (unsigned n = 0; n < used; ++n)
+                {
+                    const u32 entry = suffixRows[n];
+                    if (!(entry & bit)) continue;
+                    const int i = entry & 0xffffu;
+                    auto* rp = PolygonList + i;
+                    if (rp->PolyData->IsShadowMask)
+                        RenderShadowMaskScanline(rp, y, PrevIsShadowMask, StencilBuffer, 0, 256);
+                    else
+                        RenderFpgaPolygonScanline(rp, y, PrevIsShadowMask, StencilBuffer,
+                            0, 256, FinalPassMinX, FinalPassMaxX);
+                }
+            }
+            else
             for (int word = suffix / 32; word < ActivePolygonMaskWords; ++word)
             {
                 u32 active = ActivePolygonMask[word];
@@ -6600,7 +6762,12 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
         FpgaFrame.valid = false;
         return;
     }
-    if (nsmbMap && !split && !edgeBands && !finalBounds && !FpgaFrame.compact &&
+    // Kart has already encoded and capacity-checked this complete strip.
+    // Send its first row immediately, then publish the remaining immutable
+    // commands together. Keep segmented address jumps and stencil order.
+    const bool kartStrip = fpga3d::kartTextureBanks && FpgaFrame.segmented &&
+        !FpgaFrame.prefixRows && !zCover && !MapEdgesActive && !nsmbMap;
+    if ((nsmbMap || kartStrip) && !split && !edgeBands && !finalBounds && !FpgaFrame.compact &&
         FpgaFrame.active && fpga3d::writeCombined && FpgaFrame.recyclePublished &&
         FpgaFrame.packedCommands.empty() && !FpgaFrame.transportError &&
         (FpgaFrame.segmented ?
@@ -6608,9 +6775,9 @@ void SoftRenderer3D::EmitPolygonStrip(int first, int height, bool split, bool ed
             FpgaFrame.commandBase>=fpga3d::Textures && FpgaFrame.commandBase<0x3fe00000u &&
             FpgaFrame.commandCapacity<=(0x3fe00000u-FpgaFrame.commandBase)/64))
     {
-        // Supply an early pair while copying the rest of the private
+        // Supply early rows while copying the rest of the private
         // strip. Later rows keep the same committed descriptor order.
-        const int early = std::min(2,height);
+        const int early = kartStrip ? 1 : std::min(2,height);
         FpgaFrame.publishMapRows(StripRows.data(),early);
         if (height > early && FpgaFrame.active && !FpgaFrame.transportError)
             FpgaFrame.publishMapRows(StripRows.data()+early,height-early);
@@ -6737,6 +6904,28 @@ void SoftRenderer3D::RenderScanline(
         const int polygonIndex = ScanlineStartPolygonIndices[i];
         activePolygonMask[polygonIndex / 32] |=
             1u << (polygonIndex % 32);
+    }
+
+    // Full Kart fog rows have no software tiles, row reuse, cached
+    // commands or parallel partitions. Dispatch directly to the FPGA
+    // routines, keeping stencil transitions in the original bit order.
+    if (FpgaEmitting && fpga3d::kartTextureBanks && EffectiveDispCnt == 0x28d &&
+        polygonList == PolygonList && !MapEdgesActive && !BackgroundReuse[y] &&
+        !AlternateRows && !FpgaSpanCacheEnabled && clipStartX == 0 && clipEndX == 256)
+    {
+        for (int word = 0; word < ActivePolygonMaskWords; ++word)
+        {
+            for (u32 active = activePolygonMask[word]; active; active &= active - 1)
+            {
+                auto* rp = PolygonList + word*32 + __builtin_ctz(active);
+                if (rp->PolyData->IsShadowMask)
+                    RenderShadowMaskScanline(rp, y, prevIsShadowMask, stencilBuffer, 0, 256);
+                else
+                    RenderPolygonScanlineImpl<true>(rp, y, prevIsShadowMask,
+                        stencilBuffer, 0, 256, finalPassMinX, finalPassMaxX);
+            }
+        }
+        return;
     }
 
     // A qualified map contains only W-buffered, non-shadow polygons.
@@ -8800,6 +8989,7 @@ bool SoftRenderer3D::TryFpgaFrame()
         !compactFrame && fpga3d::adaptiveAdmission && !AlternateRows &&
         FullFrameCompletion && CurrentPolygonCount >= 900;
     std::vector<fpga3d::Frame::TextureUse> textureUses;
+    bool tileShapesValid=true;
     MapTextureIndex index;
     // Keep map-specific layout rules separate. If a mask needs a
     // binding outside the ordinary texture list, or the table fills,
@@ -8860,9 +9050,18 @@ bool SoftRenderer3D::TryFpgaFrame()
             if (p.IsShadowMask || p.IsShadow)
                 textureRuns = false;
             else if (ps.TextureEnabled)
+            {
                 textureRuns = index.addRun(textureUses, i, ps.TexturePixels,
                     size_t(ps.TextureWidth) * ps.TextureHeight,
                     unsigned(std::max(0, std::min(192,p.YBottom) - std::max(0,p.YTop))));
+                if (textureRuns && fpga3d::kartTextureBanks)
+                {
+                    auto& use=textureUses[index.use[i]];
+                    if ((use.width && use.width!=ps.TextureWidth) ||
+                        use.count!=size_t(ps.TextureWidth)*ps.TextureHeight) tileShapesValid=false;
+                    use.width=ps.TextureWidth;
+                }
+            }
         }
     }
     const bool haveTextureList = textureRuns || (mapFrame && indexed);
@@ -8931,8 +9130,12 @@ bool SoftRenderer3D::TryFpgaFrame()
                 const size_t count=size_t(ps.TextureWidth)*ps.TextureHeight;
                 auto entry=unique.emplace(ps.TexturePixels,textureUses.size());
                 const auto rows=unsigned(std::max(0,std::min(192,rp.PolyData->YBottom)-std::max(0,rp.PolyData->YTop)));
-                if(!entry.second){textureUses[entry.first->second].rows+=rows;continue;}
-                textureUses.push_back({ps.TexturePixels,count,rows});
+                if(!entry.second){
+                    auto& u=textureUses[entry.first->second];
+                    if(u.width!=ps.TextureWidth || u.count!=count)tileShapesValid=false;
+                    u.rows+=rows;continue;
+                }
+                textureUses.push_back({ps.TexturePixels,count,rows,unsigned(ps.TextureWidth)});
                 bytes+=count*4;
                 if(fpga3d::textureTrafficGuard && bytes>preflightBudget)
                 {
@@ -8965,9 +9168,13 @@ bool SoftRenderer3D::TryFpgaFrame()
     if (modelPalettes) FpgaFrame.allowIndexed = true;
     const bool preparedHit=preparedEligible &&
         (FpgaFrame.preparedTextures.matches(textureUses,sourceRevision) ||
+         (kartRows && !KartCameraPair && !mapFrame && !compactFrame && tileShapesValid &&
+          fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
+          fpga3d::segmentedAvailable() && FpgaFrame.kartSubset(textureUses,sourceRevision,stagedLimit)) ||
          (mapTextures && indexed &&
           FpgaFrame.reuseMapLayout(textureUses,sourceRevision,rawBudget)) ||
-         (fpga3d::spiritShadowStrips && !mapFrame && fpga3d::retainPreparedBuffers &&
+         ((fpga3d::spiritShadowStrips || (KartCameraPair && kartRows && !compactFrame)) &&
+          !mapFrame && fpga3d::retainPreparedBuffers &&
           fpga3d::antliaIndexedTextures && FpgaFrame.rotateTextures(textureUses,sourceRevision)) ||
          (fpga3d::reuseJohtoModels && textureRuns && fpga3d::antliaIndexedTextures &&
           fpga3d::retainPreparedBuffers && fpga3d::segmentedAvailable() &&
@@ -9030,7 +9237,10 @@ bool SoftRenderer3D::TryFpgaFrame()
         !mapFrame && !compactFrame && FpgaFrame.allowIndexed && sourceRevision &&
         fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
         fpga3d::segmentedAvailable();
-    const bool kartMaterials = kartRows && preparedEligible && !mapFrame && !compactFrame &&
+    // Fog changes the final pixel blend, not the decoded texture payload.
+    // Keep the regular scanline walk and validate each imported texture.
+    const bool kartMaterials = (kartRows || (fpga3d::kartTextureBanks && EffectiveDispCnt == 0x28d)) &&
+        preparedEligible && !mapFrame && !compactFrame &&
         fpga3d::antliaIndexedTextures && fpga3d::retainPreparedBuffers &&
         fpga3d::segmentedAvailable();
     if (kartMaterials && fpga3d::profileEnabled && FpgaFrame.preparedAttempts%120==0)
@@ -9044,7 +9254,7 @@ bool SoftRenderer3D::TryFpgaFrame()
                 if (kartMaterials) ++FpgaFrame.kartImports;
                 continue;
             }
-            if (!FpgaFrame.addTexture(use.pixels,use.count))
+            if (!FpgaFrame.addTexture(use.pixels,use.count,KartCameraPair && kartMaterials))
             {
                 FpgaAdmission.unsupported();
                 return trace.finish(FpgaFrame.failure);
@@ -9099,8 +9309,11 @@ bool SoftRenderer3D::TryFpgaFrame()
         // their encodings plus the loader revision instead of duplicating
         // every decoded texel for a later byte comparison.
         const bool cameraLayout = cameraTextures && FpgaFrame.textures.size() > rawBudget / sizeof(u32);
-        FpgaFrame.preparedTextures.remember(textureUses,FpgaFrame.textures,FpgaFrame.textureOffsets,
-            sourceRevision,retain,shortLayout || cameraLayout);
+        if (kartMaterials && retain && !shortLayout && !cameraLayout)
+            FpgaFrame.preparedTextures.rememberKart(textureUses,FpgaFrame.textureOffsets,sourceRevision);
+        else
+            FpgaFrame.preparedTextures.remember(textureUses,FpgaFrame.textures,FpgaFrame.textureOffsets,
+                sourceRevision,retain,shortLayout || cameraLayout);
         if (retain && FpgaFrame.preparedTextures.ready)
             preparedBuffers.retainOnExit(FpgaFrame);
     }
@@ -9186,7 +9399,8 @@ bool SoftRenderer3D::TryFpgaFrame()
         const bool splitList = GPU3D.NarrowOverlaySpansEnabled() && GPU3D.FixedWProjectionEnabled() &&
             EffectiveDispCnt == 9 && CurrentPolygonCount >= 600 && !compactFrame &&
             FpgaFrame.textures.size() <= rawBudget / sizeof(u32);
-        FpgaFrame.startStream(fieldHash, splitList || (mapFrame && mapRows+384>fpga3d::MaxCommands));
+        FpgaFrame.startStream(fieldHash, splitList || (mapFrame && mapRows+384>fpga3d::MaxCommands),
+            kartMaterials && tileShapesValid && !shortLayout ? &textureUses : nullptr);
         const bool cacheBeforeMap = FpgaSpanCacheEnabled;
         MapEdgesActive=mapFrame || ((centerRows || (denseEdges && bands) ||
             (modelRows && independentRows && !needsToon)) &&
@@ -9211,7 +9425,10 @@ bool SoftRenderer3D::TryFpgaFrame()
         const bool largeModel = (bands && denseEdges) ||
             (fpga3d::reuseJohtoModels &&
             modelRows && independentRows && !needsToon && !mapFrame);
-        const int height = largeModel && MapEdgesActive ? ModelStripHeight : StripHeight;
+        // Kart groups neighboring rows to reuse the current polygon's
+        // edge pair. Keep the shadow suffix in its original row order.
+        const int height = KartCameraPair && kartRows && grouped && !MapEdgesActive ? 12 :
+            largeModel && MapEdgesActive ? ModelStripHeight : StripHeight;
         for(int y=0;y<192 && FpgaFrame.valid && !FpgaFrame.transportError;y++)
         {
             if (grouped && FpgaFrame.active && FpgaFrame.packedCommands.empty() &&
@@ -9996,6 +10213,13 @@ void SoftRenderer3D::RenderFrame()
         ApproximateFactorsOverride != 0;
     SolidSpans = SolidSpansOverride < 0 ? GPU3D.SolidSpansEnabled() :
         SolidSpansOverride != 0;
+    // Snapshot display state on the submitting thread. Each camera can
+    // use a disjoint set of textures even on adjacent rendered frames.
+    KartCameraPair = fpga3d::kartTextureBanks && GPU.ScreensEnabled &&
+        ((GPU.GPU2D_A.DispCnt == 0x11308u && GPU.GPU2D_B.DispCnt == 0x11025u &&
+          GPU.CaptureCnt == 0x80320010u) ||
+         (GPU.GPU2D_A.DispCnt == 0x10308u && GPU.GPU2D_B.DispCnt == 0x10425u &&
+          GPU.CaptureCnt == 0x80330010u));
     const bool previousRenderOff = RenderOff;
     const bool previousDropShadows = DropShadows;
     const u32 nextDispCnt = GPU3D.RenderDispCnt & ~CurrentEffectMask();

@@ -8,10 +8,11 @@ namespace fpga3d {
 // With perspective interpolation and a W buffer the FPGA takes both endpoints
 // directly. These fields have no linear recurrence to initialize. Keep all
 // other span shapes, including malformed inputs, on the reference encoder.
-inline PackedCommand packedPerspectiveW(const Span& s)
+template<bool AllowZ, bool Mask = false>
+inline PackedCommand packedPerspectiveImpl(const Span& s)
 {
     const auto interpolation = s.flags & (Linear | WBuffer);
-    if (interpolation != WBuffer)
+    if (!Mask && interpolation != WBuffer && (!AllowZ || interpolation != 0))
         return pack(span(s));
 
     const int64_t offset = int64_t(s.first) - s.origin;
@@ -49,8 +50,19 @@ inline PackedCommand packedPerspectiveW(const Span& s)
     put<46, 5>(p, s.polyAlpha);
     put<51, 1>(p, s.depthWrite);
     put<52, 2>(p, s.yEdge >> 2);
-    put<54, 24>(p, s.z0);
-    put<78, 24>(p, s.z1);
+    if (AllowZ && !(s.flags & WBuffer)) {
+        // Match spanRegular's signed floor, low remainder and one-pixel rule.
+        const int64_t dz = int64_t(std::abs(s.z1-s.z0) >> 9) * depthReciprocals[s.width];
+        const int64_t initial = dz * (s.z0 < s.z1 ? offset : s.width-offset);
+        const int64_t step = s.z0 < s.z1 ? dz : -dz;
+        put<54, 24>(p, std::min(s.z0,s.z1) + (initial >> 13));
+        put<78, 24>(p, s.width == 1 ? 0u : uint32_t(floorDiv(step,8192)));
+        put<469, 13>(p, uint32_t(initial));
+        put<482, 13>(p, uint32_t(step));
+    } else {
+        put<54, 24>(p, s.z0);
+        put<78, 24>(p, s.z1);
+    }
     put<102, 32>(p, uint32_t(s.w0) | (uint32_t(s.w1) << 16));
     put<134, 17>(p, (address - Textures) >> 3);
     put<151, 3>(p, s.shiftS - 3);
@@ -69,6 +81,7 @@ inline PackedCommand packedPerspectiveW(const Span& s)
     put<220, 9>(p, s.rightBegin);
 
     auto pair = [&](unsigned i) {
+        if constexpr (Mask) return uint32_t(0);
         return uint16_t(s.left[i]) | (uint32_t(uint16_t(s.right[i])) << 16);
     };
     put<229, 32>(p, pair(0));
@@ -83,4 +96,19 @@ inline PackedCommand packedPerspectiveW(const Span& s)
     return p;
 }
 
+inline PackedCommand packedPerspectiveW(const Span& s) {
+    return packedPerspectiveImpl<false>(s);
+}
+inline PackedCommand packedKartPerspective(const Span& s) {
+    if (fieldSpanBytes || s.wrap > 15) return pack(span(s));
+    return packedPerspectiveImpl<true>(s);
+}
+// A shadow mask has zero color and texture endpoints. The linear
+// recurrence also has zero steps and remainders, so write no attributes.
+inline PackedCommand packedKartMask(const Span& s) {
+    if (fieldSpanBytes || s.mode != 2 || s.wrap > 15 ||
+        s.left != decltype(s.left){} || s.right != decltype(s.right){})
+        return pack(span(s));
+    return packedPerspectiveImpl<true,true>(s);
+}
 } // namespace fpga3d

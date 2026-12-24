@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Raster, atomic-menu, integer-scale and FPS proof for the menu scanout.
+// Raster, atomic-menu and FPS proof for the menu scanout.
 `timescale 1ns/1ps
 
 module tb_nds_nitro_video_scanout;
@@ -38,18 +38,8 @@ module tb_nds_nitro_video_scanout;
     wire ce_pixel, de, hsync, vsync;
     wire [7:0] red, green, blue;
 
-    nds_nitro_video_scanout #(.FPS_WINDOW_FRAMES(2)) dut (.split_select(1'b0), .analog_screen_select(1'b0), .split_active(), .analog_screen_active(), .pf_slot(), .pf_ticket(), .split_frame_toggle(), .pf_completed(4'b0), .lb_acquire(), .lb_hold(), .lb_selected_slot(4'b0), .analog_ce(), .analog_de(), .analog_hs(), .analog_vs(), .analog_r(), .analog_g(), .analog_b(), .fps_words(48'd0),.*);
-
-    logic [1:0] scale_layout = 0;
-    logic [1:0] scale_gap = 0;
-    logic scale_fps = 0;
-    logic [11:0] hdmi_width = 0;
-    logic [11:0] hdmi_height = 0;
-    wire [12:0] video_arx, video_ary;
-    nds_nitro_integer_scale scale (
-        .hdmi_width, .hdmi_height, .layout(scale_layout), .gap(scale_gap),
-        .fps_enabled(scale_fps), .video_arx, .video_ary
-    );
+    nds_nitro_video_scanout #(.FPS_WINDOW_FRAMES(2)) dut (.large_main_select(1'b0), .full_screen_select(1'b0),
+        .large_main_active(), .full_screen_active(), .split_select(1'b0), .analog_screen_select(1'b0), .split_active(), .analog_screen_active(), .pf_slot(), .pf_ticket(), .split_frame_toggle(), .pf_completed(4'b0), .lb_acquire(), .lb_hold(), .lb_selected_slot(4'b0), .analog_ce(), .analog_de(), .analog_hs(), .analog_vs(), .analog_r(), .analog_g(), .analog_b(), .fps_words(48'd0),.*);
 
     longint clocks_total = 0;
     longint ce_total = 0;
@@ -111,10 +101,8 @@ module tb_nds_nitro_video_scanout;
             @(negedge vsync);
             frame_ce = ce_total - c0;
             frame_clocks = clocks_total - f0;
-            if (frame_ce != 640*expected_vtotal &&
-                frame_ce != 640*(expected_vtotal+1))
-                $fatal(1, "CE count %0d not %0d/%0d", frame_ce,
-                       640*expected_vtotal, 640*(expected_vtotal+1));
+            if (frame_ce != 638*expected_vtotal || frame_clocks != 3828*262)
+                $fatal(1, "Fixed frame mismatch CE=%0d clocks=%0d",frame_ce,frame_clocks);
             if (frame_clocks != frame_ce*expected_divisor)
                 $fatal(1, "pixel divisor mismatch clocks=%0d ce=%0d divisor=%0d",
                        frame_clocks, frame_ce, expected_divisor);
@@ -179,7 +167,7 @@ module tb_nds_nitro_video_scanout;
         begin
             touch_x = requested_x;
             touch_y = requested_y;
-            while (!(dut.frame_end && dut.hcount == 10'd639 &&
+            while (!(dut.frame_end && dut.hcount == dut.horizontal_total - 1 &&
                      dut.pixel_divider == dut.pixel_divider_limit))
                 @(negedge clk_video);
             @(posedge clk_video);
@@ -190,32 +178,12 @@ module tb_nds_nitro_video_scanout;
     endtask
 
     initial begin
-        // Integer scaler: default, gapped side, stacked, and both single modes.
-        #1;
-        if (video_arx !== 13'd512 || video_ary !== 13'd192)
-            $fatal(1, "small-output ratio fallback failed");
-        hdmi_width = 12'd1920; hdmi_height = 12'd1080; #1;
-        if (video_arx !== 13'h1600 || video_ary !== 13'h1240)
-            $fatal(1, "1080p default side-by-side 3x request failed");
-        scale_gap = 3; scale_fps = 1; #1;
-        if (video_arx !== 13'h1648 || video_ary !== 13'h1252)
-            $fatal(1, "1080p gapped/FPS side-by-side request failed");
-        scale_layout = 1; #1;
-        if (video_arx !== 13'h1200 || video_ary !== 13'h133c)
-            $fatal(1, "1080p stacked 2x request failed");
-        scale_layout = 2; #1;
-        if (video_arx !== 13'h1500 || video_ary !== 13'h13de)
-            $fatal(1, "1080p single-screen FPS 5x request failed");
-        scale_layout = 3; scale_gap = 0; scale_fps = 0;
-        hdmi_width = 12'd3840; hdmi_height = 12'd2160; #1;
-        if (video_arx !== 13'h1b00 || video_ary !== 13'h1840)
-            $fatal(1, "4K single-screen 11x request failed");
-
+        // Normal and rotated scaling share the tb_nds_tate_controls matrix.
         repeat (8) @(negedge clk_video);
         reset = 1'b0;
         published_frame_toggle = 1'b1;
         @(negedge vsync); // first complete frame becomes displayable
-        check_complete_frame(512,192,261,6,384);
+        check_complete_frame(512,192,262,6,384);
 
         // A composite publication replaces only its named physical screen.
         // The new B bank and the current normal A bank must become visible in
@@ -276,12 +244,12 @@ module tb_nds_nitro_video_scanout;
             repeat (8) @(negedge clk_video);
             if (!external_quiescent)
                 $fatal(1, "disabled publication toggle did not drain");
-            check_complete_frame(512,192,261,6,192);
+            check_complete_frame(512,192,262,6,192);
             move_pointer_at_next_frame(8'd40,8'd50);
             wait_pointer_pixel(40,50,1'b1,1'b0);
             wait_pointer_pixel(296,50,1'b1,1'b0);
             external_enable = 1'b1;
-            check_complete_frame(512,192,261,6,384);
+            check_complete_frame(512,192,262,6,384);
             if (dut.active_external_valid ||
                 external_screen_adopted_toggle != old_adopt)
                 $fatal(1, "new On permission revived stale B ownership");
@@ -302,18 +270,18 @@ module tb_nds_nitro_video_scanout;
         select_layout(2'd1,1'b1,2'd3,1'b1);
         wait_pointer_pixel(50,66,1'b1,1'b0);
         wait_pointer_pixel(50,282,1'b0,1'b0);
-        check_complete_frame(256,414,522,3,384);
+        check_complete_frame(256,414,524,3,384);
 
         select_layout(2'd2,1'b0,2'd2,1'b1);
         wait_pointer_pixel(50,66,1'b0,1'b0);
-        check_complete_frame(256,198,261,6,192);
+        check_complete_frame(256,198,262,6,192);
 
         select_layout(2'd3,1'b0,2'd0,1'b0);
         wait_pointer_pixel(50,60,1'b1,1'b0);
-        check_complete_frame(256,192,261,6,192);
+        check_complete_frame(256,192,262,6,192);
 
         select_layout(2'd0,1'b0,2'd3,1'b1);
-        check_complete_frame(536,198,261,6,384);
+        check_complete_frame(536,198,262,6,384);
 
         // Reset the shortened two-frame FPS sample window. Deliver one new
         // HPS 3D descriptor during each raster and verify the BCD overlay
@@ -334,7 +302,7 @@ module tb_nds_nitro_video_scanout;
             published_frame_bank = published_frame_bank + 1'b1;
             published_frame_toggle = ~published_frame_toggle;
             effective_3d_frame_toggle = ~effective_3d_frame_toggle;
-            wait (dut.frame_end && dut.hcount == 10'd639);
+            wait (dut.frame_end && dut.hcount == dut.horizontal_total - 1);
             wait (dut.vcount == 0 && dut.hcount == 0);
             @(negedge clk_video);
         end
@@ -342,10 +310,14 @@ module tb_nds_nitro_video_scanout;
             $fatal(1, "FPS sample is %0d%0d expected 02",
                    dut.fps_display_tens,dut.fps_display_ones);
         wait (fps_active && dut.vcount == 0 && dut.hcount == 0);
+        // The v1.1.3 FPS strip has an eight-dot inset on the left.
+        if (dut.fps_font_pixel) $fatal(1,"FPS inset must stay blank");
+        wait (dut.vcount == 0 && dut.hcount == 8);
+        @(negedge clk_video);
         if (!dut.fps_font_pixel)
             $fatal(1, "FPS glyph is not visible above the screen");
 
-        $display("PASS: live side/stack/single layouts, gaps, screen order, integer scale, and FPS overlay");
+        $display("PASS: live side/stack/single layouts, gaps, screen order, and FPS overlay");
         $finish;
     end
 

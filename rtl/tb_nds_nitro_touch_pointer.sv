@@ -89,7 +89,27 @@ module tb_nds_nitro_touch_pointer;
         if (pointer_white_pixel || pointer_red_pixel || pointer_outline_pixel)
             $fatal(1, "pointer escaped the visible Engine-A slot");
 
-        $display("PASS: right-stick pointer coordinates, 30-frame linger, outline, held red, and disappearance");
+        // Every native position, including (255,191), must hit the same
+        // native pixel and must stay clipped to the touchscreen.
+        pixel_valid = 1;
+        for (integer y=0; y<192; y++) for (integer x=0; x<256; x++) begin
+            touch_x=x; touch_y=y; touch_pressed=1;
+            next_frame();
+            pixel_x=x; pixel_y=y;
+            #1;
+            if (!pointer_red_pixel || pointer_outline_pixel || pointer_white_pixel)
+                $fatal(1,"missing thumbnail press at %0d,%0d",x,y);
+            touch_pressed=0; #1;
+            if (!pointer_white_pixel || pointer_red_pixel)
+                $fatal(1,"missing hover at %0d,%0d",x,y);
+            pixel_valid=0; #1;
+            if (pointer_white_pixel || pointer_red_pixel || pointer_outline_pixel)
+                $fatal(1,"cursor escaped thumbnail");
+            pixel_valid=1;
+        end
+        pixel_x=255; pixel_y=191; #1;
+        if (!pointer_white_pixel) $fatal(1,"lost native precision");
+        $display("PASS: full-size pointer, 30-frame linger, outline, all 49152 thumbnail hover/press positions and clipping");
         $finish;
     end
 endmodule

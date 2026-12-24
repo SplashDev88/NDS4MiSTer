@@ -363,6 +363,12 @@ class Host {
   }
   bool direct_video_crt = true; // Shared with startup Advanced Options; CRT-safe default.
   bool video_flags_known = false;
+  enum class LargePanel { None, Main, Touch };
+  LargePanel large_panel = LargePanel::None;
+  bool display_extensions = false, large_touch_supported = false, full_screen = false;
+  // Transient status word flags. Saved CFG words keep their original layout.
+  static constexpr uint16_t LARGE_LAYOUT = 1u << 1, FULL_SCREEN = 1u << 2;
+  static constexpr uint16_t LAYOUT_MASK = 3u << 5;
   unsigned pixel_grid = 0;
   bool pixel_grid_supported = false, pixel_grid_available = false;
   int yc_target_sent = -2; // -2 unprobed, -1 unsupported, 0 Scaler, 1 CRT.
@@ -381,7 +387,8 @@ class Host {
                        TOUCHPAD_SENSITIVITY_CURSOR = 19,
                        PIXEL_GRID_CURSOR = 20, SAVE_STATE_CURSOR = 21,
                        LOAD_STATE_CURSOR = 22, SAVE_SD_CURSOR = 23,
-                       TOUCH_MENU_CURSOR = 24, LAST_MAIN_CURSOR = TOUCH_MENU_CURSOR;
+                       TOUCH_MENU_CURSOR = 24, SCALING_CURSOR = 25,
+                       LAST_MAIN_CURSOR = SCALING_CURSOR;
   bool submenu() const { return display_menu || touch_menu; }
   enum class SDPolicy : unsigned { Off, OnOpen, Immediately };
   SDPolicy sd_policy = SDPolicy::Immediately;
@@ -419,6 +426,8 @@ class Host {
       }
     }
     if (item == TOUCH_MENU_CURSOR) return showStateRows() ? 10 : -1;
+    if (item == SCALING_CURSOR) return display_menu && display_extensions ? 5 : -1;
+    if (item == optionCursor(2) && largeLayoutActive()) return -1;
     if (item == SAVE_SD_CURSOR) return showStateRows() ? independent[item] : -1;
     if (item == SAVE_STATE_CURSOR || item == LOAD_STATE_CURSOR)
       return stateSelectable(item) ? independent[item] : -1;
@@ -426,7 +435,8 @@ class Host {
     if (item == PIXEL_GRID_CURSOR && !pixel_grid_available) return -1;
     if (independent_outputs_supported) {
       if (item == ANALOG_CURSOR && (video_flags & (1u << 2))) return -1;
-      const int row = (display_menu ? display : independent)[item];
+      int row = (display_menu ? display : independent)[item];
+      if (display_menu && display_extensions && row >= 5 && row < 15) ++row;
       // Collapse the hidden Direct Video group, leaving one blank row after FPS.
       if (display_menu && !(video_flags & (1u << 10)) &&
           (item == AA_CURSOR || item == RESOLUTION_CURSOR || item == PIXEL_GRID_CURSOR))
@@ -471,8 +481,12 @@ class Host {
     const auto signature = spi.begin(Spi::IO, 0x46);
     const auto flags = spi.word(0);
     const auto capability = spi.word(0);
+    (void)spi.word(0); // native menu pixel mode
+    const auto layouts = spi.word(0);
     spi.end();
     independent_outputs_supported = signature == 0x4456 && capability == 0x5350;
+    large_touch_supported = independent_outputs_supported && layouts == 0x4c54;
+    display_extensions = large_touch_supported || (independent_outputs_supported && layouts == 0x4c53);
     video_flags = signature == 0x4456 ? flags : 0;
     video_flags_known = true;
     initializePixelGrid();
@@ -623,6 +637,10 @@ class Host {
     atomicFile(fs::path(kit) / "NDS_video.cfg", video_config.data(), video_config.size());
     const std::string fps_config = "NDS-FPS-v1\n" + std::to_string(fps_mode) + "\n";
     atomicFile(fs::path(kit) / "NDS_fps.cfg", fps_config.data(), fps_config.size());
+    if (display_extensions) {
+      const std::string display_config = displayConfig(large_panel, full_screen);
+      atomicFile(fs::path(kit) / "NDS_display.cfg", display_config.data(), display_config.size());
+    }
     const std::string grid_config = "NDS-PixelGrid-v1\n" + std::to_string(pixel_grid) + "\n";
     atomicFile(fs::path(kit) / "NDS_pixel_grid.cfg", grid_config.data(), grid_config.size());
     const std::string graphics_config = std::string("NDS-Graphics-v2\n") +
@@ -1386,6 +1404,18 @@ class Host {
   bool crtDirectVideo() const {
     return (video_flags & (1u << 10)) && direct_video_crt;
   }
+  static std::string displayConfig(LargePanel panel, bool full) {
+    const char *layout = panel == LargePanel::Main ? "large-main" :
+                         panel == LargePanel::Touch ? "large-touch" : "standard";
+    return std::string("NDS-Display-v1\n") + layout + (full ? "\nfull-screen\n" : "\ninteger\n");
+  }
+  bool largeLayoutActive() const {
+    return display_extensions && !crtDirectVideo() && !(status & LAYOUT_MASK) &&
+           (large_panel == LargePanel::Main || (large_panel == LargePanel::Touch && large_touch_supported));
+  }
+  uint16_t largePanelOrder() const {
+    return large_panel == LargePanel::Touch ? 1u << 7 : 0;
+  }
   uint16_t selectedDisplayStatus() const {
     auto requested = uint16_t(status | REQUIRED_STATUS);
     if (independent_outputs_supported) requested = independentDisplayStatus(requested);
@@ -1399,10 +1429,49 @@ class Host {
     }
     return normalizeDisplayStatus(requested);
   }
+  // The shortcut visits both orders for each equal-size dual layout.
+  // Store the visible order in status so Save Settings and touch mapping
+  // see it. The second press restores the starting order before advancing.
+  bool cycled_order = false;
+  void cycleDigitalLayout() {
+    constexpr uint16_t order = 1u << 7;
+    if (!(selectedDisplayStatus() & (1u << 6)) && !largeLayoutActive()) {
+      status ^= order;
+      if (!cycled_order) {
+        cycled_order = true;
+        return;
+      }
+    }
+    changeDigitalLayout(1);
+  }
   void changeDigitalLayout(int direction) {
+    cycled_order = false;
     if (crtDirectVideo()) {
       const auto selected = selectedDisplayStatus();
-      status = (status & ~(3u << 5)) | ((selected ^ (1u << 5)) & (3u << 5));
+      status = (status & ~LAYOUT_MASK) | ((selected ^ (1u << 5)) & LAYOUT_MASK);
+      large_panel = LargePanel::None;
+    } else if (display_extensions) {
+      // Keep the legacy two-bit layout and saved Screen Order intact. Both
+      // large layouts use the side raster and select the left panel on the wire.
+      struct Layout { unsigned bits; LargePanel enlarged; };
+      static constexpr Layout choices[] = {
+        {0, LargePanel::None}, {1, LargePanel::None},
+        {0, LargePanel::Main}, {0, LargePanel::Touch},
+        {2, LargePanel::None}, {3, LargePanel::None}
+      };
+      const unsigned bits = (status & LAYOUT_MASK) >> 5;
+      const auto enlarged = largeLayoutActive() ? large_panel : LargePanel::None;
+      auto current = std::find_if(std::begin(choices), std::end(choices), [=](Layout layout) {
+        return layout.bits == bits && layout.enlarged == enlarged;
+      });
+      if (current == std::end(choices)) return;
+      const unsigned step = direction < 0 ? std::size(choices) - 1 : 1;
+      unsigned i = current - std::begin(choices);
+      do {
+        i = (i + step) % std::size(choices);
+      } while (choices[i].enlarged == LargePanel::Touch && !large_touch_supported);
+      large_panel = choices[i].enlarged;
+      status = (status & ~LAYOUT_MASK) | (choices[i].bits << 5);
     } else {
       status = changeOption(status, CORE_OPTIONS[0], direction);
       if ((status & CRT_TIMING) && !(status & INDEPENDENT_OUTPUTS) && !(status & (1u << 6)))
@@ -1423,6 +1492,10 @@ class Host {
     // Ignore it on the wire while keeping saved settings intact.
     if (video_flags_known && independent_outputs_supported && (video_flags & (1u << 2)) && !crtDirectVideo())
       live &= ~CRT_TIMING;
+    // Direct Video bypasses the internal scaler and keeps native CRT timing.
+    live &= ~(LARGE_LAYOUT | FULL_SCREEN);
+    if (largeLayoutActive()) live = (live & ~(1u << 7)) | LARGE_LAYOUT | largePanelOrder();
+    if (display_extensions && full_screen && !(video_flags & (1u << 10))) live |= FULL_SCREEN;
     // Reserve the six-line strip before scaling and rotation.
     return fps_mode == nds4mister::fps::Off ? live & ~FPS_ENABLED : live | FPS_ENABLED;
   }
@@ -1761,6 +1834,8 @@ class Host {
           option.values = {"Side-by-side", "Top/bottom",
               (status & (1u << 7)) ? "Touch" : "Main",
               (status & (1u << 7)) ? "Main" : "Touch"};
+          if (largeLayoutActive())
+            option.values[0] = large_panel == LargePanel::Touch ? "Large Touch" : "Large Main";
         }
         if (option.shift == 13 && (status & INDEPENDENT_OUTPUTS)) {
           option.label = "Analog Timing";
@@ -1770,6 +1845,11 @@ class Host {
             ? optionLabel(fps_mode, FPS_OPTION)
             : optionLabel(i == 0 ? selectedDisplayStatus() : status, option);
       }
+      if (display_menu && largeLayoutActive())
+        rows[3] = "\v" + optionLabel(largePanelOrder(), CORE_OPTIONS[2]); // Fixed physical order.
+      if (mainMenuRow(SCALING_CURSOR) >= 0)
+        rows[mainMenuRow(SCALING_CURSOR)] = optionLabel(full_screen ? 1 : 0,
+            {0, 1, 2, "Scaling", {"Integer Scale", "Full Screen"}});
       if (mainMenuRow(AA_CURSOR) >= 0)
         rows[mainMenuRow(AA_CURSOR)] = optionLabel(anti_alias ? 1 : 0,
             {0, 1, 2, "3D Anti-aliasing", {"Off", "On"}});
@@ -1929,7 +2009,10 @@ class Host {
         cursor = accepted ? 0 : 2;
         if (accepted) {
           // Reset frontend options without pulsing reset; both engines stay on.
+          cycled_order = false;
           status = DEFAULT_STATUS;
+          large_panel = LargePanel::None;
+          full_screen = false;
           fps_mode = nds4mister::fps::Off;
           full_status.fill(0);
           touch_rotation = TouchRotation::Normal;
@@ -2080,6 +2163,11 @@ class Host {
                  (a == 2 || a == 7 || a == 8)) {
         touch_range = (touch_range + TOUCH_RANGE_PERCENT.size() + (a == 7 ? -1 : 1)) % TOUCH_RANGE_PERCENT.size();
         message.clear();
+      } else if (cursor == SCALING_CURSOR && (a == 2 || a == 7 || a == 8)) {
+        if (mainMenuRow(SCALING_CURSOR) < 0) return;
+        full_screen = !full_screen;
+        sendstatus();
+        message = (video_flags & (1u << 10)) ? " Direct Video bypasses scale" : " System > Save settings";
       } else if (cursor == PIXEL_GRID_CURSOR && (a == 2 || a == 7 || a == 8)) {
         if (!pixel_grid_available) return;
         pixel_grid = (pixel_grid + (a == 7 ? 3 : 1)) % 4;
@@ -2114,6 +2202,7 @@ class Host {
         message.clear();
       } else if ((a == 2 || a == 7 || a == 8) && cursor == DV_TARGET_CURSOR) {
         if (mainMenuRow(DV_TARGET_CURSOR) < 0) return;
+        cycled_order = false;
         direct_video_crt = !direct_video_crt;
         sendstatus();
         message = " System > Save settings";
@@ -2137,7 +2226,10 @@ class Host {
           fps_mode = nds4mister::fps::Mode(changeOption(fps_mode, FPS_OPTION, a == 7 ? -1 : 1));
           status = (status & ~FPS_ENABLED) | (fps_mode ? FPS_ENABLED : 0);
         } else if (o.shift == 5) changeDigitalLayout(a == 7 ? -1 : 1);
-        else status = changeOption(status, o, a == 7 ? -1 : 1);
+        else {
+          if (o.shift == 7) cycled_order = false;
+          status = changeOption(status, o, a == 7 ? -1 : 1);
+        }
         sendstatus();
         message.clear();
       } else if (a == 2) {
@@ -3060,9 +3152,12 @@ class Host {
       return;
     }
     if (!menu && down && !layout_was_held && held(p, p.map[VIDEO_LAYOUT_BUTTON])) {
-      // Only update the live Video Layout field. No reset, config writes,
-      // OSD traffic, or extra DS button bit is needed for this host action.
-      changeDigitalLayout(1);
+      // A mapped press cycles HDMI and alternates the single native VGA
+      // panel. Menu selectors stay independent. Scaled VGA mirrors HDMI.
+      cycleDigitalLayout();
+      if (independent_outputs_supported && video_flags_known &&
+          !(video_flags & ((1u << 2) | (1u << 12))))
+        status = independentDisplayStatus(status) ^ ANALOG_TOUCH;
       sendstatus();
     }
     if (!menu || !down)
@@ -3394,6 +3489,7 @@ public:
       cfgpath = sd_root / "config/NDS_v1.CFG";
     std::ifstream cfg(cfgpath, std::ios::binary);
     cfg.read((char *)full_status.data(), sizeof(full_status));
+    cycled_order = false;
     status = cleanStatus(full_status[0]);
     if (status & FPS_ENABLED) {
       std::ifstream file(fs::path(kit) / "NDS_fps.cfg", std::ios::binary);
@@ -3414,6 +3510,14 @@ public:
     const std::string video_contents((std::istreambuf_iterator<char>(video_config)),
                                      std::istreambuf_iterator<char>());
     direct_video_crt = video_contents != "NDS-DirectVideo-v1\nretrotink\n";
+    std::ifstream display_config(fs::path(kit) / "NDS_display.cfg", std::ios::binary);
+    const std::string display((std::istreambuf_iterator<char>(display_config)), {});
+    for (auto panel : {LargePanel::None, LargePanel::Main, LargePanel::Touch}) {
+      if (display == displayConfig(panel, true)) full_screen = true;
+      else if (display != displayConfig(panel, false)) continue;
+      if (!(status & LAYOUT_MASK)) large_panel = panel;
+      break;
+    }
     std::ifstream grid_config(fs::path(kit) / "NDS_pixel_grid.cfg", std::ios::binary);
     const std::string grid_contents((std::istreambuf_iterator<char>(grid_config)), {});
     for (unsigned i = 0; i < 4; ++i)

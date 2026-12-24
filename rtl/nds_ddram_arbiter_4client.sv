@@ -58,7 +58,10 @@ module nds_ddram_arbiter_4client #(
     // Probe every enabled owner even while other clients advertise work.
     // Busy-dependent producers otherwise remain invisible indefinitely.
     parameter integer FAIR_PROBE_INTERVAL = 0,
-    parameter bit CPU_PRIORITY_ENABLE = 0
+    parameter bit CPU_PRIORITY_ENABLE = 0,
+    // Only for the registered H3D mux. A busy-dependent client cannot
+    // participate in combinational selection of its own grant.
+    parameter bit H3D_READ_HANDOFF = 0
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -346,6 +349,18 @@ module nds_ddram_arbiter_4client #(
         end
     endfunction
 
+    // The H3D port retains its request independently of the grant.
+    // If it wins after another client's last beat, enqueue its read
+    // on that beat. The previous response still has its original owner.
+    logic standard_credit_busy;
+    wire [12:0] after_read = next_grant_state(
+        read_owner, request_vector, sticky_count,
+        video_priority_resume_valid, video_priority_resume_owner);
+    wire accept_h3d_next = H3D_READ_HANDOFF && read_pending && ddram_dout_ready &&
+        beats_remaining == 1 && read_owner != 3 && after_read[1:0] == 3 &&
+        credit_rd && !credit_we && CLIENT_ENABLE_MASK[3];
+
+    assign credit_busy = standard_credit_busy && (reset || quarantine_active || !accept_h3d_next);
     always_comb begin
         granted_rd = 1'b0;
         granted_we = 1'b0;
@@ -447,7 +462,7 @@ module nds_ddram_arbiter_4client #(
         cpu_busy = 1'b1;
         video_busy = 1'b1;
         sound_busy = 1'b1;
-        credit_busy = 1'b1;
+        standard_credit_busy = 1'b1;
         if (!reset && !quarantine_active) begin
             if (write_stream_pending) begin
                 // The stream owner advances precisely with the physical
@@ -456,14 +471,14 @@ module nds_ddram_arbiter_4client #(
                     2'd0: cpu_busy = ddram_busy;
                     2'd1: video_busy = ddram_busy;
                     2'd2: sound_busy = ddram_busy;
-                    default: credit_busy = ddram_busy;
+                    default: standard_credit_busy = ddram_busy;
                 endcase
             end else if (!command_pending && !read_pending) begin
                 case (grant_owner)
                     2'd0: cpu_busy = 1'b0;
                     2'd1: video_busy = 1'b0;
                     2'd2: sound_busy = 1'b0;
-                    default: credit_busy = 1'b0;
+                    default: standard_credit_busy = 1'b0;
                 endcase
             end
         end
@@ -690,13 +705,18 @@ module nds_ddram_arbiter_4client #(
                         {video_priority_resume_valid,
                          video_priority_resume_owner,
                          sticky_count, grant_owner} <=
-                            next_grant_state(
-                                read_owner,
-                                request_vector,
-                                sticky_count,
-                                video_priority_resume_valid,
-                                video_priority_resume_owner);
-                        grant_dwell <= 1'b1;
+                            after_read;
+                        grant_dwell <= !accept_h3d_next;
+                        if (accept_h3d_next) begin
+                            command_pending <= 1'b1;
+                            command_owner <= 2'd3;
+                            command_read <= 1'b1;
+                            command_write <= 1'b0;
+                            command_burst <= credit_burstcnt == 0 ? 8'd1 : credit_burstcnt;
+                            command_addr <= credit_addr;
+                            command_din <= credit_din;
+                            command_be <= credit_be;
+                        end
                     end else begin
                         beats_remaining <= beats_remaining - 1'b1;
                     end

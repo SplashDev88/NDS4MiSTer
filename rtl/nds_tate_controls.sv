@@ -62,3 +62,26 @@ module nds_tate_scale (
         end
     end
 endmodule
+
+// Share the existing iterative integer scaler between normal and rotated
+// video. With bit 12 clear MiSTer fits the ratio inside the output raster,
+// preserving aspect and allowing fractional scaling in Full Screen mode.
+module nds_nitro_integer_scale (
+    input wire clk, reset,
+    input wire [11:0] hdmi_width, hdmi_height,
+    input wire [9:0] source_width, source_height,
+    input wire rotated, full_screen,
+    output wire [12:0] video_arx, video_ary
+);
+    wire [9:0] width = rotated ? source_height : source_width;
+    wire [9:0] height = rotated ? source_width : source_height;
+    wire [12:0] integer_x, integer_y;
+    // nds_tate_scale takes its source in pre-rotation order.
+    nds_tate_scale fit (
+        .clk, .reset, .hdmi_width, .hdmi_height,
+        .source_width(height), .source_height(width),
+        .arx(integer_x), .ary(integer_y)
+    );
+    assign video_arx = full_screen ? {3'd0,width} : integer_x;
+    assign video_ary = full_screen ? {3'd0,height} : integer_y;
+endmodule

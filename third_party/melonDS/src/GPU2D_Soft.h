@@ -272,6 +272,13 @@ private:
     void CompositeQuestLayerLine(u32* dst) const;
     u32 ColorComposite(int i, u32 val1, u32 val2) const;
 
+    struct KartMapFrame {
+        struct Transform { s32 x, y; s16 a, b, c, d; } bg[2];
+        u32 display = 0;
+        u16 control = 0;
+        u16 next = 0;
+    } KartMap {};
+    template<bool direct = false> bool DrawKartLayers(u32* out = nullptr);
     template<u32 bgmode> void DrawScanlineBGMode(u32 line);
     void DrawScanlineBGMode6(u32 line);
     void DrawScanlineBGMode7(u32 line);
