@@ -950,6 +950,21 @@ struct HostTest {
     emit(keyboard, {{EV_KEY, KEY_X, 0}, {EV_SYN, SYN_REPORT, 0}});
     poll(host);
     assert(host.lastjoy == 0);
+
+    // A slow poll can drain a whole tap. Keep the other pad held and
+    // publish each complete report, never the intermediate key levels.
+    emit(input / "event5", {{EV_KEY, BTN_SOUTH, 1}, {EV_SYN, SYN_REPORT, 0}});
+    poll(host);
+    host.spi.history.clear();
+    emit(keyboard, {{EV_KEY, KEY_X, 1}, {EV_KEY, KEY_UP, 1}, {EV_SYN, SYN_REPORT, 0},
+                    {EV_KEY, KEY_X, 0}, {EV_KEY, KEY_UP, 0}, {EV_SYN, SYN_REPORT, 0}});
+    poll(host);
+    assert(commands(host, 2) == 2);
+    assert(host.spi.history.front().words.at(0) == (32 | 16 | 8));
+    assert(host.lastjoy == 32);
+    emit(input / "event5", {{EV_KEY, BTN_SOUTH, 0}, {EV_SYN, SYN_REPORT, 0}});
+    poll(host);
+    assert(host.lastjoy == 0);
     host.spi.history.clear();
     emit(mouse, {{EV_REL, REL_X, 12}, {EV_REL, REL_Y, -7},
                  {EV_KEY, BTN_LEFT, 1}, {EV_SYN, SYN_REPORT, 0}});

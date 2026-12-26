@@ -303,8 +303,11 @@ private:
 
     // Keep the OAM inputs at sprite preparation separate from the later
     // display registers. A zero stamp always requires the raw pixel check.
+    bool BorrowDawnRow(u32 line);
+    void MaterializeDawnRow();
     struct BSpriteRowStamps
     {
+        u32 Borrowed = 192;
         std::array<u16, 512> OAM {};
         std::array<u64, 192> Current {}, Cached {};
         u64 Generation = 0, WriteEpoch = 0, Prepared = 0;

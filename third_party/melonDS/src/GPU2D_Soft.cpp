@@ -1273,6 +1273,38 @@ void SoftRenderer2D::DrawScanline_BGOBJ(u32 line, u32* dst)
             u8 b = (backdrop & 0x7C00) >> 9;
 
             backdrop = r | (g << 8) | (b << 16) | 0x20000000;
+            // Kart's race view has just BG0 and sprites. With no blend
+            // targets the selected pixel survives unchanged, including
+            // its flags. An OBJ wins a priority tie with the 3D layer.
+            if (!GPU2D.Num && GPU2D.DispCnt == 0x1f108u &&
+                GPU2D.LayerEnable == 0x11u && !GPU2D.BlendCnt &&
+                GPU.GPU3D.KartMapEnabled() && !GPU.CaptureEnable &&
+                !NDS4MiSTer::Trace2DEnabled() && !NDS4MiSTer::CompositeLineEnabled() &&
+                !NDS4MiSTer::CompositeLineBypassEnabled())
+            {
+                const auto* pal = reinterpret_cast<const u16*>(&GPU.Palette[0x200]);
+                const auto* ext = GPU2D.GetOBJExtPal();
+                const u32 priority = (GPU2D.BGCnt[0] & 3u) << 16;
+                for (unsigned x = 0; x < 256; ++x)
+                {
+                    const u32 v = Parent.Output3D[x];
+                    const bool bg = (v >> 24) && (WindowMask[x] & 1u);
+                    const u32 obj = NumSprites ? OBJLine[x] : 0u;
+                    if ((obj & OBJ_IsOpaque) && (WindowMask[x] & 0x10u) &&
+                        (!bg || (obj & OBJ_BGPrioMask) <= priority))
+                    {
+                        const u32 c = (obj & OBJ_DirectColor) ? obj & 0x7fffu :
+                            (obj & OBJ_StandardPal) ? pal[obj & 255u] : ext[obj & 4095u];
+                        dst[x] = (obj & 0xff000000u) | ((c & 31u) << 1) |
+                            ((c & 0x3e0u) << 4) | ((c & 0x8000u) >> 7) | ((c & 0x7c00u) << 7);
+                    }
+                    else
+                        dst[x] = bg ? v | 0x40000000u : static_cast<u32>(backdrop);
+                }
+                if (Parent.StageProfileEnabled)
+                    ++Parent.StageProfile.CompositeFastLines[GPU2D.Num];
+                return;
+            }
             // A clipped Kart map writes the final row itself. Avoid
             // clearing two scratch planes unless the row falls back.
             if (GPU2D.Num && GPU2D.DispCnt == 0x40011c05u &&
@@ -1818,6 +1850,86 @@ void SoftRenderer2D::DrawBG_Text(u32 line, u32 bgnum)
     else DrawBG_TextImpl<mosaic, false>(line, bgnum);
 }
 
+// No windows, mosaic, first blend targets or layer exports. Transparent
+// entries preserve both layers. Every opaque BG replaces the top directly.
+// A later OBJ or 3D draw pushes this new top before any forced blending.
+static void DrawDawnTextRow(u32* dst, const u8* vram, u32 mask, const u32* palette,
+                            u32 map, u32 tiles, u32 wide, u32 x, u32 y, u32 flag)
+{
+    // Only the two clipped tiles need per-pixel bounds. The map consists
+    // of aligned 64-byte rows, so the interior needs at most two spans.
+    const u32 row = tiles + ((y & 7) << 2);
+    auto fetch = [&](u16 entry) {
+        const u32 offset = ((row + ((entry & 1023u) << 5)) ^
+                            ((entry & 2048u) ? 28u : 0u)) & mask;
+        u32 word;
+        std::memcpy(&word, vram + offset, sizeof(word));
+        return word;
+    };
+    auto partial = [&](unsigned start, unsigned count) {
+        u16 entry;
+        const u32 address = (map + ((x & 248u) >> 2) + ((x & wide) << 3)) & mask;
+        std::memcpy(&entry, vram + address, sizeof(entry));
+        const u32 word = fetch(entry);
+        const auto* bank = palette + ((entry >> 12) << 4);
+        for (unsigned i=0; i<count; ++i)
+        {
+            unsigned j = (start+i) ^ (entry & 1024u ? 7u : 0u);
+            unsigned c = (word >> (4*j)) & 15u;
+            if (c) dst[i] = bank[c] | flag;
+        }
+        dst += count;
+        x += count;
+    };
+    const unsigned clipped = x & 7;
+    if (clipped) partial(clipped, 8 - clipped);
+    unsigned remaining = clipped ? 31 : 32;
+    while (remaining)
+    {
+        const unsigned column = (x >> 3) & 31u;
+        const unsigned span = std::min(remaining, 32u - column);
+        const auto* entries = vram + ((map + ((x & wide) << 3)) & mask) + column * 2;
+        remaining -= span;
+        x += span * 8;
+        for (unsigned t=0; t<span; ++t, dst+=8)
+        {
+            u16 entry;
+            std::memcpy(&entry, entries + 2*t, sizeof(entry));
+            u32 word = fetch(entry);
+            if (!word) continue;
+            const auto* bank = palette + ((entry >> 12) << 4);
+            const bool flip = entry & 1024u;
+            if (word == (word & 15u) * 0x11111111u)
+                std::fill_n(dst, 8, bank[word & 15u] | flag);
+            else
+            {
+                // Test the eight indices once. Any zero causes a borrow
+                // at its first occurrence, setting that nibble's high bit.
+                const bool holes = (word - 0x11111111u) & ~word & 0x88888888u;
+                if (flip)
+                {
+                    word = __builtin_bswap32(word);
+                    word = ((word & 0x0f0f0f0fu) << 4) | ((word >> 4) & 0x0f0f0f0fu);
+                }
+                if (!holes)
+                {
+                    for (unsigned i=0; i<8; ++i)
+                        dst[i] = bank[(word >> (4*i)) & 15u] | flag;
+                }
+                else
+                {
+                    for (unsigned i=0; i<8; ++i)
+                    {
+                        const unsigned c = (word >> (4*i)) & 15u;
+                        if (c) dst[i] = bank[c] | flag;
+                    }
+                }
+            }
+        }
+    }
+    if (clipped) partial(0, clipped);
+}
+
 template<bool mosaic, bool cached, bool track>
 void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
 {
@@ -1896,6 +2008,16 @@ void SoftRenderer2D::DrawBG_TextImpl(u32 line, u32 bgnum)
         if (!(bgcnt & (1u << 7)) || !extpal) converted = GetStandardBGColors(pal);
     }
 
+    if constexpr (!mosaic && cached && !track)
+    {
+        if (OmitSolidBackgroundUnderlay && !(GPU2D.DispCnt & 0xe000u) &&
+            !(bgcnt & 128u) && GPU.GPU3D.IsPositionalDamageProbeEligible())
+        {
+            DrawDawnTextRow(BGOBJLine, bgvram, bgvrammask, converted, tilemapaddr,
+                            tilesetaddr, widexmask, xoff, yoff, 0x01000000u << bgnum);
+            return;
+        }
+    }
     // The non-mosaic path advances monotonically through the source row.
     // Consume one tile-row span at a time so tilemap, palette, and row state
     // are loaded once per eight pixels instead of rechecking the tile edge

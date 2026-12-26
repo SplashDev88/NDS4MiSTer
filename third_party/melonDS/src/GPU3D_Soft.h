@@ -1247,6 +1247,7 @@ public:
         PrimaryEmaNs_ = 0;
         SecondaryEmaNs_ = 0;
         Samples_ = 0;
+        DawnLag_ = 0;
     }
 
     [[nodiscard]] u32 PrimaryPermille() const noexcept
@@ -1256,12 +1257,33 @@ public:
 
     // Completion times share the same start point, so CPU1 wake/scheduling
     // latency is included. Return true only when the target changed.
-    bool Observe(u64 primaryCompletionNs, u64 secondaryCompletionNs) noexcept
+    bool Observe(u64 primaryCompletionNs, u64 secondaryCompletionNs, bool dawn = false) noexcept
     {
         const u64 slowerSample = primaryCompletionNs > secondaryCompletionNs ?
             primaryCompletionNs : secondaryCompletionNs;
         if (slowerSample < MinimumSampleNs)
             return false;
+
+        // Four bits per completion difference keep eight samples in the
+        // controller's existing tail padding. Zero means no sample, 7 a tie.
+        u32 minimum = MinimumPrimaryPermille_;
+        if (dawn && minimum == CastlevaniaMinimumPrimaryPermille)
+        {
+            const bool late = primaryCompletionNs >= secondaryCompletionNs;
+            const u64 lag = late ? primaryCompletionNs-secondaryCompletionNs :
+                                   secondaryCompletionNs-primaryCompletionNs;
+            const u32 ms = (std::min<u64>(lag, 6000000) + 500000) / 1000000;
+            DawnLag_ = (DawnLag_ << 4) | (late ? 7 + ms : 7 - ms);
+            if (DawnLag_ >> 28)
+            {
+                const u32 pairs = (DawnLag_ & 0x0f0f0f0fu) + ((DawnLag_ >> 4) & 0x0f0f0f0fu);
+                const u32 sum = (pairs * 0x01010101u) >> 24;
+                // Widen after >1.5 ms average lag. Release on reversal.
+                if (sum > 56 + 12 || (PrimaryPermille_ < minimum && sum >= 56))
+                    minimum = 340;
+            }
+        }
+        else DawnLag_ = 0;
 
         if (Samples_ == 0)
         {
@@ -1293,7 +1315,7 @@ public:
         // This reaches a moving scene's useful split much faster than nudging
         // by one to four permille, while the EMA and 1.6%-per-frame bound keep
         // completion cadence stable.
-        if (difference * 1000u <= slower * 40u)
+        if (difference * 1000u <= slower * 40u && PrimaryPermille_ >= minimum)
             return false;
         const u32 previous = PrimaryPermille_;
         const u64 primaryWeighted =
@@ -1306,8 +1328,8 @@ public:
         u32 target = static_cast<u32>(
             (primaryWeighted * 1000u + totalWeighted / 2u) /
             totalWeighted);
-        if (target < MinimumPrimaryPermille_)
-            target = MinimumPrimaryPermille_;
+        if (target < minimum)
+            target = minimum;
         else if (target > MaximumPrimaryPermille)
             target = MaximumPrimaryPermille;
 
@@ -1339,6 +1361,7 @@ private:
     u64 PrimaryEmaNs_ = 0;
     u64 SecondaryEmaNs_ = 0;
     u32 Samples_ = 0;
+    u32 DawnLag_ = 0;
 };
 
 class SoftRenderer;
@@ -2869,6 +2892,9 @@ private:
         const RendererPolygon::PixelShaderState& state,
         const s16* textureS, const s16* textureT);
 #endif
+    [[gnu::hot, gnu::noinline]] void RenderDawnEffectSpan(
+        const RendererPolygon* rp, s32 y, s32 firstX, s32 endX, s32 depth,
+        u32 tint, Interpolator<0>::SpanInterpolator::LinearTexture uv);
     [[gnu::hot, gnu::noinline]] void RenderCachedModulateInteriorSpan(
         RendererPolygon* rp, s32 y, s32 firstX, s32 endX,
         Interpolator<0>& interpX,
@@ -3304,6 +3330,8 @@ private:
     bool BackgroundReuse[192] {};
     bool BackgroundRowsPrepared = false;
     bool BackgroundSoftwareFrame = false;
+    bool LayeredSoftwareFrame = false;
+    bool OverworldFrame = false;
     u64 BackgroundRowFrames = 0;
     u64 BackgroundCachedRows = 0;
     void InvalidateBackgroundRows() noexcept;

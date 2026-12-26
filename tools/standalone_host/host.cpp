@@ -3345,11 +3345,19 @@ class Host {
     }
   }
   void inputs() {
-    uint32_t j = 0;
+    input_event events[16];
     for (auto &p : pads) {
-      input_event e;
+      auto reported = p.joy;
+      size_t next = 0, count = 0;
       ssize_t bytes;
-      while ((bytes = read(p.fd, &e, sizeof(e))) == sizeof(e)) {
+      for (;;) {
+        if (next == count) {
+          bytes = read(p.fd, events, sizeof(events));
+          if (bytes < ssize_t(sizeof(input_event))) break;
+          count = size_t(bytes) / sizeof(input_event);
+          next = 0;
+        }
+        const auto &e = events[next++];
         if (p.touchpad.enabled) {
           touchpadInput(p, e);
           continue;
@@ -3425,6 +3433,12 @@ class Host {
           // and analog halves of a physical control have been released.
           finishMappingReport();
           mouseReport(p);
+          // A press and release can both be queued after a slow host poll.
+          // Forward complete reports in order, including other held pads.
+          if (p.joy != reported) {
+            reported = p.joy;
+            if (!menu) sendButtons();
+          }
         }
       }
       if (bytes < 0 && errno == ENODEV) {
@@ -3440,15 +3454,21 @@ class Host {
         p.mouse = p.lastmouse = 0;
         nextscan = 0;
       }
-      j |= p.joy;
     }
+    // Also reconcile menu transitions, resyncs, disconnects and slot commands.
+    syncScreenPeek();
+    sendButtons();
+  }
+  void sendButtons() {
+    uint32_t j = 0;
+    for (const auto &p : pads)
+      if (!p.disconnected) j |= p.joy;
     const unsigned touch_mouse = !menu && touch_mouse_owner && (j & TOUCH_MASK) ? 1 : 0;
     if (touch_mouse) j &= ~TOUCH_MASK;
     if (touch_mouse != touch_button_mouse) {
       touch_button_mouse = touch_mouse;
       spi.cmd(Spi::IO, 4, {uint16_t(8 | mouseButtons() | touch_mouse), 0, 0});
     }
-    syncScreenPeek();
     joy(menu ? 0 : j);
   }
 
@@ -3785,6 +3805,7 @@ public:
     openSlot();
     uint64_t end = seconds ? ms() + seconds * 1000ull : ~0ull;
     unsigned loops = 0;
+    std::vector<pollfd> fds;
     while (running && ms() < end) {
       beat();
       if (ms() >= nextscan) {
@@ -3820,7 +3841,8 @@ public:
       else if (fps_mode != nds4mister::fps::Off) serviceFps(ms());
       if (++loops % 500 == 0 && save >= 0)
         require(fdatasync(save) == 0, "save sync");
-      std::vector<pollfd> fds;
+      fds.clear();
+      fds.reserve(pads.size() + 2);
       for (auto &p : pads)
         fds.push_back({p.fd, POLLIN, 0});
       const auto si=fds.size();

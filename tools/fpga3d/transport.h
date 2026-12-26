@@ -655,13 +655,22 @@ struct Frame {
  };
  std::vector<TileBlock> residentTiles,pendingTiles;
  uint64_t subsetHits=0;
- bool kartSubset(const std::vector<TextureUse>& uses,uint64_t rev,size_t limit) const {
+ // The loader certifies immutable decoded pixels until its revision changes.
+ // NSMB uses linear bindings and may keep only their extents. Kart requires
+ // a complete tiled plan as well. start() rechecks publication ownership.
+ bool preparedSubset(const std::vector<TextureUse>& uses,uint64_t rev,size_t limit,bool tiled) const {
   const auto& saved=preparedTextures;
-  if(!rev || rev!=saved.sourceRevision || !saved.ready || !residentValid ||
+  if(active || !rev || rev!=saved.sourceRevision || !saved.ready || !residentValid ||
      residentPreparedGeneration!=saved.generation || !saved.generation ||
-     saved.sources.size()!=saved.bindings.size() || saved.staged.empty() ||
-     saved.staged.size()>limit/4 || uses.empty() || uses.size()>=saved.sources.size() ||
-     saved.sources.size()>512 || residentTiles.size()!=saved.sources.size())return false;
+     saved.staged.empty() || saved.staged.size()>limit/4 || uses.empty() ||
+     uses.size()>=saved.bindings.size() || saved.bindings.size()>512 ||
+     residentTiles.size()!=(tiled?saved.bindings.size():0))return false;
+  if(!tiled && !saved.certifiedSizes.empty()){
+   if(saved.certifiedSizes.size()!=saved.bindings.size())return false;
+   for(const auto& u:uses)if(!saved.certified(u.pixels,u.count,rev))return false;
+   return true;
+  }
+  if(saved.sources.size()!=saved.bindings.size())return false;
   for(const auto& u:uses){
    auto it=saved.sources.find(u.pixels);
    if(it==saved.sources.end() || it->second.size()!=u.count)return false;
@@ -874,8 +883,20 @@ struct Frame {
   barrier();mailbox[2]=uint32_t(published);barrier();
   uploadUs+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-t).count();
  }
- void publish(bool mapRow=false,const uint8_t* depth=nullptr){
+ void publish(const uint8_t* depth=nullptr){
   if(compact)return;
+  // Contiguity depends on the negotiated arena, not the game. Copy a
+  // complete WC row with the strip publisher, which splits at padding
+  // boundaries and at the transition to the texture tail. Keep Device,
+  // padded-only and per-span depth filtering on the scalar path.
+  if(recyclePublished && !depth && writeCombined && !packedCommands.empty() &&
+     published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
+     (segmented ? commandCapacity<=segmentedCapacity(commandBase) :
+      commandBase>=Textures && commandBase<0x3fe00000u &&
+      commandCapacity<=(0x3fe00000u-commandBase)/64)){
+   publishMapRows(&packedCommands,1);
+   return;
+  }
   if(!active || !ownershipHealthy())return;
   if(mailbox[4]==sequence){transportError=true;return;}
   const auto t=std::chrono::steady_clock::now();
@@ -887,10 +908,6 @@ struct Frame {
    // Published descriptors already have immutable FPGA-owned storage. Reuse
    // the small CPU row buffer instead of carrying a 1 MiB logical command
    // history through the shared Cortex-A9 cache on every frame.
-   // NSMB map descriptors follow the staged textures in a single WC
-   // extent. Transfer the finished row in one copy, then publish the
-   // same immutable prefix. Keep device mappings on the per-descriptor
-   // path. The segmented Kart case below splits at each address jump.
    if(depth){
     // Skip covered commands while copying to the existing contiguous
     // stream. Keep the CPU list intact until the full row is checked.
@@ -900,31 +917,6 @@ struct Frame {
      ++count;
     }
     published+=count;
-   }else if((kartTextureBanks || mapRow) && segmented && writeCombined &&
-            published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
-            commandCapacity<=segmentedCapacity(commandBase)){
-    // One row can span multiple display planes. Each plane has 64 KiB
-    // of padding, with 4 KiB reserved in the first one. After the last
-    // plane the remaining commands form one run behind the textures.
-    // Publish only once, after every piece of the row has been copied.
-    static_assert(sizeof(PackedCommand)==64);
-    size_t copied=0;
-    while(copied<packedCommands.size()){
-     const size_t index=published+copied;
-     const size_t remaining=packedCommands.size()-copied;
-     const size_t count=index<MaxCommands ?
-        std::min(remaining, size_t(1024)-((index+64)&1023)) : remaining;
-     std::memcpy(const_cast<uint32_t*>(target(index)),packedCommands.data()+copied,
-                 count*sizeof(PackedCommand));
-     copied+=count;
-    }
-   }else if(mapRow && writeCombined && !segmented && commandBase>=Textures &&
-      commandBase<0x3fe00000u && !packedCommands.empty() &&
-      published<=commandCapacity && packedCommands.size()<=commandCapacity-published &&
-      commandCapacity<=(0x3fe00000u-commandBase)/64){
-    static_assert(sizeof(PackedCommand)==64);
-    std::memcpy(const_cast<uint32_t*>(target(published)),packedCommands.data(),
-                packedCommands.size()*sizeof(PackedCommand));
    }else{
     for(size_t i=0;i<packedCommands.size();i++)uploadPackedCommand(target(published+i),packedCommands[i],writeCombined && commandBase!=Commands);
    }

@@ -66,7 +66,26 @@ static void check_player_matrices()
         {{{'A','2','D','K'}}, 0, 0x4d336992u},
         {{{'A','2','D','K'}}, 0, 0xda22274du},
     };
+    constexpr GameQueryIdentity stage[] = {
+        {{{'A','2','D','E'}}, 0, 0x2ab18e77u},
+        {{{'A','2','D','E'}}, 0, 0x87cd13efu},
+        {{{'A','2','D','P'}}, 0, 0xd8aa06c3u},
+        {{{'A','2','D','P'}}, 0, 0xe57ad0e1u},
+        {{{'A','2','D','J'}}, 0, 0x6b178f02u},
+        {{{'A','2','D','J'}}, 0, 0xbc190536u},
+        {{{'A','2','D','K'}}, 0, 0x16d30f74u},
+        {{{'A','2','D','K'}}, 0, 0xeba039e0u},
+    };
     constexpr GameQueryIdentity material_player[] = {
+        // The previous nine-shape images must never select the larger table.
+        {{{'A','2','D','E'}}, 0, 0x507a7919u},
+        {{{'A','2','D','E'}}, 0, 0xfd06e481u},
+        {{{'A','2','D','P'}}, 0, 0xa261f1adu},
+        {{{'A','2','D','P'}}, 0, 0x9fb1278fu},
+        {{{'A','2','D','J'}}, 0, 0x11dc786cu},
+        {{{'A','2','D','J'}}, 0, 0xc6d2f258u},
+        {{{'A','2','D','K'}}, 0, 0x6c18f81au},
+        {{{'A','2','D','K'}}, 0, 0x916bce8eu},
         {{{'A','2','D','E'}}, 0, 0x7120850fu},
         {{{'A','2','D','E'}}, 0, 0xfe1f0f62u},
         {{{'A','2','D','E'}}, 0, 0x48ddf8a3u},
@@ -132,8 +151,9 @@ static void check_player_matrices()
         {{{'A','2','D','K'}}, 0, 0xd27d323bu},
         {{{'A','2','D','K'}}, 0, 0xbe88c8bcu},
     };
-    auto verify_prepared = [](GameQueryIdentity id, bool player) {
+    auto verify_prepared = [](GameQueryIdentity id, bool player, bool stage_lists = false) {
         GameQuerySelection sel {GameQueryProfile::Fast, id, true};
+        check(nsmb_stage_geometry_profile(sel) == stage_lists, "NSMB stage geometry selection");
         check(nsmb_palette_profile(sel) && nsmb_material_vector_profile(sel) &&
               nsmb_player_matrices_profile(sel) == player, "NSMB prepared reader");
         auto excluded = [](const GameQuerySelection& other) {
@@ -154,6 +174,7 @@ static void check_player_matrices()
         sel.identity.code[3] = 'X';
         check(excluded(sel), "NSMB wrong region");
     };
+    for (const auto& header : stage) verify_prepared(header, true, true);
     for (const auto& header : material_only) verify_prepared(header, false);
     for (const auto& header : material_player) verify_prepared(header, true);
     constexpr GameQueryIdentity readers[] = {

@@ -1,21 +1,24 @@
-# NDS4MiSTer — v1.1.4
+# NDS4MiSTer — v1.1.5
 
 Experimental Nintendo DS core for the MiSTer FPGA.
 
-[**Download 1.1.4**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.4/NDS4MiSTer_v1.1.4_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
+[**Download 1.1.5**](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.5/NDS4MiSTer_v1.1.5_Standalone.zip) · [Compatibility list](https://docs.google.com/spreadsheets/d/1HNx41BC4jj3XQ-pzT3D9oJNnD20f9ZzkurHLMI3L-Is/htmlview) · [All releases](https://github.com/SplashDev88/NDS4MiSTer/releases)
 
 Compatibility, speed and sound vary by game. Full speed is not guaranteed, and graphics-heavy scenes can slow down even in games that otherwise run well.
 
 **How it differs from other cores:** NDS4MiSTer is a hybrid core, similar to [DreamSTer](https://github.com/skmp/DreamSTer), and is launched from **Scripts** rather than a typical `.rbf` in the `_Console` directory. While you play, it temporarily takes over from the normal MiSTer menu, and it hands control back when you exit.
 
-## What's new in 1.1.4
+## What's new in 1.1.5
 
-* Modest speed improvements in Mario Kart DS: 21.89 → 34.35 FPS
-* Added Large Main and Large Touch layouts, with Integer Scale and Full Screen options.
-* Cycle Video Layout now includes reversed screen order in Side-by-side and Top/Bottom.
-* Fixed screen cycling and the FPS counter on analog output.
+* **New Super Mario Bros.** — Smoother world maps, opening sequence and castle transitions. Less slowdown around Lakitu and Spinies.
+* **Castlevania: Dawn of Sorrow** — Smoother gameplay, especially during Frankenstein’s lightning attacks.
+* **Mario Kart DS** — Reduced rendering overhead during races.
+* Reduced CPU time spent sending 3D commands to the FPGA.
+* Fixed an issue that could cause quick button taps to be missed.
 
-See the [release notes](docs/RELEASE_NOTES_V114.md) for details.
+In **New Super Mario Bros.**, some enemy outlines may look slightly different. If you use an older save state, re-enter the stage from an in-game save to get the new optimizations.
+
+See the [release notes](docs/RELEASE_NOTES_V115.md) for details.
 
 ---
 
@@ -43,7 +46,7 @@ Put your games in `games/NDS/`. For CRTs or scalers, follow [Video setup](#video
 
 ### Option 2: Manual installation
 
-1. Download the [1.1.4 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.4/NDS4MiSTer_v1.1.4_Standalone.zip).
+1. Download the [1.1.5 ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.5/NDS4MiSTer_v1.1.5_Standalone.zip).
 2. Extract **everything** to the SD card root, merging folders. Include the hidden `Scripts/.NDS/` folder, because the core won't start without it.
 3. Put your games in `games/NDS/`.
 4. For CRTs or scalers, add an `[NDS]` section to `MiSTer.ini` at the **SD card root** (see [Video setup](#video-setup)). HDMI usually needs no changes; use the HDMI block below if you need to override global settings.
@@ -57,7 +60,7 @@ Do not move the `.rbf` to `_Console`.
 
 **Update All / Downloader (recommended)** — Exit NDS with **System → Reboot**, then run **Scripts → update_all.sh**. If you installed from a ZIP, enable NDS4MiSTer in Update All as described above. If you use standalone Downloader with the NDS feed enabled, run **downloader.sh**. After the update, reboot if MiSTer or Linux was updated, then launch **Scripts → NDS.sh**.
 
-**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.1.4 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
+**Upgrading manually:** exit via **System → Reboot**, then back up `saves/NDS/` and your existing NDS settings folder. Extract the complete **1.1.5 ZIP** to the SD card root, including hidden files, merging folders and replacing package files. Run **Scripts → NDS.sh**.
 
 ---
 

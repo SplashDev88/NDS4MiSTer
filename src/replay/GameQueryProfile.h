@@ -629,6 +629,23 @@ inline bool nsmb_prepared_material_only(const GameQuerySelection& selected)
     return matches_game_cartridge(selected, cartridges);
 }
 
+// These prepared images contain the 16-shape table. Keep older tables
+// distinct even for the same region and cartridge revision.
+inline bool nsmb_stage_geometry_profile(const GameQuerySelection& selected)
+{
+    constexpr GameQueryIdentity cartridges[] = {
+        {{{'A','2','D','E'}}, 0, 0x2ab18e77u},
+        {{{'A','2','D','E'}}, 0, 0x87cd13efu},
+        {{{'A','2','D','P'}}, 0, 0xd8aa06c3u},
+        {{{'A','2','D','P'}}, 0, 0xe57ad0e1u},
+        {{{'A','2','D','J'}}, 0, 0x6b178f02u},
+        {{{'A','2','D','J'}}, 0, 0xbc190536u},
+        {{{'A','2','D','K'}}, 0, 0x16d30f74u},
+        {{{'A','2','D','K'}}, 0, 0xeba039e0u},
+    };
+    return matches_game_cartridge(selected, cartridges);
+}
+
 inline bool nsmb_prepared_material_and_player(const GameQuerySelection& selected)
 {
     constexpr GameQueryIdentity cartridges[] = {
@@ -806,7 +823,7 @@ inline bool nsmb_prepared_material_and_player(const GameQuerySelection& selected
         {{{'A','2','D','K'}}, 0, 0x89fcff38u},
         {{{'A','2','D','K'}}, 0, 0x916bce8eu},
     };
-    return matches_game_cartridge(selected, cartridges);
+    return nsmb_stage_geometry_profile(selected) || matches_game_cartridge(selected, cartridges);
 }
 
 // Only these prepared NSMB cartridges have the reader for batched matrices.

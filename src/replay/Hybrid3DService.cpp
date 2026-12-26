@@ -998,9 +998,11 @@ class FieldLists {
     unsigned hits_ = 0;
     bool ready_ = false;
     bool nsmb_shapes_ = false;
-    std::array<unsigned,9> final_restore_ {};
+    static constexpr unsigned StageShapes = 16;
+    std::array<unsigned,StageShapes> final_restore_ {};
+    std::array<unsigned,StageShapes> final_scale_ {};
     using ShapeWord = std::array<std::uint32_t,2>;
-    std::array<std::vector<ShapeWord>,9> decoded_;
+    std::array<std::vector<ShapeWord>,StageShapes> decoded_;
 
 
     static bool token(unsigned cmd, unsigned arg) {
@@ -1074,7 +1076,8 @@ public:
     bool indexShapes() {
         if (count_>final_restore_.size()) return false;
         for (unsigned i=0;i<count_;++i) {
-            unsigned events=0, restore=32;
+            unsigned events=0, restore=32, scaleWords=0;
+            final_scale_[i]=0;
             auto& decoded = decoded_[i];
             decoded.clear();
             decoded.reserve(lists_[i].size()*3);
@@ -1086,12 +1089,25 @@ public:
                     const auto tag=packed?frame_packet::packed_gx_tag(record,j):frame_packet::record_tag(record);
                     const auto arg=packed?frame_packet::packed_gx_data(record,j):unsigned(record.data);
                     ++events;
-                    if (half && tag!=0x23) return false;
+                    if ((half && tag!=0x23) || (scaleWords && tag!=0x1b)) return false;
                     decoded.push_back({arg,static_cast<std::uint32_t>(tag)});
                     switch (tag) {
                     case 0x14:
                         if (arg>30) return false;
-                        restore=arg; break;
+                        restore=arg;
+                        final_scale_[i]=0;
+                        break;
+                    case 0x1b:
+                        // In the stage lists each SCALE is an entire XYZ
+                        // triplet after a restore. No intervening matrix
+                        // stores or reads are allowed by this grammar.
+                        if (i<9 || restore>30) return false;
+                        if (!scaleWords) {
+                            if (final_scale_[i]) return false;
+                            final_scale_[i]=events-1;
+                        }
+                        scaleWords=(scaleWords+1)%3;
+                        break;
                     case 0x40: begin=true; break;
                     case 0x23: half=!half; break;
                     case 0x21: case 0x22: case 0x24: case 0x25: case 0x26:
@@ -1100,20 +1116,30 @@ public:
                     }
                 }
             }
-            if (half || !begin) return false;
+            if (half || scaleWords || !begin) return false;
             prefix_events_[i]=events;
             final_restore_[i]=restore;
         }
         nsmb_shapes_=true;
         return true;
     }
-    unsigned finalRestore(unsigned i) const { return final_restore_[i]; }
+    template<class Prefix>
+    void applyShapePrefix(unsigned i, Prefix& prefix) const {
+        prefix.command(0x40,0);
+        if (final_restore_[i]<31) prefix.command(0x14,final_restore_[i]);
+        // The final scale is live until the next transform. Earlier
+        // restores and scales still execute in full on the draw thread.
+        if (const auto scale=final_scale_[i])
+            for (unsigned j=0;j<3;++j) prefix.command(0x1b,decoded_[i][scale+j][0]);
+    }
     const ShapeWord* shapeWords(unsigned i) const {
         return nsmb_shapes_ && i<count_ && decoded_[i].size()==prefix_events_[i] ?
             decoded_[i].data() : nullptr;
     }
     bool loadBones(const std::string& path, unsigned player) {
-        if (player==9) {
+        if (player==StageShapes) {
+            count_=StageShapes; table_bytes_=79200; crc_=2498254914u; max_records_=768;
+        } else if (player==9) {
             count_=9; table_bytes_=47396; crc_=774906067u; max_records_=768;
         } else if (player==5) {
             count_=5; table_bytes_=30260; crc_=2494170892u; max_records_=768;
@@ -2900,9 +2926,7 @@ private:
                 next_shape=bones_->next_slice(++shape_index);
                 if (matrix_prefix_.valid() && !(matrix_prefix_.status() & 0x08000000u)) {
                     query_priority.checkpoint();
-                    matrix_prefix_.command(0x40,0);
-                    const auto restore=bones_->finalRestore(block.model);
-                    if (restore<31) matrix_prefix_.command(0x14,restore);
+                    bones_->applyShapePrefix(block.model,matrix_prefix_);
                     events_applied_+=block.events;
                     index+=block.size-1;
                     heartbeat();
@@ -15035,7 +15059,9 @@ try {
                 material_vector = bg_palette && nds4mister::replay::nsmb_material_vector_profile(selected);
                 player_four = bg_palette &&
                     nds4mister::replay::nsmb_player_matrices_profile(selected);
-                if (player_four) switch (selected.identity.header_crc32) {
+                if (player_four && nds4mister::replay::nsmb_stage_geometry_profile(selected)) {
+                    player_lists = 16;
+                } else if (player_four) switch (selected.identity.header_crc32) {
                     case 0x11dc786cu:
                     case 0x507a7919u:
                     case 0x6c18f81au:

@@ -70,8 +70,55 @@ SoftRenderer::~SoftRenderer()
     delete[] Framebuffer[1][1];
 }
 
+bool SoftRenderer::BorrowDawnRow(u32 line)
+{
+    auto& engine = *static_cast<SoftRenderer2D*>(Rend2D_B.get());
+    if (line < 192 && GPU.GPU3D.IsPositionalDamageProbeEligible() && BRowStamps && BSpriteIdentity && GPU.GPU2D_B.Enabled &&
+        GPU.GPU2D_B.OBJEnable && GPU.SpriteOAMWritesTracked &&
+        engine.SpriteSetup && engine.SpriteRowIndex && !engine.SpriteCache &&
+        !GPU.CaptureEnable && !(GPU.CaptureCnt & (1u << 31)) &&
+        !NDS4MiSTer::Trace2DEnabled() && !NDS4MiSTer::CompositeLineEnabled())
+    {
+        const auto& snapshot = (*BSpriteIdentity)[line];
+        const auto& key = CachedBSprites[line];
+        if (snapshot.Valid && snapshot.Count && BRowStamps->Cached[line] &&
+            key.Line == line && key.DispCnt == GPU.GPU2D_B.DispCnt &&
+            key.OBJEnable == GPU.GPU2D_B.OBJEnable && key.MosaicLine == GPU.GPU2D_B.OBJMosaicLine)
+        {
+            // Mapping changes and pending OBJ writes take effect at this sprite phase.
+            auto dirty = GPU.VRAMDirty_BOBJ.DeriveState(GPU.VRAMMap_BOBJ, GPU);
+            GPU.MakeVRAMFlat_BOBJCoherent(dirty);
+            if (key.VRAMEpoch == GPU.BOBJCoherencyEpoch)
+            {
+                engine.UpdateSpriteSetup();
+                const auto& setup = *engine.SpriteSetup;
+                BRowStamps->Update(setup.OAM.data(), setup.ObservedWriteEpoch);
+                if (BRowStamps->Cached[line] == BRowStamps->Current[line])
+                {
+                    // Keep the immutable pre-mosaic row in the committed cache.
+                    BRowStamps->Borrowed = line;
+                    engine.NumSprites = snapshot.Count;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+void SoftRenderer::MaterializeDawnRow()
+{
+    if (!BRowStamps || BRowStamps->Borrowed >= 192) return;
+    auto& engine = *static_cast<SoftRenderer2D*>(Rend2D_B.get());
+    const auto& row = (*BSpriteIdentity)[BRowStamps->Borrowed];
+    std::memcpy(engine.OBJLine, row.Pixels, sizeof(row.Pixels));
+    std::memcpy(engine.OBJWindow, row.Window, sizeof(row.Window));
+    BRowStamps->Borrowed = 192;
+}
+
 void SoftRenderer::InvalidateBSpriteIdentity()
 {
+    MaterializeDawnRow();
     if (BRowStamps)
     {
         BRowStamps->Valid = false;
@@ -162,6 +209,7 @@ void SoftRenderer::PostSavestate()
 
 void SoftRenderer::SetRenderSettings(RendererSettings& settings)
 {
+    MaterializeDawnRow();
     CachedBottomIds.fill(0);
     RetainedBRows.fill(0);
     for (auto* renderer : {Rend2D_A.get(), Rend2D_B.get()})
@@ -875,6 +923,13 @@ void SoftRenderer::DrawScanline(u32 line)
         EngineLineState pairedBState {};
         auto* preparedB = static_cast<SoftRenderer2D*>(Rend2D_B.get());
         auto* spriteIdentity = BSpriteIdentity ? &(*BSpriteIdentity)[line] : nullptr;
+        // Another line, an invalid stamp, OBJ windows or mosaic can read
+        // scratch pixels even on a composition hit. Restore before those uses.
+        if (BRowStamps && BRowStamps->Borrowed < 192 &&
+            (BRowStamps->Borrowed != line || !preparedStamp ||
+             preparedStamp != BRowStamps->Cached[line] ||
+             (GPU.GPU2D_B.DispCnt & 0x8000u) || GPU.GPU2D_B.OBJMosaicSize[0]))
+            MaterializeDawnRow();
         bool pairedBReuse = false;
         if (pairedBEligible)
         {
@@ -896,6 +951,7 @@ void SoftRenderer::DrawScanline(u32 line)
                    memcmp(spriteIdentity->Window, preparedB->OBJWindow,
                           sizeof(spriteIdentity->Window)) == 0))));
         }
+        if (!pairedBReuse) MaterializeDawnRow();
         // Snapshot raw inputs before DrawScanline/AdvanceLineCacheState can
         // apply X mosaic. A snapshot is valid only after its output commits.
         if (spriteIdentity && !pairedBReuse)
@@ -1165,6 +1221,12 @@ void SoftRenderer::DrawScanline(u32 line)
 
 void SoftRenderer::DrawSprites(u32 line)
 {
+    // A disabled engine keeps the last prepared buffers. A new enabled
+    // preparation overwrites them completely, including empty rows.
+    if (BRowStamps && BRowStamps->Borrowed < 192) {
+        if (!GPU.GPU2D_B.Enabled) MaterializeDawnRow();
+        else BRowStamps->Borrowed = 192;
+    }
     if (BRowStamps) BRowStamps->Prepared = 0;
     if (EngineBOnly)
     {
@@ -1285,7 +1347,8 @@ void SoftRenderer::DrawSprites(u32 line)
         if (!SpriteDrawSkipped[1])
         {
             const auto started = profileStarted(StageProfileEnabled);
-            Rend2D_B->DrawSprites(line);
+            if (!BRowStamps || !BorrowDawnRow(line))
+                Rend2D_B->DrawSprites(line);
             if (StageProfileEnabled)
                 StageProfile.SpritesBNs += profileElapsedNs(started);
         }
