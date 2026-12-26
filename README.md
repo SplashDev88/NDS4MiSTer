@@ -16,7 +16,7 @@ Compatibility, speed and sound vary by game. Full speed is not guaranteed, and g
 * Reduced CPU time spent sending 3D commands to the FPGA.
 * Fixed an issue that could cause quick button taps to be missed.
 
-In **New Super Mario Bros.**, some enemy outlines may look slightly different. If you use an older save state, re-enter the stage from an in-game save to get the new optimizations.
+If you use an older **New Super Mario Bros.** save state, load an in-game save and re-enter the stage to get the new optimizations.
 
 See the [release notes](docs/RELEASE_NOTES_V115.md) for details.
 
