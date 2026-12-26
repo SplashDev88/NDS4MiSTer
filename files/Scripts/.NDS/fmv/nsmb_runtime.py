@@ -51,6 +51,24 @@ PLAYER_READS = bytes.fromhex(
 )
 # Retail profile SHA-256 -> overlay RAM, offset, original function digest,
 # regional BL words, and digest of the final relocated reader.
+# In order: Piranha Plant, Lakitu, cloud, Spiny, shell and egg.
+# The same assets occur at different file positions in each retail layout.
+STAGE_MODEL_OFFSETS = {
+    'A2DE': (10054784, 8854528, 8864732, 10037672, 10042120, 9581008),
+    'A2DP': (10283624, 9038416, 9048620, 10266512, 10270960, 9814484),
+    'A2DJ': (10000648, 8800392, 8810596, 9983536, 9987984, 9526872),
+    'A2DK': (10038888, 8793680, 8803884, 10021776, 10026224, 9569748),
+}
+# Stored length, SHA-256, display list descriptors and optional face flag.
+STAGE_MODELS = (
+    (6517, '9501e002abf03aa4cba9a9d6cd21e5c58c296ad841ca57d8acc9d96c7d61d50b', (968,), None),
+    (8004, '72f0ab7cfe95052a5710d1a1dbe64db6139da758a5a7bb96e5a3f3b14e3eb193', (796, 812), 656),
+    (5456, '26735294c1818235944d3a41080b6260cde5800c4b4ad2524116f53bc5bb2456', (408,), 336),
+    (4446, 'a3c906fdeb266d7e7b59840e7b20bd70cdae5cea7076ef0bb1410acf25cee478', (604,), 532),
+    (3104, '4b1d987e41b5c5b7cc9ddefe7dee91ea2e11ab04431ed0fd0c089f85df15b357', (408,), 336),
+    (2157, '5e2b0662ad410dc29b1a8be810552443f229090e17da1866dec9314b3671bfb2', (404,), 332),
+)
+
 PLAYER_LAYOUTS = {
     '9f67fef1b4c73e966767f6153431ada3751dc1b0da2c70f386c14a5e3017f354': (  # A2DE
         0x0212b160, 0x182c,
@@ -1848,7 +1866,11 @@ def _assemble(source, mode, progress=lambda n: None, work=None, snapshot=None, c
         geometry_start = 0x2140000
         geometry_end = new_size
         require(new_size <= geometry_start, 'NSMB geometry overlap')
-        new_size = geometry_start + 53248
+        # The cartridge and ARM9 digests have already selected a verified
+        # layout. Each model is also checked before its lists are moved.
+        stage_offsets = STAGE_MODEL_OFFSETS[profile['game_code']]
+        table_limit = 90112
+        new_size = geometry_start + table_limit
 
         def reference(commands):
             # Preserve every parameter word, including matrix restores,
@@ -2173,13 +2195,15 @@ def _assemble(source, mode, progress=lambda n: None, work=None, snapshot=None, c
         if references:
             require(digest(raw)=='2436056e4bb592efed2d10998285f79249d2d5ad7beee3a7a9bc3c534cb73c93',
                     'NSMB body layout differs')
-            def pack_references(packed,raw,descriptors):
+            def replace_lists(raw, descriptors):
                 for desc in descriptors:
                     offset,span = struct.unpack_from('<II',raw,desc+8)
                     offset += desc
                     ref = reference(raw[offset:offset+span])
                     raw[offset:offset+span] = ref.ljust(span,b'\0')
                     struct.pack_into('<I',raw,desc+12,len(ref))
+            def pack_references(packed, raw, descriptors):
+                replace_lists(raw, descriptors)
                 # Only zero runs need compression once the lists are external.
                 out=bytearray(packed[:4])
                 at=0
@@ -2204,22 +2228,27 @@ def _assemble(source, mode, progress=lambda n: None, work=None, snapshot=None, c
             cap=source.read(cap_start,11800)
             require(digest(cap)=='5970e639b209af1ab8e8a8f826116cf494fec67ca0901fecf2f793c48dfafd6f',
                     'NSMB cap resource differs')
-            decoded=bytearray()
-            cursor=4
-            while len(decoded)<20948:
-                flags=cap[cursor]
-                cursor+=1
-                for bit in range(7,-1,-1):
-                    if len(decoded)>=20948: break
-                    if flags & (1<<bit):
-                        pair=(cap[cursor]<<8)|cap[cursor+1]
-                        cursor+=2
-                        for _ in range((pair>>12)+3):
-                            decoded.append(decoded[-1-(pair&4095)])
-                    else:
-                        decoded.append(cap[cursor])
-                        cursor+=1
-            require(len(decoded)==20948,'NSMB cap length')
+            def decode_model(packed, size):
+                require(packed[0] == 0x10 and int.from_bytes(packed[1:4], 'little') == size,
+                        'NSMB model header differs')
+                decoded=bytearray()
+                cursor=4
+                while len(decoded)<size:
+                    flags=packed[cursor]
+                    cursor+=1
+                    for bit in range(7,-1,-1):
+                        if len(decoded)>=size: break
+                        if flags & (1<<bit):
+                            pair=(packed[cursor]<<8)|packed[cursor+1]
+                            cursor+=2
+                            for _ in range((pair>>12)+3):
+                                decoded.append(decoded[-1-(pair&4095)])
+                        else:
+                            decoded.append(packed[cursor])
+                            cursor+=1
+                require(len(decoded) == size, 'NSMB model length differs')
+                return decoded
+            decoded = decode_model(cap, 20948)
             compressed=pack_references(cap,decoded,(576,592,9136,9152))
             require(len(compressed)<=len(cap),'NSMB cap compression')
             image.add(cap_start,bytes(compressed.ljust(len(cap),b'\0')))
@@ -2271,9 +2300,31 @@ def _assemble(source, mode, progress=lambda n: None, work=None, snapshot=None, c
     if references:
         checksum=zlib.crc32(geometry)&0xffffffff
         require((shapes,len(geometry),checksum)==(9,47380,774906067), "NSMB model table differs")
+        # Move complete lists, preserving texture data, scale and restore commands.
+        for start, (length, expected, descriptors, face) in zip(stage_offsets, STAGE_MODELS):
+            resource = source.read(start, length)
+            require(digest(resource) == expected, 'NSMB stage model differs')
+            if resource.startswith(b'LZ77'):
+                model = decode_model(resource[4:], int.from_bytes(resource[5:8], 'little'))
+                if face is not None:
+                    require(struct.unpack_from('<I', model, face)[0] == 0x1f00c1, 'NSMB material layout')
+                    model[face] = 0x81
+                packed = b'LZ77' + pack_references(resource[4:], model, descriptors)
+            else:
+                packed = bytearray(resource)
+                if face is not None:
+                    require(struct.unpack_from('<I', packed, face)[0] == 0x1f00c1, 'NSMB material layout')
+                    packed[face] = 0x81
+                replace_lists(packed, descriptors)
+            require(len(packed) <= length, 'NSMB stage model compression')
+            image.add(start, bytes(packed).ljust(length, b'\0'))
+        checksum = zlib.crc32(geometry) & 0xffffffff
+        require((shapes, len(geometry), checksum) == (16, 79184, 2498254914),
+                'NSMB stage table differs')
+
         table=struct.pack('<IIII',0x314c4755,shapes,len(geometry),checksum)+geometry
-        require(len(table)<=53248, 'NSMB table size')
-        image.add(geometry_end, bytes(geometry_start-geometry_end)+table.ljust(53248,b'\0'))
+        require(len(table)<=table_limit, 'NSMB table size')
+        image.add(geometry_end, bytes(geometry_start-geometry_end)+table.ljust(table_limit,b'\0'))
     progress(source.size)
     image.finish()
     if work is not None:

@@ -1,14 +1,17 @@
-# NDS4MiSTer v1.1.4
+# NDS4MiSTer v1.1.5
 
 ## Performance improvements
 
-Modest speed improvements in Mario Kart DS: 21.89 → 34.35 FPS
+* **New Super Mario Bros.** — Smoother world maps, opening sequence and castle transitions. Less slowdown around Lakitu and Spinies.
+* **Castlevania: Dawn of Sorrow** — Smoother gameplay, especially during Frankenstein’s lightning attacks.
+* **Mario Kart DS** — Reduced rendering overhead during races.
+* Reduced CPU time spent sending 3D commands to the FPGA.
 
-## Display options
+If you use an older **New Super Mario Bros.** save state, load an in-game save and re-enter the stage to get the new optimizations.
 
-* Added Large Main and Large Touch layouts, with Integer Scale and Full Screen options.
-* Cycle Video Layout now includes reversed screen order in Side-by-side and Top/Bottom.
-* Fixed screen cycling and the FPS counter on analog output.
+## Controls
+
+* Fixed an issue that could cause quick button taps to be missed.
 
 ## Install
 
