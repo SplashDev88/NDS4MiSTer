@@ -4,6 +4,16 @@ This FPGA port is based on [GuardianSoul’s Nintendo DS core for Analogue Pocke
 
 [Install the prerelease](https://github.com/SplashDev88/NDS4MiSTer/releases/tag/v2.0.0) · [Core documentation](NDS_MiSTer/README.md) · [Verification](NDS_MiSTer/verification/README.md) · [License](NDS_MiSTer/LICENSE)
 
-For a complete build tree, extract [NDS_MiSTer_source.zip](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/NDS_MiSTer_source.zip) and work inside `NDS_MiSTer/`. The Git tag includes the sources and omits two compiled inputs. To build from a checkout, copy `vendor/GuardianSoul/sw/boot/bootrom.bin` and `vendor/GuardianSoul/sw/savestate/ss.bin` from the release source ZIP into the matching directories under `NDS_MiSTer/`.
+## Build from GitHub’s source archive
 
-Verify the archive against [SHA256SUMS](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/SHA256SUMS). Its SHA-256 is `81dbdbceffebf1a2015e5a1b0e5f0d8506bbd296bd42eaecffd31857a24c4cc0`.
+Download [Source code (zip)](https://github.com/SplashDev88/NDS4MiSTer/archive/refs/tags/v2.0.0.zip) and the [MiSTer SD card installer](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/NDS4MiSTer_2.0.0.zip). Extract the source archive and keep the installer zipped. From the extracted source directory, run the following with the actual path to your installer.
+
+~~~sh
+cd NDS_MiSTer
+python3 scripts/prepare_source.py /path/to/NDS4MiSTer_2.0.0.zip
+make test
+~~~
+
+The setup script works offline. It reconstructs the upstream boot image from `bootrom.hex` and uses `games/NDS/boot3.rom` for GuardianSoul’s save-state program. It checks both SHA-256 hashes before writing. The installer SHA-256 is `45e9260d668cfbdbc67f7fcddd891b2e4232ae6b75584fe01455e1792f145f4e`.
+
+The code for the two programs is in [boot](NDS_MiSTer/vendor/GuardianSoul/sw/boot/) and [savestate](NDS_MiSTer/vendor/GuardianSoul/sw/savestate/). See [build instructions](NDS_MiSTer/README.md#building-and-testing) and [third-party notices](FPGA-NOTICES.txt).

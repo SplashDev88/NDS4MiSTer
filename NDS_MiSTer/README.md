@@ -192,6 +192,8 @@ The optional menu is experimental. Compatibility depends on the supplied images.
 
 ## Building and testing
 
+For a GitHub source archive or fresh Git checkout, follow [the setup instructions](../README.md#build-from-githubs-source-archive) before building. This restores the two compiled inputs from the installer and the boot ROM included here.
+
 The source tree contains the RTL, MiSTer framework and boot source. No upstream checkout or network is needed for the normal build. Run these commands from this directory with Python 3, Make and the indicated tool in PATH.
 
 | Command | What it runs |
@@ -271,4 +273,4 @@ This port omits the Pocket shell and cheats. Wireless networking, real voice cap
 - [FreeBIOS](vendor/FreeBIOS/drastic_bios_readme.txt) is Gilead Kutnick's BSD-licensed BIOS replacement, from the local melonDS tree. `ntr.h` contains the NTR portions of its `src/FreeBIOS_Data.h`. The replacement code runs on the DS CPUs implemented in FPGA logic. `scripts/free_boot.py` pads those images and generates a 128 KiB settings flash.
 - The port is GPL-3.0-or-later, with individual files retaining their own notices. This is an independent development port.
 - Build with the modified RTL supplied in the source ZIP. The historical bootstrap script `scripts/import_rtl.py` imports the upstream base into an empty staging tree. It omits later changes to sleep, clock and cartridge behavior. Never use that import to replace the release RTL. One combinational pointer decoder uses `always_comb` so four-state simulators run it at time zero. `scripts/boot.py` removes the direct-boot call to the absent Pocket cheat loader and generates both boot ROM formats. The import also reapplies the dual-chip SDRAM, microphone, state-window, anti-aliasing and resolution changes. Original boot assembly is in `vendor/GuardianSoul/sw/boot/`.
-- The state-handler sources and binary are in `vendor/GuardianSoul/sw/savestate/`. To rebuild the binary use its build.sh with Clang, ld.lld and llvm-objcopy. The FPGA does not run the Pocket management CPU.
+- After setup, the state-handler sources and binary are in `vendor/GuardianSoul/sw/savestate/`. To rebuild the binary use its build.sh with Clang, ld.lld and llvm-objcopy. The FPGA does not run the Pocket management CPU.
