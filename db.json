@@ -1,0 +1,95 @@
+{
+  "db_id": "nds4mister_fpga",
+  "default_options": {
+    "filter": "all"
+  },
+  "files": {
+    "NDS-docs/FPGA-NOTICES.txt": {
+      "hash": "9321f0a3d388e683dacc8932b01f96ca",
+      "overwrite": true,
+      "size": 77401,
+      "tags": [
+        "nds4mister_fpga"
+      ],
+      "url": "https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/FPGA-NOTICES.txt"
+    },
+    "NDS-docs/boot1.vhd.example": {
+      "hash": "316da38c4ea6410b992cf1e968f2f3e2",
+      "overwrite": true,
+      "size": 1024,
+      "tags": [
+        "nds4mister_fpga"
+      ],
+      "url": "https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/boot1.vhd.example"
+    },
+    "_Console/NDS.rbf": {
+      "hash": "6a72e0160a3f980783154ee90da83810",
+      "overwrite": true,
+      "size": 4394728,
+      "tags": [
+        "nds4mister_fpga"
+      ],
+      "url": "https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/NDS.rbf"
+    },
+    "games/NDS/boot0.rom": {
+      "hash": "d850d6c17858c2fde45f7b31f85170c3",
+      "overwrite": false,
+      "size": 4096,
+      "tags": [
+        "nds4mister_fpga"
+      ],
+      "url": "https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/boot0.rom"
+    },
+    "games/NDS/boot1.rom": {
+      "hash": "b519857d1f19d0b84d7bd3ebe4db406b",
+      "overwrite": false,
+      "size": 16384,
+      "tags": [
+        "nds4mister_fpga"
+      ],
+      "url": "https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/boot1.rom"
+    },
+    "games/NDS/boot2.rom": {
+      "hash": "d9131102c8d38d8fe924387930a2ebe9",
+      "overwrite": false,
+      "size": 131072,
+      "tags": [
+        "nds4mister_fpga"
+      ],
+      "url": "https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/boot2.rom"
+    },
+    "games/NDS/boot3.rom": {
+      "hash": "7d2b6cf64b84a5028160373b21dc2f14",
+      "overwrite": false,
+      "size": 16384,
+      "tags": [
+        "nds4mister_fpga"
+      ],
+      "url": "https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/boot3.rom"
+    }
+  },
+  "folders": {
+    "NDS-docs": {
+      "tags": [
+        "nds4mister_fpga"
+      ]
+    },
+    "_Console": {
+      "tags": [
+        "nds4mister_fpga"
+      ]
+    },
+    "games": {
+      "tags": [
+        "nds4mister_fpga"
+      ]
+    },
+    "games/NDS": {
+      "tags": [
+        "nds4mister_fpga"
+      ]
+    }
+  },
+  "timestamp": 1798438870,
+  "v": 1
+}
