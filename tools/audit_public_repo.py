@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import subprocess
 import sys
@@ -227,6 +228,39 @@ def audit_tracked() -> list[str]:
     return audit_paths(split_nul(git("ls-tree", "-r", "--name-only", "-z", "HEAD")), "tracked")
 
 
+# Only these reviewed build outputs belong on the isolated FPGA feed.
+# New builds need a new set of digests. Retain the old ones for history.
+FPGA_200 = {
+    'files/FPGA-NOTICES.txt': 'd76f1d7355263ad39a69807fd8fa3c7eb717e5ebd52498e59bd2d356dea6ab02',
+    'files/NDS.rbf': '4e3811cc7b1b9250af32af15da6b77ad7e85b348c118016ea0478f66345021d8',
+    'files/boot0.rom': '7edf265704759aa42c7bb0ac44e69fd028a1621560bcfe3105eda854d03dc1e8',
+    'files/boot1.rom': '78f9fd022b9ea0fa2f11d94d3772712dbc98b6ad48f3a25b269a729ed3cd6a1b',
+    'files/boot1.vhd.example': '8568c13c09df09d6a292b529cf9eb3fd8d018f9a6058ebab37d08e210fdc122a',
+    'files/boot2.rom': 'da6a5793f3dba805ba6b30f822cbc63b7ea4159b1718170386c5f2650f0a8ba7',
+    'files/boot3.rom': '31e774104c8345628fa3e34fd7de88248553333c552ec16ec00bb48e9f7e0602',
+}
+
+
+def fpga_feed_problems(commit: str) -> list[str]:
+    entries = split_nul(git("ls-tree", "-r", "-z", commit))
+    files = {}
+    for entry in entries:
+        details, path = entry.split("\t", 1)
+        if not details.startswith("100644 blob "):
+            return [f"unexpected FPGA feed entry: {path}"]
+        if path != "db.json" and path not in FPGA_200:
+            return [f"unexpected FPGA feed path: {path}"]
+        files[path] = git("cat-file", "blob", details.split()[2])
+    if "db.json" not in files:
+        return ["missing FPGA database"]
+    db = files.pop("db.json")
+    problems = path_problems("db.json", len(db)) + content_problems("db.json", db)
+    # The initial metadata-only database has no files directory.
+    if files and {p: hashlib.sha256(b).hexdigest() for p, b in files.items()} != FPGA_200:
+        problems.append("unexpected FPGA distribution contents or digest")
+    return problems
+
+
 def audit_history() -> list[str]:
     failures: list[str] = []
     commits = git("rev-list", "--all").decode().split()
@@ -237,8 +271,14 @@ def audit_history() -> list[str]:
     distribution_refs = [ref for ref in ("refs/heads/downloader", "refs/remotes/origin/downloader")
                          if git("rev-parse", "--verify", ref, check=False)]
     distribution_commits = set(git("rev-list", *distribution_refs, "--not", "HEAD").decode().split()) if distribution_refs else set()
+    fpga_refs = [ref for ref in ("refs/heads/downloader-fpga", "refs/remotes/origin/downloader-fpga")
+                 if git("rev-parse", "--verify", ref, check=False)]
+    fpga_commits = set(git("rev-list", *fpga_refs, "--not", "HEAD", *distribution_refs).decode().split()) if fpga_refs else set()
 
     for commit in commits:
+        if commit in fpga_commits:
+            failures.extend(f"{commit[:12]}: {problem}" for problem in fpga_feed_problems(commit))
+            continue
         if commit in distribution_commits:
             for path in split_nul(git("ls-tree", "-r", "--name-only", "-z", commit)):
                 for problem in distribution_path_problems(path):
@@ -312,6 +352,9 @@ def self_test() -> list[str]:
     if path_problems("src/safe_source.cpp", 20):
         failures.append("self-test rejected a safe source path")
     require_problem("commercial ROM", path_problems("games/example.nds", 1024))
+    require_problem("FPGA binary in source", path_problems("files/NDS.rbf", 1024))
+    require_problem("FPGA image in source", path_problems("files/boot0.rom", 4096))
+    require_problem("FPGA image on hybrid feed", distribution_path_problems("files/boot0.rom"))
     require_problem("save file", path_problems("example.sav", 1024))
     require_problem("release archive", path_problems("release.zip", 1024))
     require_problem("distribution binary in source", path_problems("files/Scripts/.NDS/NDS_Standalone.rbf", 1024))
