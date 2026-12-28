@@ -414,7 +414,7 @@ module tb_core #(parameter bit DIRTY = 0);
  `ifdef MISTER_TEST
                     if (fir_pairs < 700) $fatal(1,"FIR outputs %d",fir_pairs);
                     $display("PASS audio output %d stereo pairs, 512 clocks/pair, no FIFO faults",fir_pairs);
-                    if (displayed != 256*392) $fatal(1, "MiSTer active pixel count %d", displayed);
+                    if (displayed != 256*(gap48 ? 432 : 392)) $fatal(1, "MiSTer active pixel count %d", displayed);
                     $display("PASS MiSTer video, %0d RGB output pixels, swap=%b", displayed, board.disp_swap);
  `endif
                     if (clk_count-frame != FRAME_CYCLES || lines != 263 ||

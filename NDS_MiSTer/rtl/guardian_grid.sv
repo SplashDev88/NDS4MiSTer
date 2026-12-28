@@ -40,7 +40,7 @@ module guardian_grid (
     // Large Main and Large Touch have a 2x panel, a gap and a 1x panel.
     // All supported gaps, the 12-row strip and the vertical offset of the
     // smaller panel are even. They preserve the phase of each mask.
-    wire large_canvas=(sw==768 || sw==776 || sw==784 || sw==792) &&
+    wire large_canvas=(sw==768 || sw==776 || sw==784 || sw==792 || sw==816) &&
                       (sh==384 || sh==396);
     reg large_frame=0;
     reg [8:0] cell_x=0;

@@ -1,6 +1,6 @@
-NDS4MiSTer v2.0.0 (FPGA)
+NDS4MiSTer v2.0.1 (FPGA)
 Corresponding source and license files
-https://github.com/SplashDev88/NDS4MiSTer/archive/refs/tags/v2.0.0.zip
+NDS4MiSTer v2.0.1 source tree, NDS_MiSTer/ and FPGA-NOTICES.txt
 
                     GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007

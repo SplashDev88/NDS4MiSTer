@@ -5,8 +5,8 @@ module tb_display;
     reg clk_sys = 0, reset_ds = 1, line_start = 0, frame_ready = 1;
     always #5 clk_sys = !clk_sys;
     reg [8:0] vcount = 0;
-    reg [2:0] layout_sel = 0;
-    reg [1:0] rotation = 0, gap_sel = 0, fps_sel = 0;
+    reg [2:0] layout_sel = 0, gap_sel = 0;
+    reg [1:0] rotation = 0, fps_sel = 0;
     reg swap = 0, peek = 0, full_screen = 0, pen = 0, cursor = 0;
     reg [7:0] pen_x = 73, pen_y = 140;
     reg [11:0] hdmi_w = 1920, hdmi_h = 1080;
@@ -124,15 +124,16 @@ module tb_display;
             mode = layout>5 ? 0 : layout;
             rot = turn==3 ? 0 : turn;
             case (space)
-                0: gap=8;
                 1: gap=0;
                 2: gap=16;
                 3: gap=24;
+                4: gap=48;
+                default: gap=8;
             endcase
             bar = fps!=0 ? 12 : 0;
             single = mode==3 || mode==4;
             large_panel = (mode==1 || mode==2) && rot==0;
-            first_touch = mode==0 || mode==5 ? swap : mode==2 || mode==4;
+            first_touch = single ? mode==4 : (mode==2 ? !swap : swap);
             cw = mode==0 || single ? 256 : (large_panel ? 768 : 512)+gap;
             ch = mode==0 ? 384+gap : large_panel ? 384 : 192;
             width = rot ? ch+bar : cw;
@@ -341,11 +342,15 @@ module tb_display;
         cursor=1; pen=0;
         configure(2,0,3,0,1); raster();
         pen=1;
+        configure(1,0,4,1,2); raster();
+        configure(2,0,4,1,0); raster();
         configure(5,1,3,1,2); raster();
         configure(0,2,0,0,3); raster();
+        // The 444-row stack ends just before the framebuffer swap at 445.
+        configure(0,0,4,0,2); raster();
         for (integer m=0; m<6; m=m+1)
             for (integer r=0; r<3; r=r+1)
-                for (integer g=0; g<4; g=g+1)
+                for (integer g=0; g<5; g=g+1)
                     for (integer s=0; s<2; s=s+1) begin
                         hdmi_w = s ? 1280 : 1920;
                         hdmi_h = s ? 720 : 1080;
@@ -355,6 +360,7 @@ module tb_display;
                     end
         hdmi_w=160; hdmi_h=100;
         configure(7,3,0,0,3); boundaries();
+        configure(0,0,7,0,1); boundaries(); // Unused gap codes fall back to eight pixels.
         $display("PASS display: %0d configurations, %0d pixels, %0d DS samples, both rasters and all FPS orientations",configurations,samples,visible);
         $finish;
     end

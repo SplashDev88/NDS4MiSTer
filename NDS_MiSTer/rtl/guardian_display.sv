@@ -6,7 +6,8 @@ module guardian_display (
     input wire clk_sys, reset_ds, line_start, frame_ready,
     input wire [8:0] vcount,
     input wire [2:0] layout_sel, // stack, large main, large touch, main, touch, side
-    input wire [1:0] rotation, gap_sel, fps_sel,
+    input wire [1:0] rotation, fps_sel,
+    input wire [2:0] gap_sel,
     input wire swap, peek, full_screen, pen, cursor,
     input wire [7:0] pen_x, pen_y,
     input wire [11:0] hdmi_w, hdmi_h,
@@ -27,7 +28,7 @@ module guardian_display (
 );
     reg [2:0] mode=0;
     reg [1:0] rot=0;
-    reg [4:0] gap=8;
+    reg [5:0] gap=8;
     reg reverse_order=0, fill_frame=0;
     wire single_panel = mode==3 || mode==4;
     wire enlarged = mode==1 || mode==2;
@@ -72,7 +73,13 @@ module guardian_display (
         if (configure) begin
             mode <= layout_sel>5 ? 0 : layout_sel;
             rot <= rotation==3 ? 0 : rotation;
-            gap <= gap_sel==0 ? 8 : gap_sel==1 ? 0 : {gap_sel,3'b000};
+            case (gap_sel)
+                1: gap <= 0;
+                2: gap <= 16;
+                3: gap <= 24;
+                4: gap <= 48;
+                default: gap <= 8;
+            endcase
             reverse_order <= swap;
             fill_frame <= full_screen;
             fps_mode <= fps_sel;
@@ -92,9 +99,11 @@ module guardian_display (
             end
         end
     end
-    // Single-screen Peek follows the physical screen across rotation.
+    // The doubled area stays on the left. Large Touch defaults to Touch
+    // there and Large Main defaults to Main. Swap exchanges their content
+    // before rotation, including line prefetch and stylus coordinates.
     wire first_touch = single_panel ? ((mode==4)^peek) :
-        (enlarged ? mode==2 : reverse_order) ^ (turned && (mode==0 ? rot==2 : rot==1));
+        (mode==2) ^ reverse_order ^ (turned && (mode==0 ? rot==2 : rot==1));
     wire [9:0] lx = x-left_pad;
     wire [9:0] ly = y-top_pad;
     wire second = vertical ? ly>=split_y : lx>=split_x;

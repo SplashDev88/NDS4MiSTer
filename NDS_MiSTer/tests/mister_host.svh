@@ -12,11 +12,14 @@
     wire [7:0] VGA_R,VGA_G,VGA_B;
     reg audio_clock = 0;
     always #20.345 audio_clock = !audio_clock;
+    reg osd_visible=0;
+    bit gap48;
+    initial gap48 = $test$plusargs("gap48");
     emu board (
         .CLK_50M(clk_sys), .RESET(rst_sys), .HPS_BUS,
         .CLK_AUDIO(audio_clock), .AUDIO_96K(1'b0), .HDMI_WIDTH(12'd1920), .HDMI_HEIGHT(12'd1080),
         .UART_RXD(1'b0), .UART_CTS(1'b0), .UART_DSR(1'b0),
-        .USER_IN(7'h7f), .OSD_STATUS(1'b0), .SD_MISO(1'b0), .SD_CD(1'b0),
+        .USER_IN(7'h7f), .OSD_STATUS(osd_visible), .SD_MISO(1'b0), .SD_CD(1'b0),
         .SDRAM_DQ, .SDRAM_A, .SDRAM_BA, .SDRAM_DQML, .SDRAM_DQMH, .SDRAM_nCS, .SDRAM_nWE,
         .SDRAM_nRAS, .SDRAM_nCAS, .SDRAM_CKE, .SDRAM_CLK,
         .DDRAM_CLK, .DDRAM_BUSY, .DDRAM_DOUT_READY, .DDRAM_DOUT, .DDRAM_DIN,
@@ -63,8 +66,74 @@
         uio=0;
         repeat (6) @(negedge clk_sys);
     endtask
-    // Check the fields as Main reads them over UIO_GET_STRING. The first
-    // stays NDS for file lookup. Only the final V field names the release.
+    task automatic write_options(input [127:0] settings);
+        uio=1; send_word('h1e);
+        for (int n=0; n<8; n++) send_word(settings[n*16 +: 16]);
+        finish_cmd();
+    endtask
+    // Observe Main's actual status readback, then echo it as Main does.
+    task automatic startup_menu;
+        reg [127:0] original, migrated, expected;
+        integer elapsed;
+        original = 0;
+        original[16:15]=3;
+        original[14]=1;
+        original[17]=1;
+        original[35:29]=7'b1000011;
+        original[90]=1;
+        original[0]=1;
+        write_options(original);
+        uio=1; send_word('h29); finish_cmd();
+        if (board.BUTTONS!=0) $fatal(1,"Menu press before reset release");
+        original[0]=0;
+        write_options(original);
+        if (board.BUTTONS!=0 || board.video.gap_sel!=3) $fatal(1,"Wrong startup gap or early menu");
+        uio=1; send_word('h29); finish_cmd();
+        if (board.BUTTONS!==1) $fatal(1,"Missing startup OSD button");
+        uio=1; send_word('h01); send_word(1); finish_cmd();
+        uio=1; send_word('h29);
+        if (HPS_BUS[7:0]!==8'ha1) $fatal(1,"Missing legacy gap conversion");
+        for (int n=0; n<8; n++) begin
+            send_word(0); migrated[n*16 +: 16]=HPS_BUS[15:0];
+        end
+        finish_cmd();
+        expected=original;
+        expected[16:15]=0; expected[42:40]=3;
+        if (migrated!==expected) $fatal(1,"Gap migration changed another field %h",migrated);
+        write_options(migrated);
+        if (board.video.gap_sel!=3) $fatal(1,"Lost migrated 24 pixel gap");
+        elapsed=0;
+        while (board.BUTTONS[0] && elapsed<8_400_000) begin
+            @(negedge clk_sys); elapsed++;
+        end
+        if (elapsed<8_380_000 || board.BUTTONS!=0) $fatal(1,"Startup pulse length %0d",elapsed);
+        uio=1; send_word('h01); send_word(0); finish_cmd();
+        osd_visible=1; repeat (5) @(negedge clk_sys);
+        for (int n=0; n<5; n++) begin
+            migrated[42:40]=n[2:0];
+            write_options(migrated);
+            if (board.video.gap_sel!=n[2:0] || !board.status[14] || !board.status[17])
+                $fatal(1,"Gap %0d changed screen order or scaling",n);
+        end
+        for (int n=0; n<6; n++) begin
+            migrated[10:8]=n[2:0];
+            write_options(migrated);
+            uio=1; send_word('h2e); send_word(0);
+            if (HPS_BUS[2] !== (n==1 || n==2))
+                $fatal(1,"Incorrect Screen Order label mask in layout %0d",n);
+            finish_cmd();
+        end
+        $display("PASS Main reads Screen Order labels for all layouts including both Large views");
+        osd_visible=0;
+        write_options(1); write_options(0);
+        uio=1; send_word('h29);
+        if (HPS_BUS[7:0]!==8'ha1 || board.BUTTONS!=0 || board.video.gap_sel!=0)
+            $fatal(1,"Startup rearmed or default choice failed");
+        finish_cmd();
+        $display("PASS bare startup OSD press/release, no reopen, legacy gap conversion and all five settings");
+    endtask
+
+    // The first field stays NDS for file lookup. Only the final V field names the release.
     task automatic check_version;
         string field;
         integer fields;
@@ -75,7 +144,7 @@
         for (int i=0; i<=board.hps_io.STRLEN; i++) begin
             send_word(0);
             if (i == board.hps_io.STRLEN) begin
-                if (HPS_BUS[7:0] !== 0 || !fields || field != "V,NDS4MiSTer 2.0.0")
+                if (HPS_BUS[7:0] !== 0 || !fields || field != "V,NDS4MiSTer 2.0.1")
                     $fatal(1,"Missing or invalid final version field: %s",field);
             end else if (HPS_BUS[7:0] == ";") begin
                 if (!fields && field != "NDS") $fatal(1,"Core ID changed: %s",field);
@@ -91,7 +160,7 @@
             end
         end
         finish_cmd();
-        $display("PASS Main reads NDS ID and NDS4MiSTer 2.0.0 version over UIO_GET_STRING");
+        $display("PASS Main reads NDS ID and NDS4MiSTer 2.0.1 version over UIO_GET_STRING");
     endtask
     reg [7:0] bootfile [0:131071];
     task automatic upload(input [15:0] idx, input integer bytes);
@@ -357,6 +426,7 @@
             $display("PASS generated boot kit selects firmware file picker, blocks reset stubs");
         end
         check_settings();
+        if ($test$plusargs("startup_menu")) startup_menu();
         check_controls();
         if (!board.state_program) $fatal(1,"State program not loaded");
         if (!board.reset_ds || board.complete) $fatal(1, "Missing ROM not blocked");
@@ -370,7 +440,22 @@
         end
         grid_choice(0,0);
         $display("PASS NDS OSD D4 mask via Main for all four strengths and Full Screen bypass");
+        // A quick MGL launch can begin a cartridge before the simulated
+        // press expires. Its pending loader does not consume menu keys.
+        if ($test$plusargs("shortcut")) begin
+            uio=1; send_word('h29); finish_cmd();
+            if (board.BUTTONS!==1) $fatal(1,"Missing startup button before shortcut");
+            uio=1; send_word('h01); send_word(1); finish_cmd();
+        end
+        if (gap48) write_options(128'd4 << 40);
         upload(1,4096);
+        if ($test$plusargs("shortcut")) begin
+            if (board.BUTTONS!==0) $fatal(1,"Shortcut did not cancel menu");
+            uio=1; send_word('h01); send_word(0); finish_cmd();
+            uio=1; send_word('h29); finish_cmd();
+            if (board.BUTTONS!==0) $fatal(1,"Reopened during shortcut");
+            $display("PASS automatic cartridge launch cancels the menu request and stays closed");
+        end
         if (board.rom_size != 4096 || !board.complete || !board.fw_half || board.file_fault)
             $fatal(1,"MiSTer file protocol failed %d %h", board.rom_size, board.loader.loaded);
         wait (!board.reset_ds);
@@ -389,14 +474,15 @@
         integer x, y;
         bit bottom;
         reg [23:0] expected;
-        bottom = displayed >= 256*200;
+        bottom = displayed >= 256*(gap48 ? 240 : 200);
         x = displayed % 256;
-        y = displayed / 256 - (bottom ? 200 : 0);
+        y = displayed / 256 - (bottom ? (gap48 ? 240 : 200) : 0);
         if (y>=192) expected = 24'd0;
         else if (bottom == board.disp_swap) expected = 24'h00fb00;
         else if (draw_quad && x >= 64 && x < 192 && y >= 48 && y < 144)
             expected = 24'h0000ff;
         else expected = 24'hfb0000;
+        if (board.BUTTONS!=0) $fatal(1,"Startup menu reopened during gameplay");
         if (board.cursor) $fatal(1,"Idle Auto cursor unexpectedly visible");
         if (board.frame_error) $fatal(1,"Missed frame deadline");
         if ({VGA_R,VGA_G,VGA_B} !== expected)

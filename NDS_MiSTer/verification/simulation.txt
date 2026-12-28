@@ -6,6 +6,10 @@ PASS compact 281 MiB, 512 MiB chip ID, FF on all 59136 omitted pages
 PASS DS cartridge (WITH_MAP=0): 120203 words, 1158 lines, 512 MiB bank boundaries, page wrap, chip IDs and smaller replacements
 PASS compact 281 MiB, 512 MiB chip ID, FF on all 59136 omitted pages
 PASS DS cartridge (WITH_MAP=1): 120203 words, 1158 lines, 512 MiB bank boundaries, page wrap, chip IDs and smaller replacements
+PASS OSD rot=1 file list, loading bar at three fills, 1080p and info popup
+PASS OSD rot=3 file list, loading bar at three fills, 1080p and info popup
+PASS OSD rot=0 file list, loading bar at three fills, 1080p and info popup
+PASS OSD 1144320 output pixels
 PASS FIR 48 kHz, 411 coherent stereo pairs, queue 39..40
 PASS FIR 96 kHz, 821 coherent stereo pairs, queue 39..40
 PASS audio diagnostics 2607639974000040, mute, re-prime, overflow, saturation, rails and FIR clips
@@ -16,8 +20,9 @@ PASS cartridge autosave idle deadline, immediate suppression and restart for all
 PASS one layout change per press, long hold, 0-4 frame dropouts, stable release and re-press
 PASS fractional relative motion, all speeds and rotations, reversal, drag, gain changes, clamping
 PASS DS pad, PS/2 keyboard, peek/mic/cycle, left stick, 8192 absolute stick cases, rotated mouse, arbitration and 30-frame cursor
+PASS startup OSD: host reset and polling, early/late echo, timeout, busy, manual menu, launch cancellation and no re-arm
 PASS Direct Video CRT toggles only Analog Screen, delayed echo and scaler return
-PASS eight layout stops, both initial screen orders, Main echo delays, manual overrides, reset and unrelated status bits
+PASS ten layout stops, both initial screen orders, Main echo delays, manual overrides, reset and unrelated status bits
 PASS footer: 760733 words, 24944 prefix columns hidden, tips, wrap, redraw and controls
 PASS 512 KiB automatic creation, full contents and cold reload
 PASS 1024 KiB automatic creation, full contents and cold reload
@@ -32,26 +37,74 @@ PASS wall-clock FPS, physical screen changes, 3D, 60/30/30, slow and stopped ras
 PASS native CRT strip simple, detailed, audio, off, stable digits and unchanged sync
 PASS native CRT cursor, two horizontal copies of 17 white or red pixels and 40 black outline pixels
 PASS video: four layouts, 786432 active pixels, swap, white hover, red press, black outline, RGB666, 2130 clocks/line, 1120380 clocks/frame
-PASS guardian_grid, 40086 checks including 1x..5x, masks, bypass, CE and edge alignment
-PASS TATE simple, detailed and audio strips above both panels, upright, CCW and CW, 930816 pixels
+PASS guardian_grid, 59738 checks including 1x..5x, masks, bypass, CE and edge alignment
+PASS TATE simple, detailed and audio strips, 8 and 48 pixel gaps, upright, CCW and CW, 1953792 pixels
 PASS nds_ss FIQ, F1/Alt-F1, three state policies, 53248-byte stalled export/import, guard words, checksum, reset and timeout
 PASS guardian_resolution, 540672 pixels, five modes with and without edge marking
+PASS first frame retained across DS relock and 16-clock fetch collision
 PASS dropped pairs, strip edges, one-sided gaps and true black intact, both orientations
-PASS framebuffer: 370944 pixels, 393216 DDR writes, 259188 cart words, slowest fetch 844 clocks
-PASS display fit: black 1080p loader raster, stable zoom, five size changes and resume
+PASS framebuffer: 370944 pixels, 393216 DDR writes, 259208 cart words, slowest fetch 844 clocks
+PASS display fit: black 1080p loader raster, stable zoom, 8 and 48 pixel gaps and resume
 PASS scaler blank, changing RGB, Linux framebuffer, load gating and vsync release
 PASS microphone ADC idle, blow, release, and pen X/Y
 PASS profile, RTC offset, leap day, offline restore, CRC, calibration, bad disk and torn sector fallback
-PASS display: 148 configurations, 1726875 pixels, 487865 DS samples, both rasters and all FPS orientations
+PASS display: 188 configurations, 3419262 pixels, 1089286 DS samples, both rasters and all FPS orientations
 PASS NDS OSD, 3 pages, 12 mapped buttons, main layout rows, reset separator, 128 firmware mask cases
-Ran 21 tests in 0.097s
+Ran 21 tests in 0.068s
 OK
 PASS cartridge Avalon pins: 800 lines read, 6432 halfwords, 10 controls, 4819 stalls
 PASS menu DDR writes coincident with cartridge reads on both SDRAM ranks
 PASS tail512: 66 lines in 4427 sys clocks, 2128 cart + 4096 VRAM words, 13287 mixed clocks, 4072 VRAM words during cart reads, 32922 total clocks, reset drain, readback fault and missing rank detected
 
-[start]
-PASS Main reads NDS ID and NDS4MiSTer 2.0.0 version over UIO_GET_STRING
+[startup]
+PASS Main reads NDS ID and NDS4MiSTer 2.0.1 version over UIO_GET_STRING
+PASS generated boot kit selects firmware file picker, blocks reset stubs
+PASS settings mount through stock hps_io slot 1, independent cartridge slot 0
+PASS Main reads Screen Order labels for all layouts including both Large views
+PASS bare startup OSD press/release, no reopen, legacy gap conversion and all five settings
+PASS FPS Off, Simple, Detailed with safe fallback for old Audio setting
+PASS disabled AA at reduced resolution, legacy cursor settings ignored
+PASS NDS OSD D4 mask via Main for all four strengths and Full Screen bypass
+PASS direct cartridge copy under reset,        4096 bytes
+PASS Main right-stick command, P1 isolation, touch, drag and release
+PASS MiSTer IOCTL transport, boot files and blank cartridge save at clock    10550584
+PASS audio output       11909 stereo pairs, 512 clocks/pair, no FIFO faults
+PASS MiSTer video, 110592 RGB output pixels, swap=1
+PASS DS boot, ARM9/7 frame reports 263/263, 1120380 clocks/frame, 49152/49152 pixels (12288 3D), 547 sound samples
+
+[auto-boot]
+PASS Main reads NDS ID and NDS4MiSTer 2.0.1 version over UIO_GET_STRING
+PASS FC4/FC2/FC3 before numbered files, enabled Boot DS firmware, empty DS idle
+PASS settings mount through stock hps_io slot 1, independent cartridge slot 0
+PASS FPS Off, Simple, Detailed with safe fallback for old Audio setting
+PASS disabled AA at reduced resolution, legacy cursor settings ignored
+PASS NDS OSD D4 mask via Main for all four strengths and Full Screen bypass
+PASS direct cartridge copy under reset,        4096 bytes
+PASS automatic cartridge launch cancels the menu request and stays closed
+PASS Main right-stick command, P1 isolation, touch, drag and release
+PASS first game read only FreeBIOS after menu autoload
+PASS direct cartridge copy under reset,        4096 bytes
+PASS explicit menu boot read separate banks and FS1 returned to both FreeBIOS images
+PASS MiSTer IOCTL transport, boot files and blank cartridge save at clock     4606693
+PASS audio output       11909 stereo pairs, 512 clocks/pair, no FIFO faults
+PASS MiSTer video, 100352 RGB output pixels, swap=1
+PASS DS boot, ARM9/7 frame reports 263/263, 1120380 clocks/frame, 49152/49152 pixels (12288 3D), 547 sound samples
+
+[serial]
+PASS Main reads NDS ID and NDS4MiSTer 2.0.1 version over UIO_GET_STRING
+PASS generated boot kit selects firmware file picker, blocks reset stubs
+PASS settings mount through stock hps_io slot 1, independent cartridge slot 0
+PASS FPS Off, Simple, Detailed with safe fallback for old Audio setting
+PASS disabled AA at reduced resolution, legacy cursor settings ignored
+PASS NDS OSD D4 mask via Main for all four strengths and Full Screen bypass
+PASS Main right-stick command, P1 isolation, touch, drag and release
+PASS MiSTer IOCTL transport, boot files and blank cartridge save at clock     2717606
+PASS audio output       11909 stereo pairs, 512 clocks/pair, no FIFO faults
+PASS MiSTer video, 100352 RGB output pixels, swap=1
+PASS DS boot, ARM9/7 frame reports 263/263, 1120380 clocks/frame, 49152/49152 pixels (12288 3D), 547 sound samples
+
+[manual-mode]
+PASS Main reads NDS ID and NDS4MiSTer 2.0.1 version over UIO_GET_STRING
 PASS FC4/FC2/FC3 before numbered files, enabled Boot DS firmware, empty DS idle
 PASS settings mount through stock hps_io slot 1, independent cartridge slot 0
 PASS FPS Off, Simple, Detailed with safe fallback for old Audio setting
@@ -62,39 +115,8 @@ PASS Main right-stick command, P1 isolation, touch, drag and release
 PASS first game read only FreeBIOS after menu autoload
 PASS direct cartridge copy under reset,        4096 bytes
 PASS explicit menu boot read separate banks and FS1 returned to both FreeBIOS images
-PASS MiSTer IOCTL transport, boot files and blank cartridge save at clock     4606416
+PASS MiSTer IOCTL transport, boot files and blank cartridge save at clock     4606654
 PASS audio output       11909 stereo pairs, 512 clocks/pair, no FIFO faults
-PASS MiSTer video, 100352 RGB output pixels, swap=1
-PASS DS boot, ARM9/7 frame reports 263/263, 1120380 clocks/frame, 49152/49152 pixels (12288 3D), 547 sound samples
-
-[direct]
-PASS Main reads NDS ID and NDS4MiSTer 2.0.0 version over UIO_GET_STRING
-PASS generated boot kit selects firmware file picker, blocks reset stubs
-PASS settings mount through stock hps_io slot 1, independent cartridge slot 0
-PASS FPS Off, Simple, Detailed with safe fallback for old Audio setting
-PASS disabled AA at reduced resolution, legacy cursor settings ignored
-PASS NDS OSD D4 mask via Main for all four strengths and Full Screen bypass
-PASS direct cartridge copy under reset,        4096 bytes
-PASS Main right-stick command, P1 isolation, touch, drag and release
-PASS MiSTer IOCTL transport, boot files and blank cartridge save at clock     2707876
-PASS audio output       11909 stereo pairs, 512 clocks/pair, no FIFO faults
-PASS MiSTer video, 100352 RGB output pixels, swap=1
-PASS DS boot, ARM9/7 frame reports 263/263, 1120380 clocks/frame, 49152/49152 pixels (12288 3D), 547 sound samples
-
-[pick]
-PASS Main reads NDS ID and NDS4MiSTer 2.0.0 version over UIO_GET_STRING
-PASS generated boot kit selects firmware file picker, blocks reset stubs
-PASS settings mount through stock hps_io slot 1, independent cartridge slot 0
-PASS FPS Off, Simple, Detailed with safe fallback for old Audio setting
-PASS disabled AA at reduced resolution, legacy cursor settings ignored
-PASS NDS OSD D4 mask via Main for all four strengths and Full Screen bypass
-PASS direct cartridge copy under reset,        4096 bytes
-PASS Main right-stick command, P1 isolation, touch, drag and release
-PASS all three menu picks and premature Boot action left running game intact
-PASS direct cartridge copy under reset,        4096 bytes
-PASS explicit menu boot read separate banks and FS1 returned to both FreeBIOS images
-PASS MiSTer IOCTL transport, boot files and blank cartridge save at clock     5315076
-PASS audio output       11910 stereo pairs, 512 clocks/pair, no FIFO faults
 PASS MiSTer video, 100352 RGB output pixels, swap=1
 PASS DS boot, ARM9/7 frame reports 263/263, 1120380 clocks/frame, 49152/49152 pixels (12288 3D), 547 sound samples
 
@@ -115,22 +137,3 @@ PASS 8 MiB NAND ARM9/DDR/display, seeded=0, writes=1024
 PASS 8 MiB NAND ARM9/DDR/display, seeded=1, writes=0
 PASS 16 MiB NAND ARM9/DDR/display, seeded=0, writes=1024
 PASS 16 MiB NAND ARM9/DDR/display, seeded=1, writes=0
-
-[serial]
-PASS Main reads NDS ID and NDS4MiSTer 2.0.0 version over UIO_GET_STRING
-PASS generated boot kit selects firmware file picker, blocks reset stubs
-PASS settings mount through stock hps_io slot 1, independent cartridge slot 0
-PASS FPS Off, Simple, Detailed with safe fallback for old Audio setting
-PASS disabled AA at reduced resolution, legacy cursor settings ignored
-PASS NDS OSD D4 mask via Main for all four strengths and Full Screen bypass
-PASS Main right-stick command, P1 isolation, touch, drag and release
-PASS MiSTer IOCTL transport, boot files and blank cartridge save at clock     2717606
-PASS audio output       11909 stereo pairs, 512 clocks/pair, no FIFO faults
-PASS MiSTer video, 100352 RGB output pixels, swap=1
-PASS DS boot, ARM9/7 frame reports 263/263, 1120380 clocks/frame, 49152/49152 pixels (12288 3D), 547 sound samples
-
-[sim-osd]
-PASS OSD rot=1 file list, loading bar at three fills, 1080p and info popup
-PASS OSD rot=3 file list, loading bar at three fills, 1080p and info popup
-PASS OSD rot=0 file list, loading bar at three fills, 1080p and info popup
-PASS OSD 1144320 output pixels

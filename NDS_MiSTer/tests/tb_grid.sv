@@ -135,9 +135,10 @@ module tb_grid;
         for (integer zoom=1; zoom<=2; zoom=zoom+1) begin
             raster_width=zoom==1 ? 1280 : 1920;
             raster_height=zoom==1 ? 720 : 1080;
-            for (integer gap=0; gap<=24; gap=gap+8) begin
-                source_width=768+gap;
-                source_height=gap==0 ? 384 : 396;
+            // Test the 816-wide canvas both with and without the FPS strip.
+            for (integer size=0; size<6; size=size+1) begin
+                source_width=size<4 ? 768+8*size : 816;
+                source_height=(size==0 || size==4) ? 384 : 396;
                 image_width=source_width*zoom;
                 image_height=source_height*zoom;
                 sync_frame(2);

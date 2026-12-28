@@ -1,4 +1,4 @@
-# NDS4MiSTer 2.0.0
+# NDS4MiSTer 2.0.1
 
 A DE10-Nano port of [GuardianSoul's Nintendo DS FPGA core v0.6.0](https://github.com/GuardianSoul/openfpga-NintendoDS/tree/c26752804b66c9aaed18e8001d91191139a29ad4) with generated direct-boot firmware, player controls and display options from [NDS4MiSTer v1.1.5](https://github.com/SplashDev88/NDS4MiSTer/tree/0405977f90a2ecf4e0ae918b7637c9eeef1cdd2a). See [verification](verification/README.md) for the board results, test coverage and known risks.
 
@@ -6,15 +6,13 @@ ARM9 and ARM7, memory arbitration, DMA, the cartridge, 2D, 3D, sound, RTC, touch
 
 ## Quick start
 
-1. Extract **NDS4MiSTer_2.0.0.zip** to the root of a fresh MiSTer SD card. This installs the core, the four generated boot images and a fresh `games/NDS/boot1.vhd` settings disk. Use a DE10-Nano with a primary MiSTer SDRAM module.
+1. Extract **NDS4MiSTer_2.0.1.zip** to the root of a fresh MiSTer SD card. This installs the core, the four generated boot images and a fresh `games/NDS/boot1.vhd` settings disk. Use a DE10-Nano with a primary MiSTer SDRAM module.
 2. Put your own `.nds` files in `games/NDS/`. If you use a network library, copy `boot0.rom` through `boot3.rom` and `boot1.vhd` to that library’s NDS folder. Keep an existing `boot1.vhd` if present.
-3. Choose **Console → NDS**, press **F12 → Load \*.NDS** and pick a game. Games require no original BIOS or firmware dumps.
+3. Choose **Console → NDS**. The core menu opens automatically. Select **Load \*.NDS** and pick a game. Games require no original BIOS or firmware dumps.
 
-**Already installed?** If the numbered boot files already match, extract only `_Console/NDS.rbf` for upgrades. Overwriting `boot1.vhd` resets the DS nickname, birthday, favorite color, language and clock adjustments. Game saves, snapshots, controls, display settings and optional firmware paths are stored separately.
+## Storage
 
-## Storage and upgrades
-
-The internal MiSTer core name and menu entry are **NDS**. The Quartus project is still named GuardianDS. Opening `_Console/NDS.rbf` directly selects the standard NDS folders. In the file picker choose **Load \*.NDS**. The core requests a matching raw save automatically. Each optional MGL shortcut loads the named cartridge automatically.
+The internal MiSTer core name and menu entry are **NDS**. MiSTer reads the date from the installer filename and shows **26.12.28** beside **NDS** when date codes are visible. The Quartus project is still named GuardianDS. Opening `_Console/NDS_20261228.rbf` directly opens the MiSTer menu once, with **Load \*.NDS** at the top. Press **F12** to reopen it after closing it. Resetting a game does not trigger the startup menu. The standard NDS folders still apply. The core requests a matching raw save automatically. Each optional MGL shortcut loads the named cartridge automatically.
 
 Stock Main selects the NDS library according to its normal storage search order. If you use a mounted share such as `/media/fat/cifs/games/NDS`, put the four generated `boot0.rom` through `boot3.rom` images and the writable `boot1.vhd` there too. Boards using the same folder share the clock and player profile. Use one writer at a time. With the share absent, local `games/NDS` works as a fallback. Keep matching `.sav` files in `saves/NDS` under Main's storage root. The save name uses the ROM filename without the extension. Back up existing files before migrating. Do not replace a conflicting save or ROM. Snapshots from the hybrid 1.x core have a different format.
 
@@ -22,14 +20,14 @@ If migrating a GuardianDS installation, use **NDS** in the menu and check the co
 
 **Use a 128 MiB primary MiSTer SDRAM module for full-size cartridges.** Games run directly with FreeBIOS and the included generated settings. A stock 512 MiB image needs no trimming, splitting, patching or conversion. This build supports DS mode on DSi-enhanced games.
 
-To upgrade a working installation with the generated firmware, exit the core, back up `_Console/NDS.rbf` and replace that file with the one in this kit. Keep your numbered boot files and preserve any existing `games/NDS/boot1.vhd`. If the settings disk is missing, copy `games/NDS/boot1.vhd` from the full ZIP into the active game folder once to enable persistent settings. The four boot ROM hashes are unchanged. Start a new session with your in-game save. Save states from another build are unverified. Wait for the file transfer to finish. Images up to 384 MiB use the direct DDR3 transfer on compatible versions of MiSTer Main. A larger original image uses the 16-bit transfer and can take several minutes.
+Save states from another build are unverified. Wait for the file transfer to finish. Images up to 384 MiB use the direct DDR3 transfer on compatible versions of MiSTer Main. A larger original image uses the 16-bit transfer and can take several minutes.
 
 Use **F12 → Right** to open System, define buttons and save settings. Normal MiSTer file browsing and recent lists work. Images larger than 256 MiB must end on a 4 KiB boundary. The screen stays blank during transfer.
 
 1. For **New Super Mario Bros. (USA)**, choose **Mario Game**, pick a file, let the introduction play, move right on the map and press A at World 1-1. Press A or B to jump, hold X or Y to run, and press Start to pause. For a bigger gameplay view choose **Digital Layout → Large Main** or **Main**. Hold Screen Peek to see Touch in Main mode.
-2. To try the optional homebrew diagnostics, build them from source with `make controller diagnostic`. Copy them from the build folder to your game directory and load **Catch.nds**. Slide the paddle using Left/Right or B/A. Catch eight amber squares in a row to fill the meter on the other screen. Select resets the score. **GuardianDS_Test.nds** is a silent graphics check with a blue rectangle on red and a green second screen.
+2. To try the optional homebrew diagnostics, run `make controller diagnostic` in the source tree. Copy the two test cartridges from `build/` to your game directory and load **Catch.nds**. Slide the paddle using Left/Right or B/A. Catch eight amber squares in a row to fill the meter on the other screen. Select resets the score. **GuardianDS_Test.nds** is a silent graphics check with a blue rectangle on red and a green second screen.
 
-**Optional one-click launchers.** Copy the desired MGL files from the [source archive’s launchers folder](launchers/) to **_Console/**. Shortcuts are included for Dawn of Sorrow (USA, No Touch Hack), New Super Mario Bros., Mario Kart DS, Animal Crossing Wild World (USA Rev 1), Phantom Hourglass and Chinatown Wars. Each launcher points to a raw game image in **games/NDS/**. Adjust the path in the MGL if the name or location differs. Choose **Console → NDS Mario Kart DS**, for example, to load that game directly.
+**Optional one-click launchers.** Copy the desired MGL files from the [source tree’s launchers folder](launchers/) to **_Console/**. Shortcuts are included for Dawn of Sorrow (USA, No Touch Hack), New Super Mario Bros., Mario Kart DS, Animal Crossing Wild World (USA Rev 1), Phantom Hourglass and Chinatown Wars. Each launcher points to a raw game image in **games/NDS/**. Adjust the path in the MGL if the name or location differs. Choose **Console → NDS Mario Kart DS**, for example, to load that game directly.
 
 Existing NDS games and saves share this name. Preserve the previous core, profiles and snapshots in a separate backup before replacing any files.
 
@@ -39,7 +37,7 @@ Open **Load \*.NDS** as usual. Standard Main transfers the ROM directly to DDR3 
 
 ### Optional copies for padded 512 MiB games
 
-The [source archive’s fast_copy.py](scripts/fast_copy.py) is a one-time storage tool. It runs on a computer with Python 3. The FPGA and stock MiSTer Main handle the game without any helper running. Keep the original cartridge file. Create a separate Fast directory and run the following from your SD card root, using the path to the extracted Python script.
+The [source tree’s fast_copy.py](scripts/fast_copy.py) is a one-time storage tool. It runs on a computer with Python 3. The FPGA and stock MiSTer Main handle the game without any helper running. Keep the original cartridge file. Create a separate Fast directory and run the following from your SD card root, using the path to the script on your computer.
 
 ```sh
 mkdir -p games/NDS/Fast
@@ -60,7 +58,7 @@ See [fast-load verification](verification/previous-NDS.md), [the previous 512 Mi
 | A, B, X, Y | East, South, North, West | X, Z, S, A |
 | L, R | Shoulders | Q, W |
 | Select, Start | Select, Start | Right Shift, Enter |
-| Aim and touch | Right stick and mapped Touch, or left mouse button | Space at pointer |
+| Aim and touch | Aim with the right stick and click it (R3) if mapped to Touch, or use the left mouse button | Space at pointer |
 | Screen Peek | Hold mapped Peek in a single-screen view | Hold F10 |
 | Blow into Mic | Hold mapped Mic | Hold F11 |
 | Cycle Video Layout | Tap mapped Cycle | Use the OSD |
@@ -71,6 +69,8 @@ Map the extra controls in **System → Define NDS buttons**. Stock Main handles 
 
 **Touch Controls** provides a 100–200% right-stick range, 100–400% touchpad sensitivity, and a left-stick D-pad toggle. The cursor is always automatic. Aiming shows a white cross with a thin black outline. Holding Touch or the left mouse button turns the cross red. Releasing it restores white while the cursor is visible. The right stick is absolute and centers the pen at rest. Main sends supported touchpads as relative mouse input, so sensitivity also affects the mouse. The core hides the cursor after 30 idle frames. Hold Touch to drag. Match **Touch Rotation** to **Video Rotation** for sideways games on an upright monitor. For a physically rotated monitor, start with Normal touch rotation.
 
+To add right-stick click to an existing setup, open **F12 → Right → Define NDS buttons** and enter your usual controls. Choose **Yes** when asked about alternative buttons and assign **R3** to **Touch**. L3 is the left-stick click. MiSTer saves these assignments separately for each controller.
+
 ### When the right stick does nothing
 
 1. Close the OSD, press a mapped button on the first controller, and select a layout that includes Touch. The Main-only view hides the touch panel.
@@ -79,7 +79,7 @@ Map the extra controls in **System → Define NDS buttons**. Stock Main handles 
 
 ## Display options
 
-In the main menu, **Digital Layout** and **Analog Screen** sit immediately above **Display options**. The main menu keeps Lid separate from Reset. The scrolling line shows **NDS4MiSTer 2.0.0** followed by MiSTer's menu tips. The internal name stays `NDS` for folders, saves and controller profiles.
+In the main menu, **Digital Layout** and **Analog Screen** sit immediately above **Display options**. The main menu keeps Lid separate from Reset. The scrolling line shows **NDS4MiSTer 2.0.1** followed by MiSTer's menu tips. The internal name stays `NDS` for folders, saves and controller profiles.
 
 **Cycle Video Layout** advances once per press. Release the button for about 80 ms before pressing it again. Holding it does not repeat. If you use an analog trigger, MiSTer Main reports it as released once pressure falls below its button threshold. With Main First selected, the button starts from Top/bottom and follows this order.
 
@@ -87,14 +87,16 @@ In the main menu, **Digital Layout** and **Analog Screen** sit immediately above
 | --- | --- | --- |
 | 1 | Top/bottom | Main |
 | 2 | Top/bottom | Touch |
-| 3 | Large Main | Main |
-| 4 | Large Touch | Touch |
-| 5 | Main only | Main |
-| 6 | Touch only | Touch |
-| 7 | Side-by-side | Main |
-| 8 | Side-by-side | Touch |
+| 3 | Large Main, Normal | Main |
+| 4 | Large Main, Swapped | Touch |
+| 5 | Large Touch, Swapped | Main |
+| 6 | Large Touch, Normal | Touch |
+| 7 | Main only | Main |
+| 8 | Touch only | Touch |
+| 9 | Side-by-side | Main |
+| 10 | Side-by-side | Touch |
 
-The next press wraps to stop 1. Starting with Touch First reverses each equal-size pair. Changing the layout or screen order manually starts a fresh pair. Each press advances once, even when held. In Direct Video with **Direct Video Target → CRT**, the button switches between Main and Touch on the native output. The digital layout is preserved. In other modes, changing the digital layout leaves the analog panel selection alone.
+The next press wraps to stop 1. Starting with Touch First reverses the order for each two-screen pair. In landscape, the ten stops give eight distinct pictures. Each Large layout can show either DS screen on the left. The four Large stops alternate which screen appears there. Changing the layout or screen order manually starts a fresh pair. Each press advances once, even when held. In Direct Video with **Direct Video Target → CRT**, the button switches between Main and Touch on the native output. The digital layout is preserved. In other modes, changing the digital layout leaves the analog panel selection alone.
 
 For fixed, buffered HDMI output, use the following per-core section in MiSTer.ini. Merge these entries into any existing NDS section. This keeps the OSD upright and prevents Main from adjusting the HDMI clock when the picture changes size. Buffering can add input latency. The FPGA keeps the DS frame rate unchanged. To restore the global sync policy, remove only the per-core `vsync_adjust` entry.
 
@@ -108,8 +110,8 @@ For a portrait monitor, keep the matching `osd_rotate` setting (1 or 2) and set 
 
 If the global `waitmount` points at a network mount and NDS is installed on local storage, set `waitmount=/media/fat` in that section. This does not mount network games.
 
-- The **Digital Layout** menu offers Top/bottom, Large Main, Large Touch, Main, Touch and Side-by-side. In the large views the left panel is doubled and the right panel is vertically centered. The screen order is fixed in these two modes. Rotation gives both panels equal size.
-- **Screen Order** swaps the two standard paired views. **Screen Gap** offers 0, 8, 16 or 24 pixels. Rotate video 90° clockwise or counterclockwise.
+- The **Digital Layout** menu offers Top/bottom, Large Main, Large Touch, Main, Touch and Side-by-side. In the large views the left panel is doubled and the right panel is vertically centered. Choose **Display options → Screen Order → Swapped** to exchange the contents of the two panels. The larger area stays on the left, and the touch cursor follows the touch screen. Choose **Normal** to restore the selected layout. Rotation gives both panels equal size.
+- In Top/bottom and Side-by-side, **Screen Order** selects Main First or Touch First. **Display options → Screen Gap** offers None, 8 (default), 16, 24 or 48 pixels. These are native DS pixels before scaling. The gap rotates with the screens. Existing gap choices carry over automatically. Rotate video 90° clockwise or counterclockwise.
 - **Scaling** selects the largest integer zoom that fits or an aspect-preserving full-screen fit. **Pixel Grid** has Off, Light, Medium and Strong. The Pixel Grid row is grayed out in Full Screen and Direct Video. Return to Integer Scale to restore the selected strength. The mask operates on compatible 2× to 5× integer zooms on 720p and 1080p HDMI, before the OSD.
 - **FPS Counter** shows changes to the two screens per elapsed second, using the FPGA system clock. On HDMI the strip rotates with the DS image, so the text stays upright above the first screen on a portrait monitor. Choose Off, Simple or Detailed. A legacy Audio setting is treated as Off. The native CRT keeps its own counter. Detailed adds completed 3D swaps. It compares pixel signatures, so it can miss a collision. A still screen can read zero even when the game is running.
 - **3D Anti-aliasing** permits game-requested AA by default. **3D Resolution** offers Native, Half Rows, 128×96, 64×48 and Off for diagnosis. Reduced modes gray out AA, reuse rows and repeat columns on the 3D layer. They leave 2D text and sprites at their original resolution.
@@ -147,7 +149,7 @@ For a read-only check of a copy from the SD card, run the following from the sou
 
 ## Clock, profile and sleep
 
-MiSTer Main mounts `games/NDS/boot1.vhd` as a second disk, separate from the cartridge save. It is a 1,024-byte raw settings image. The FPGA alternates between two checksummed records, reads back each write and uses the latest valid record on restart. The full ZIP supplies this file. Stock Main mounts it only if it already exists. An unrecognized disk is left alone. Games can still boot without the disk, but edits will only last for that session.
+MiSTer Main mounts `games/NDS/boot1.vhd` as a second disk, separate from the cartridge save. It is a 1,024-byte raw settings image. The FPGA alternates between two checksummed records, reads back each write and uses the latest valid record on restart. The installer supplies a blank settings disk. Replacing an existing disk resets the profile and clock adjustments. Stock Main mounts it only if it already exists. An unrecognized disk is left alone. Games can still boot without the disk, but edits will only last for that session.
 
 The FPGA uses MiSTer local time, stores DS clock and weekday adjustments and counts elapsed time across launches when valid host time is available. Without the initial clock packet it starts at January 1, 2000 or the last offline checkpoint. An offline edit or subsequent cartridge change saves the guest date. A powered-off console without a valid time source cannot count time away. The disk does not import the hybrid launcher's `NDS_rtc.cfg`.
 
@@ -192,7 +194,7 @@ The optional menu is experimental. Compatibility depends on the supplied images.
 
 ## Building and testing
 
-For a GitHub source archive or fresh Git checkout, follow [the setup instructions](../README.md#build-from-githubs-source-archive) before building. This restores the two compiled inputs from the installer and the boot ROM included here.
+Run `python3 scripts/prepare_source.py /path/to/NDS4MiSTer_2.0.1.zip` in this directory before your first build. The script verifies and restores the two compiled inputs offline from the installer and `bootrom.hex`.
 
 The source tree contains the RTL, MiSTer framework and boot source. No upstream checkout or network is needed for the normal build. Run these commands from this directory with Python 3, Make and the indicated tool in PATH.
 
@@ -210,6 +212,8 @@ The source tree contains the RTL, MiSTer framework and boot source. No upstream 
 | `make sim-stream512` | Send 268,435,456 sequential 16-bit writes through the loader and mapper under backpressure. |
 | `make smoke` | Verilator with timing support and a C++ compiler. Boots the generated diagnostic with a shortened memory clear. |
 | `make sim-osd` | Render the file list, an advancing loading bar and a pop-up in all three orientations. Check output pixels at 1× and 1080p with Verilator. |
+| `make startup` | Check the one-time menu request, its timeout and cancellation for direct launches and manual menu actions. |
+| `make sim-startup` | Exercise the MiSTer status protocol, saved gap migration, the startup button press and release, and a full game frame with a 48-pixel gap. |
 | `make sim-mister` | Verilator test through the stock MiSTer file protocol, save initialization and full hardware boot clear. |
 | `tests/run_mister.sh +slow_ddr` | Same test with a longer, variable DDR response delay and additional wait states. |
 | `make sim-workload` | Adds eight overlapping quads, VBlank DMA and sound generation to the slower DDR test. |
@@ -229,7 +233,7 @@ The source tree contains the RTL, MiSTer framework and boot source. No upstream 
 | `make controller` | Builds `build/Catch.nds` from `tests/controller/catch.s` using Clang with an ARM target. |
 | `make sim-states` | Runs the actual snapshot program on both DS CPUs with Catch, reduced main RAM coverage and shortened waits. |
 | `make sim-controller` | Confirms that simulated gamepad input moves the paddle and checks both screen outputs. |
-| `make package` | Produces the full kit, core-only upgrade, source ZIP and checksums after `make diagnostic` and `make hardware`. Verify the RBF and record its SHA-256 in `verification/README.md` before packaging. |
+| `make package` | Creates one six-file installer and its checksum after `make hardware`. Verify the RBF and record its SHA-256 in `verification/README.md` before packaging. |
 | `make diagnostic` | Emits the testbench cartridge as `build/GuardianDS_Test.nds`. |
 
 The optional `scripts/build-local.sh` wrapper targets the pre-existing offline Quartus container in the development workspace. For a normal Quartus installation use `make hardware`. The tool versions used in development were Icarus 13 and Verilator 5.054. Set `JOBS` for Verilator compile parallelism.

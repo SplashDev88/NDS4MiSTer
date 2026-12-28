@@ -208,10 +208,12 @@ module guardian_cycle (
     wire manual = current!=previous && (!waiting || current!=requested);
     wire [3:0] active = waiting && !manual ? requested : current;
     wire [2:0] mode = active[2:0];
-    wire combined = mode==0 || mode==5;
+    wire combined = mode<=2 || mode==5;
     wire first = combined && (!swapped || manual);
     wire [2:0] next_mode = first ? mode : mode>=5 ? 3'd0 : mode+1'b1;
-    wire next_order = active[3] ^ combined;
+    // Large Main and Large Touch have opposite defaults. Carry the swap
+    // flag across that transition so consecutive stops look different.
+    wire next_order = active[3] ^ (first || mode==0 || mode==5);
     // With Direct Video targeting a CRT, the visible layout is controlled
     // by Analog Screen. Preserve the digital pair and its position. Keep
     // both requested fields until Main echoes them, even across targets.

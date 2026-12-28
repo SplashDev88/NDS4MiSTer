@@ -119,7 +119,11 @@ module guardian_framebuffer (
     // replace the previous pending slot and keep the most recent full frame.
     reg [1:0] writer = 1, display_slot = 0, pending;
     reg pending_valid = 0;
-    wire swap = frame_swap && pending_valid;
+    // At launch the output raster free-runs until the first DS line zero.
+    // Swapping earlier could queue a line read immediately before the
+    // display counters relock, colliding with the new frame's first fetch.
+    reg aligned = 0;
+    wire swap = frame_swap && pending_valid && aligned;
     wire [1:0] selected_slot = swap ? pending : display_slot;
     wire publish = write_take && &pair_idx && strip == 23 && !drop && !overrun;
     always @(posedge clk_sys) begin
@@ -128,7 +132,9 @@ module guardian_framebuffer (
             display_slot <= 0;
             pending_valid <= 0;
             frame_ready <= 0;
+            aligned <= 0;
         end else begin
+            if (line_start && vcount == 0) aligned <= 1;
             if (swap) begin
                 display_slot <= pending;
                 frame_ready <= 1;

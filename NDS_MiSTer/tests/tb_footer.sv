@@ -116,7 +116,7 @@ module tb_footer;
     endtask
 
     initial begin
-        text={{32{" "}},"NDS NDS4MiSTer 2.0.0",{32{" "}},"Welcome to MiSTer!",{10{" "}}};
+        text={{32{" "}},"NDS NDS4MiSTer 2.0.1",{32{" "}},"Welcome to MiSTer!",{10{" "}}};
         period=text.len()*8;
         repeat (6) @(negedge clk_sys);
         scenario="ordinary page without a config read";

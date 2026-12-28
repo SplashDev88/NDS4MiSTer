@@ -1,4 +1,4 @@
-"""Restore two pinned build inputs for v2.0.0, offline, from the SD installer and bootrom.hex."""
+"""Restore two pinned build inputs for v2.0.1, offline, from the SD installer and bootrom.hex."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
@@ -21,13 +21,13 @@ def prepare(installer):
     with ZipFile(installer) as archive:
         name = "games/NDS/boot3.rom"
         if archive.namelist().count(name) != 1 or archive.getinfo(name).file_size != 16384:
-            raise ValueError("Expected the complete NDS4MiSTer v2.0.0 SD installer")
+            raise ValueError("Expected the complete NDS4MiSTer v2.0.1 SD installer")
         state = archive.read(name)
     files = [(SW / "boot/bootrom.bin", boot, BOOT_SHA256),
              (SW / "savestate/ss.bin", state, STATE_SHA256)]
     for path, data, expected in files:
         if sha256(data).hexdigest() != expected:
-            raise ValueError(f"Wrong input for {path.name}. Check the v2.0.0 archive.")
+            raise ValueError(f"Wrong input for {path.name}. Check the v2.0.1 archive.")
         if path.is_symlink() or (path.exists() and path.read_bytes() != data):
             raise ValueError(f"Refusing to replace a different {path.name}")
     for path, data, _ in files:
@@ -39,5 +39,5 @@ def prepare(installer):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("installer", type=Path, help="Path to NDS4MiSTer_2.0.0.zip")
+    parser.add_argument("installer", type=Path, help="Path to NDS4MiSTer_2.0.1.zip")
     prepare(parser.parse_args().installer)

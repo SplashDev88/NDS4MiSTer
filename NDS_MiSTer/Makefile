@@ -1,7 +1,7 @@
 SHELL := /bin/sh
 IV := iverilog -g2012
 POCKET := vendor/GuardianSoul/rtl/pocket
-TESTS := profile save_parity audio loader autosave input cycle footer video fram ddram sdram save overlay tate grid framebuffer state resolution display display_fit load_blank mic
+TESTS := profile save_parity audio loader autosave input startup cycle footer video fram ddram sdram save overlay tate grid framebuffer state resolution display display_fit load_blank mic
 
 .PHONY: test smoke sim-mister diagnostic hardware boot $(TESTS)
 test: $(TESTS) bg-stride
@@ -52,6 +52,10 @@ boot:
 smoke: boot
 	tests/run_core.sh +geometry
 
+.PHONY: sim-startup
+sim-startup: boot free-boot
+	tests/run_mister.sh +free_boot +direct +startup_menu +gap48
+
 sim-mister: boot free-boot sim-osd
 	tests/run_mister.sh +free_boot
 
@@ -95,7 +99,7 @@ sim-direct: boot free-boot
 sim-menu: boot free-boot
 	tests/run_mister.sh +free_boot +direct +menu_banks
 sim-menu-auto: boot free-boot
-	tests/run_mister.sh +free_boot +direct +menu_autoload
+	tests/run_mister.sh +free_boot +direct +menu_autoload +shortcut
 
 .PHONY: auto-probe controller sim-controller
 auto-probe: | build
@@ -112,7 +116,7 @@ sim-states: boot controller
 	tests/run_game.sh +game=build/Catch.nds +frames=120 +check_state +check_catch +press
 
 .PHONY: package
-package: free-boot controller
+package: free-boot
 	cp output_files/GuardianDS.rbf output_files/NDS.rbf
 	python3 scripts/package.py
 

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Compare both TATE directions to a complete upright scanout. The 12-pixel
-// status strip, both 256 x 192 panels and their 8-pixel gap rotate together.
+// status strip, both panels and their 8- or 48-pixel gap rotate together.
 `timescale 1ns/1ps
 `default_nettype none
 module tb_tate;
-    localparam integer W=256, H=404, WINDOW=96;
+    localparam integer W=256, MAX_H=444, WINDOW=96;
     localparam [23:0] RATES=24'h030613;
     localparam [63:0] AUDIO=64'h1032547698012345;
     reg clk_sys=0, reset_ds=1, line_start=0;
     always #5 clk_sys=!clk_sys;
     reg [1:0] rotation=0, fps_sel=0;
+    reg [2:0] gap_sel=0;
+    integer gap, height;
     reg px_valid=0, px_eng=0, scene_3d=0;
     reg [17:0] px_rgb=0;
     reg [63:0] audio_stats=AUDIO;
@@ -22,7 +24,7 @@ module tb_tate;
     // Solid red and blue make an overwritten panel edge unambiguous.
     guardian_display video (
         .clk_sys,.reset_ds,.line_start,.frame_ready(1'b1),.vcount(9'd200),
-        .layout_sel(3'd0),.rotation,.gap_sel(2'd0),.fps_sel,
+        .layout_sel(3'd0),.rotation,.gap_sel,.fps_sel,
         .swap(1'b0),.peek(1'b0),.full_screen(1'b0),.pen(1'b0),.cursor(1'b0),
         .pen_x(8'd0),.pen_y(8'd0),.hdmi_w(12'd1920),.hdmi_h(12'd1080),
         .logical_w,.logical_h,.frame_swap,.rd_screen,
@@ -47,7 +49,7 @@ module tb_tate;
             reset_ds=1; fps_sel=mode; rotation=turn; audio_stats=AUDIO;
             blank_line(523);
             reset_ds=0;
-            if (fps_mode!=mode || logical_w!=(turn ? H : W) || logical_h!=(turn ? W : H))
+            if (fps_mode!=mode || logical_w!=(turn ? height : W) || logical_h!=(turn ? W : height))
                 $fatal(1,"Unexpected canvas %dx%d, mode %d turn %d",logical_w,logical_h,mode,turn);
             if (mode!=3) begin
                 // One reference picture followed by 13 main changes, six
@@ -71,7 +73,7 @@ module tb_tate;
         end
     endtask
 
-    reg [23:0] upright [0:W*H-1];
+    reg [23:0] upright [0:W*MAX_H-1];
     integer pixels=0;
     task automatic scan(input integer mode, turn);
         integer u,v,ink;
@@ -87,7 +89,7 @@ module tb_tate;
                     if (!de || !ce || ^rgb===1'bx) $fatal(1,"Missing active pixel %d,%d",i,j);
                     case (turn)
                         1: begin u=W-1-j; v=i; end
-                        2: begin u=j; v=H-1-i; end
+                        2: begin u=j; v=height-1-i; end
                         default: begin u=i; v=j; end
                     endcase
                     if (turn==0) begin
@@ -96,7 +98,7 @@ module tb_tate;
                             if (rgb!=0 && rgb!=24'hffffff) $fatal(1,"Non-monochrome status strip");
                             if (rgb!=0) ink=ink+1;
                         end else begin
-                            expected=v<204 ? 24'hff0000 : v<212 ? 24'd0 : 24'h0000ff;
+                            expected=v<204 ? 24'hff0000 : v<204+gap ? 24'd0 : 24'h0000ff;
                             if (rgb!==expected) $fatal(1,"Unexpected panel pixel %d,%d",u,v);
                         end
                     end else if (rgb!==upright[v*W+u])
@@ -123,9 +125,14 @@ module tb_tate;
     endtask
     initial begin
         repeat (3) @(negedge clk_sys);
-        for (integer m=1; m<=3; m=m+1)
-            for (integer r=0; r<=2; r=r+1) scan(m,r);
-        $display("PASS TATE simple, detailed and audio strips above both panels, upright, CCW and CW, %0d pixels",pixels);
+        for (integer wide=0; wide<=1; wide=wide+1) begin
+            gap_sel=wide ? 4 : 0;
+            gap=wide ? 48 : 8;
+            height=12+2*192+gap;
+            for (integer m=1; m<=3; m=m+1)
+                for (integer r=0; r<=2; r=r+1) scan(m,r);
+        end
+        $display("PASS TATE simple, detailed and audio strips, 8 and 48 pixel gaps, upright, CCW and CW, %0d pixels",pixels);
         $finish;
     end
 endmodule

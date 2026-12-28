@@ -30,8 +30,9 @@ module emu (
         "R[0],Reset;",
         "P1O[13:12],Video Rotation,Off,90 CCW,90 CW;",
         "P1O[28:27],Touch Rotation,Normal,90 CCW,90 CW;",
-        "D2P1O[14],Screen Order,Main First,Touch First;",
-        "P1O[16:15],Screen Gap,8 Pixels,None,16 Pixels,24 Pixels;",
+        "H2P1O[14],Screen Order,Main First,Touch First;",
+        "h2P1O[14],Screen Order,Normal,Swapped;",
+        "P1O[42:40],Screen Gap,8 Pixels,None,16 Pixels,24 Pixels,48 Pixels;",
         "P1O[17],Scaling,Integer Scale,Full Screen;",
         "P1O[19:18],FPS Counter,Off,Simple,Detailed;",
         "P1O[26],Direct Video Target,CRT,Scaler;",
@@ -44,7 +45,7 @@ module emu (
         "I,Save error - check file or SD,Clock/profile storage error,Save interrupted by game load,Invalid NAND header,Check NDS boot files or size;",
         "J1,A,B,X,Y,L,R,Select,Start,Touch,Screen Peek,Blow into Mic,Cycle Video Layout;",
         "jn,A,B,X,Y,L,R,Select,Start,R3,L2,R2,L3;",
-        "V,NDS4MiSTer 2.0.0"
+        "V,NDS4MiSTer 2.0.1"
     };
 
     wire clk_sys, clk_mem, clk_2x, clk_sys_e, locked;
@@ -68,6 +69,19 @@ module emu (
     wire [15:0] disable_menu;
     wire [2:0] layout_sel = status[10:8];
     wire [127:0] cycle_status;
+    // Main requires consecutive option bits. Move the original two bits
+    // without taking Scaling or Screen Order. Clear the old field in the
+    // same status request so a later selection of 8 Pixels sticks.
+    wire status_poll, startup_press;
+    wire [2:0] gap_choice = |status[42:40] ? status[42:40] : {1'b0,status[16:15]};
+    reg gap_sent=0;
+    wire migrate_gap = status_poll && !status[0] && |status[16:15] && !gap_sent;
+    always @(posedge clk_sys) begin
+        if (rst_sys) gap_sent <= 0;
+        else if (migrate_gap) gap_sent <= 1;
+    end
+    wire [127:0] requested = cycle_layout ? cycle_status : status;
+    wire [127:0] next_status = {requested[127:43],gap_choice,requested[39:17],2'b00,requested[14:0]};
     reg fw_boot=0;
     wire osd_open;
     reg [1:0] osd_sync=0;
@@ -107,7 +121,7 @@ module emu (
     assign count_bus[1] = 0;
     assign save_bus[1] = prefs_data;
     hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(2)) hps_io (
-        .clk_sys, .HPS_BUS, .status, .buttons, .status_in(cycle_status), .status_set(cycle_layout),
+        .clk_sys, .HPS_BUS, .status, .buttons, .status_poll, .status_in(next_status), .status_set(cycle_layout || migrate_gap),
         .status_menumask(disable_menu), .video_rotated(|status[13:12]),
         .joystick_l_analog_0(left_stick), .ps2_key, .direct_video, .new_vmode(1'b0),
         .info_req(notify_user), .info(notice), .joystick_0(joy), .joystick_r_analog_0(stick),
@@ -218,7 +232,7 @@ module emu (
     wire [9:0] x,y,hud_x,hud_y;
     wire [23:0] rgb_in, rgb_out;
     wire [1:0] fps_mode;
-    guardian_display video (.frame_ready(frame_ready && running), .rotation(status[13:12]), .swap(status[14]), .gap_sel(status[16:15]),
+    guardian_display video (.frame_ready(frame_ready && running), .rotation(status[13:12]), .swap(status[14]), .gap_sel(gap_choice),
         .full_screen(status[17]), .fps_sel(status[19:18]==3 ? 2'd0 : status[19:18]), .hdmi_w(HDMI_WIDTH), .hdmi_h(HDMI_HEIGHT),
         .arx(VIDEO_ARX), .ary(VIDEO_ARY), .logical_w(GRID_WIDTH), .logical_h(GRID_HEIGHT),
         .rgb({VGA_R,VGA_G,VGA_B}), .hs(VGA_HS), .vs(VGA_VS), .de(VGA_DE), .ce(CE_PIXEL), .*);
@@ -248,7 +262,12 @@ module emu (
     assign LED_USER = prefs_busy || prefs_fault || slot_fault || ioctl_download || busy || dirty || tail_fault || file_fault || save_fault || state_busy || state_fault || frame_error;
     assign LED_DISK = 0;
     assign LED_POWER = 0;
-    assign BUTTONS = 0;
+    guardian_startup open_menu (
+        .clk_sys, .rst_sys, .host_reset(status[0]), .status_poll,
+        .busy(ioctl_download || ioctl_wait || prefs_busy || RESET),
+        .launching(cart_download || cart_loaded || boot_request || fw_boot),
+        .osd_open, .menu_button(buttons[0]), .press(startup_press));
+    assign BUTTONS = {1'b0,startup_press};
     assign ADC_BUS = 4'bzzzz;
     assign {SD_SCK, SD_MOSI, SD_CS} = 3'bzzz;
     assign {UART_RTS, UART_TXD, UART_DTR} = 3'd0;

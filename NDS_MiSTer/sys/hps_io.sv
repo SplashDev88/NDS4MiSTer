@@ -119,6 +119,7 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 	output reg [127:0] status,
 	input      [127:0] status_in,
 	input              status_set,
+	output             status_poll,  // Main is polling for core status changes
 	input       [15:0] status_menumask,
 
 	input             info_req,
@@ -261,6 +262,7 @@ wire       pressed  = (ps2_key_raw[15:8] != 8'hf0);
 wire       extended = (~pressed ? (ps2_key_raw[23:16] == 8'he0) : (ps2_key_raw[15:8] == 8'he0));
 
 reg [MAX_W:0] byte_cnt;
+assign status_poll = io_enable && io_strobe && !byte_cnt && io_din==16'h0029;
 reg   [3:0] sdn_ack;
 wire [15:0] disk = 16'd1 << io_din[11:8];
 

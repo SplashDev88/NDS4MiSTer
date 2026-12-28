@@ -12,6 +12,9 @@ for stage in map fit asm sta; do
         exit 1
     }
     tail -5 "build/$stage.log"
+    if [ "$stage" = map ]; then
+        python3 scripts/check_map.py >build/hierarchy.txt
+    fi
 done
 
 cp output_files/GuardianDS.rbf output_files/NDS.rbf

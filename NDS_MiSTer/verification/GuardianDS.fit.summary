@@ -1,12 +1,12 @@
-Fitter Status : Successful - Mon Dec 28 06:12:01 2026
+Fitter Status : Successful - Mon Dec 28 15:15:46 2026
 Quartus Prime Version : 17.0.2 Build 602 07/19/2017 SJ Lite Edition
 Revision Name : GuardianDS
 Top-level Entity Name : sys_top
 Family : Cyclone V
 Device : 5CSEBA6U23I7
 Timing Models : Final
-Logic utilization (in ALMs) : 32,729 / 41,910 ( 78 % )
-Total registers : 38504
+Logic utilization (in ALMs) : 32,817 / 41,910 ( 78 % )
+Total registers : 38387
 Total pins : 145 / 314 ( 46 % )
 Total virtual pins : 0
 Total block memory bits : 3,929,496 / 5,662,720 ( 69 % )

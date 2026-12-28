@@ -131,7 +131,9 @@ module tb_framebuffer;
     // order, changing swap in mid-line to exercise the first-pixel latch.
     task automatic draw(input integer id);
         for (integer y=0; y<=194; y=y+1) begin
-            @(negedge clk_sys); vcount = y; line_start = 1;
+            // On boot the DS counter starts at zero, but its first
+            // line_start pulse advances to line one.
+            @(negedge clk_sys); vcount = y; line_start = id!=1 || y!=0;
             @(negedge clk_sys); line_start = 0;
             if (y<192) begin
                 px_valid = 1;
@@ -195,6 +197,19 @@ module tb_framebuffer;
         repeat (5) @(negedge clk_sys); reset_ds = 0;
         draw(1);
         if (frame_ready || rd_rgb !== 0) $fatal(1,"published before VS");
+        // Reproduce the launch alignment that put two fetches 16 clocks
+        // apart. No read may start on the free-running raster.
+        if (!dut.pending_valid) $fatal(1,"missing completed first frame");
+        @(negedge clk_sys); frame_swap=1;
+        @(negedge clk_sys); frame_swap=0; fetch=1; fetch_bank=1;
+        @(negedge clk_sys); fetch=0;
+        repeat (14) @(negedge clk_sys);
+        vcount=0; line_start=1;
+        @(negedge clk_sys); line_start=0; fetch=1; fetch_bank=0;
+        @(negedge clk_sys); fetch=0;
+        if (frame_ready || fetch_busy || frame_error || !dut.pending_valid)
+            $fatal(1,"published or fetched before synchronized blanking");
+        $display("PASS first frame retained across DS relock and 16-clock fetch collision");
         cr_req = 1;
         scan(1,1,0,0,0,191);
         // Prefetch both orientations during simultaneous DS capture and DMA.

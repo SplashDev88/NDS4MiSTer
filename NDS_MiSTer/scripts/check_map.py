@@ -24,7 +24,7 @@ for entity in ["guardian_core:console", "arm9_core:g_a9c.u_core9", "arm7_ds:g_a7
                "guardian_sdram:sdr","guardian_cart_map:cartridge_map","nds_sdram_xport:x_cart","guardian_loader:loader","guardian_display:video",
                "guardian_video:analog_video","guardian_framebuffer:framebuffer","guardian_state:states",
                "guardian_overlay:overlay","guardian_load_blank:load_blank",
-               "guardian_footer:footer","guardian_input:controls","guardian_save:saves",
+               "guardian_footer:footer","guardian_startup:open_menu","guardian_input:controls","guardian_save:saves",
                "nds_cart_nand:u_nand","guardian_storage:storage","guardian_profile:settings",
                "guardian_calendar:calendar","guardian_identity:identity"]:
     row = re.search(r'^; +\|' + re.escape(entity) + r'\| *; (.*)$', report, re.M)

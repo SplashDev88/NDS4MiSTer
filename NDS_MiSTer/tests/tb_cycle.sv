@@ -65,6 +65,8 @@ module tb_cycle;
             press(0,!i[0],i);
             status[17]=!status[17]; // unrelated OSD changes keep second stop
             press(1,i[0],10);
+            press(1,!i[0],4);
+            press(2,!i[0],1);
             press(2,i[0],3);
             press(3,i[0],0);
             press(4,i[0],6);
@@ -89,7 +91,7 @@ module tb_cycle;
             press(5,i[0],1);
             select_mode(7,i[0]);
             press(0,i[0],3);
-            // Direct Video scaler still uses all eight digital stops.
+            // Direct Video scaler still uses all ten digital stops.
             direct_video=1;
             status[26]=1;
             press(0,!i[0],2);
@@ -114,7 +116,7 @@ module tb_cycle;
             reset_ds=1;
         end
         $display("PASS Direct Video CRT toggles only Analog Screen, delayed echo and scaler return");
-        $display("PASS eight layout stops, both initial screen orders, Main echo delays, manual overrides, reset and unrelated status bits");
+        $display("PASS ten layout stops, both initial screen orders, Main echo delays, manual overrides, reset and unrelated status bits");
         $finish;
     end
 endmodule
