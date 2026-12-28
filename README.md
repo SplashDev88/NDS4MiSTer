@@ -7,7 +7,7 @@
 >
 > You can keep both versions installed. **Back up your in-game saves** before switching. Both versions share them, but 1.x save states won't load in 2.0.0.
 >
-> Optional [Mr. Moro’s RetroTINK-4K profiles](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/NDS4MiSTer_RetroTINK4K_MrMoro_Profiles.zip) include **NDS Default** and **NDS Rotate** for the RetroTINK-4K SD card.
+> Optional [Mr. Moro’s RetroTINK-4K profiles](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.5/NDS4MiSTer_RetroTINK4K_MrMoro_Profiles.zip) include **NDS Default** and **NDS Rotate** for the RetroTINK-4K SD card.
 >
 > The instructions below and the **Hybrid Cores** option in Update All are for **v1.1.5**.
 
