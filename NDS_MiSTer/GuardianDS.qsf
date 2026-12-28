@@ -1,0 +1,41 @@
+set_global_assignment -name TOP_LEVEL_ENTITY sys_top
+set_global_assignment -name LAST_QUARTUS_VERSION "17.0.2 Lite Edition"
+set_global_assignment -name GENERATE_RBF_FILE ON
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
+set_global_assignment -name MIN_CORE_JUNCTION_TEMP "-40"
+set_global_assignment -name MAX_CORE_JUNCTION_TEMP 100
+set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON
+set_global_assignment -name OPTIMIZATION_MODE "AGGRESSIVE PERFORMANCE"
+set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED
+set_global_assignment -name AUTO_RESOURCE_SHARING ON
+set_global_assignment -name ALLOW_POWER_UP_DONT_CARE ON
+set_global_assignment -name FITTER_EFFORT "STANDARD FIT"
+set_global_assignment -name SEED 1
+source sys/sys.tcl
+source sys/sys_analog.tcl
+source files.qip
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/guardian_loader.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/guardian_input.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/guardian_video.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/guardian_save.sv
+set_global_assignment -name SYSTEMVERILOG_FILE GuardianDS.sv
+set_global_assignment -name SDC_FILE GuardianDS.sdc
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to SDRAM_DQ[*]
+set_instance_assignment -name D1_DELAY 24 -to SDRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_A[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_BA[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQML
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQMH
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_nCS
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_nRAS
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_nCAS
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_nWE
+# Prevent DSP clock skew on adjacent copies of enabled datapath registers.
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS OFF -to "*gpu3d_raster:u_raster|g_drec.r6_dn*"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS OFF -to "*nds_audio_interp:interp|p_l*"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS OFF -to "*nds_audio_interp:interp|p_r*"
+set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "*|gpu3d_edge:*"
+set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM

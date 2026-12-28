@@ -1,0 +1,24 @@
+Post-fit registers in the stereo crossings
+Audio registers matched: 667
+source_event_toggle      1
+event_meta               1
+event_sync               1
+event_settled            1
+event_seen               1
+source_pair_hold         32
+pair_meta                32
+pair_sync                32
+restart                  3
+rate_pipe                2
+sync_req                 3
+published                47
+stats_meta               47
+stats_sync               47
+corner 1 setup  slack 4.949 ns (5 paths to audio registers)
+corner 1 hold   slack 0.256 ns (5 paths to audio registers)
+corner 2 setup  slack 5.247 ns (5 paths to audio registers)
+corner 2 hold   slack 0.246 ns (5 paths to audio registers)
+corner 3 setup  slack 9.357 ns (5 paths to audio registers)
+corner 3 hold   slack 0.136 ns (5 paths to audio registers)
+corner 4 setup  slack 10.202 ns (5 paths to audio registers)
+corner 4 hold   slack 0.118 ns (5 paths to audio registers)

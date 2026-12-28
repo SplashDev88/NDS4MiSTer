@@ -1,0 +1,8 @@
+set sources [open guardian.f r]
+while {[gets $sources path] >= 0} {
+    if {$path ne ""} {set_global_assignment -name SYSTEMVERILOG_FILE $path}
+}
+close $sources
+set_global_assignment -name MIF_FILE bootrom.mif
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/guardian_footer.sv
+foreach f {guardian_audio guardian_storage guardian_profile guardian_core guardian_cart_map guardian_sdram guardian_ddram guardian_fram guardian_framebuffer guardian_state guardian_grid guardian_load_blank guardian_overlay guardian_display} {set_global_assignment -name SYSTEMVERILOG_FILE rtl/$f.sv}
