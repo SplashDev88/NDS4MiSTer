@@ -4,10 +4,6 @@
 > v2.0.0 is primarily a port of [GuardianSoul’s Nintendo DS core for Analogue Pocket](https://github.com/GuardianSoul/openfpga-NintendoDS/tree/c26752804b66c9aaed18e8001d91191139a29ad4). It runs the DS entirely in FPGA hardware and launches from **Console → NDS**.
 >
 > You can keep both versions installed. **Back up your in-game saves** before switching. Both versions share them, but 1.x save states won't load in 2.0.0.
->
-> Optional [Mr. Moro’s RetroTINK-4K profiles](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v1.1.5/NDS4MiSTer_RetroTINK4K_MrMoro_Profiles.zip) include **NDS Default** and **NDS Rotate** for the RetroTINK-4K SD card.
->
-> The instructions below and the **Hybrid Cores** option in Update All are for **v1.1.5**.
 
 # NDS4MiSTer — v1.1.5
 
