@@ -1,8 +1,6 @@
 > [!NOTE]
 > **NDS4MiSTer v2.0.0 prerelease** · [Download the MiSTer SD card ZIP](https://github.com/SplashDev88/NDS4MiSTer/releases/download/v2.0.0/NDS4MiSTer_2.0.0.zip) · [Installation and Update All instructions](https://github.com/SplashDev88/NDS4MiSTer/releases/tag/v2.0.0)
 >
-> Extract the ZIP to the root of the MiSTer SD card. Keep your existing `games/NDS/boot1.vhd` if prompted.
->
 > v2.0.0 is primarily a port of [GuardianSoul’s Nintendo DS core for Analogue Pocket](https://github.com/GuardianSoul/openfpga-NintendoDS/tree/c26752804b66c9aaed18e8001d91191139a29ad4). It runs the DS entirely in FPGA hardware and launches from **Console → NDS**.
 >
 > You can keep both versions installed. **Back up your in-game saves** before switching. Both versions share them, but 1.x save states won't load in 2.0.0.
