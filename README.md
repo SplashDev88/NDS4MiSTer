@@ -14,6 +14,6 @@ python3 scripts/prepare_source.py /path/to/NDS4MiSTer_2.0.0.zip
 make test
 ~~~
 
-The setup script works offline. It reconstructs the upstream boot image from `bootrom.hex` and uses `games/NDS/boot3.rom` for GuardianSoul’s save-state program. It checks both SHA-256 hashes before writing. The installer SHA-256 is `45e9260d668cfbdbc67f7fcddd891b2e4232ae6b75584fe01455e1792f145f4e`.
+The setup script works offline. It reconstructs the upstream boot image from `bootrom.hex` and uses `games/NDS/boot3.rom` for GuardianSoul’s save-state program. It checks both SHA-256 hashes before writing. Verify the installer against the published [SHA256SUMS](SHA256SUMS).
 
 The code for the two programs is in [boot](NDS_MiSTer/vendor/GuardianSoul/sw/boot/) and [savestate](NDS_MiSTer/vendor/GuardianSoul/sw/savestate/). See [build instructions](NDS_MiSTer/README.md#building-and-testing) and [third-party notices](FPGA-NOTICES.txt).

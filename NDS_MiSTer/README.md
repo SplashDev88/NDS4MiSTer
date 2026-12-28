@@ -8,9 +8,9 @@ ARM9 and ARM7, memory arbitration, DMA, the cartridge, 2D, 3D, sound, RTC, touch
 
 1. Extract **NDS4MiSTer_2.0.0.zip** to the root of a fresh MiSTer SD card. This installs the core, the four generated boot images and a fresh `games/NDS/boot1.vhd` settings disk. Use a DE10-Nano with a primary MiSTer SDRAM module.
 2. Put your own `.nds` files in `games/NDS/`. If you use a network library, copy `boot0.rom` through `boot3.rom` and `boot1.vhd` to that library’s NDS folder. Keep an existing `boot1.vhd` if present.
-3. Choose **Console → NDS**, press **F12 → Load \*.NDS** and pick a game. You can also try the included **Catch.nds**. Games require no original BIOS or firmware dumps.
+3. Choose **Console → NDS**, press **F12 → Load \*.NDS** and pick a game. Games require no original BIOS or firmware dumps.
 
-**Already installed?** Use **NDS4MiSTer_2.0.0_core_only.zip** for upgrades. Overwriting `boot1.vhd` resets the DS nickname, birthday, favorite color, language and clock adjustments. Game saves, snapshots, controls, display settings and optional firmware paths are stored separately.
+**Already installed?** If the numbered boot files already match, extract only `_Console/NDS.rbf` for upgrades. Overwriting `boot1.vhd` resets the DS nickname, birthday, favorite color, language and clock adjustments. Game saves, snapshots, controls, display settings and optional firmware paths are stored separately.
 
 ## Storage and upgrades
 
@@ -22,14 +22,14 @@ If migrating a GuardianDS installation, use **NDS** in the menu and check the co
 
 **Use a 128 MiB primary MiSTer SDRAM module for full-size cartridges.** Games run directly with FreeBIOS and the included generated settings. A stock 512 MiB image needs no trimming, splitting, patching or conversion. This build supports DS mode on DSi-enhanced games.
 
-To upgrade a working installation with the generated firmware, exit the core, back up `_Console/NDS.rbf` and replace that file with the one in this kit. Keep your numbered boot files and preserve any existing `games/NDS/boot1.vhd`. If the settings disk is missing, copy `games/NDS/boot1.vhd` from the full ZIP into the active game folder once to enable persistent settings. The core-only ZIP leaves all files under `games/` untouched. The four boot ROM hashes are unchanged. Start a new session with your in-game save. Save states from another build are unverified. Wait for the file transfer to finish. Images up to 384 MiB use the direct DDR3 transfer on compatible versions of MiSTer Main. A larger original image uses the 16-bit transfer and can take several minutes.
+To upgrade a working installation with the generated firmware, exit the core, back up `_Console/NDS.rbf` and replace that file with the one in this kit. Keep your numbered boot files and preserve any existing `games/NDS/boot1.vhd`. If the settings disk is missing, copy `games/NDS/boot1.vhd` from the full ZIP into the active game folder once to enable persistent settings. The four boot ROM hashes are unchanged. Start a new session with your in-game save. Save states from another build are unverified. Wait for the file transfer to finish. Images up to 384 MiB use the direct DDR3 transfer on compatible versions of MiSTer Main. A larger original image uses the 16-bit transfer and can take several minutes.
 
 Use **F12 → Right** to open System, define buttons and save settings. Normal MiSTer file browsing and recent lists work. Images larger than 256 MiB must end on a 4 KiB boundary. The screen stays blank during transfer.
 
 1. For **New Super Mario Bros. (USA)**, choose **Mario Game**, pick a file, let the introduction play, move right on the map and press A at World 1-1. Press A or B to jump, hold X or Y to run, and press Start to pause. For a bigger gameplay view choose **Digital Layout → Large Main** or **Main**. Hold Screen Peek to see Touch in Main mode.
-2. To test without a commercial game, load **Catch.nds**. Slide the paddle using Left/Right or B/A. Catch eight amber squares in a row to fill the meter on the other screen. Select resets the score. **GuardianDS_Test.nds** is a silent graphics check with a blue rectangle on red and a green second screen.
+2. To try the optional homebrew diagnostics, build them from source with `make controller diagnostic`. Copy them from the build folder to your game directory and load **Catch.nds**. Slide the paddle using Left/Right or B/A. Catch eight amber squares in a row to fill the meter on the other screen. Select resets the score. **GuardianDS_Test.nds** is a silent graphics check with a blue rectangle on red and a green second screen.
 
-**Optional one-click launchers.** Copy the desired MGL files from **NDS-docs/launchers/** to **_Console/**. Shortcuts are included for Dawn of Sorrow (USA, No Touch Hack), New Super Mario Bros., Mario Kart DS, Animal Crossing Wild World (USA Rev 1), Phantom Hourglass and Chinatown Wars. Each launcher points to a raw game image in **games/NDS/**. Adjust the path in the MGL if the name or location differs. Choose **Console → NDS Mario Kart DS**, for example, to load that game directly.
+**Optional one-click launchers.** Copy the desired MGL files from the [source archive’s launchers folder](launchers/) to **_Console/**. Shortcuts are included for Dawn of Sorrow (USA, No Touch Hack), New Super Mario Bros., Mario Kart DS, Animal Crossing Wild World (USA Rev 1), Phantom Hourglass and Chinatown Wars. Each launcher points to a raw game image in **games/NDS/**. Adjust the path in the MGL if the name or location differs. Choose **Console → NDS Mario Kart DS**, for example, to load that game directly.
 
 Existing NDS games and saves share this name. Preserve the previous core, profiles and snapshots in a separate backup before replacing any files.
 
@@ -39,11 +39,11 @@ Open **Load \*.NDS** as usual. Standard Main transfers the ROM directly to DDR3 
 
 ### Optional copies for padded 512 MiB games
 
-The included `fast_copy.py` is a one-time storage tool. It runs on a computer with Python 3. The FPGA and stock MiSTer Main handle the game without any helper running. Keep the original cartridge file. Create a separate Fast directory and run the following from the extracted NDS-docs directory.
+The [source archive’s fast_copy.py](scripts/fast_copy.py) is a one-time storage tool. It runs on a computer with Python 3. The FPGA and stock MiSTer Main handle the game without any helper running. Keep the original cartridge file. Create a separate Fast directory and run the following from your SD card root, using the path to the extracted Python script.
 
 ```sh
-mkdir -p ../games/NDS/Fast
-python3 fast_copy.py "/path/to/Game.nds" ../games/NDS/Fast
+mkdir -p games/NDS/Fast
+python3 /path/to/scripts/fast_copy.py "/path/to/Game.nds" games/NDS/Fast
 ```
 
 In the source tree the tool is under `scripts/`. Open the copy in **games/NDS/Fast** from the normal file browser. It has the original filename, so the regular cartridge save and snapshot paths are shared with the original. Back up saves first. Avoid loading a snapshot from an earlier build.
