@@ -5,13 +5,13 @@
   },
   "files": {
     "NDS-docs/FPGA-NOTICES.txt": {
-      "hash": "655c2f907df8a80a2059d9f9ee74f29c",
+      "hash": "276a9789b37211e7eda491ccd3889ce1",
       "overwrite": true,
-      "size": 77383,
+      "size": 77376,
       "tags": [
         "nds4mister_fpga"
       ],
-      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/f0741fe65d19d7ee4179a1a4d468b68b93956461/FPGA-NOTICES.txt"
+      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/a6bec739bb51ed9ddc49956cd24c6702154279e6/FPGA-NOTICES.txt"
     },
     "NDS-docs/boot1.vhd.example": {
       "hash": "316da38c4ea6410b992cf1e968f2f3e2",
@@ -20,16 +20,16 @@
       "tags": [
         "nds4mister_fpga"
       ],
-      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8b897bcd376a4e8cad557c817bd157dde2ba1205/files/boot1.vhd.example"
+      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8da45c5bcecf8410a5d13d0f0aa81e8e8c2adf95/files/boot1.vhd.example"
     },
-    "_Console/NDS.rbf": {
-      "hash": "6a72e0160a3f980783154ee90da83810",
+    "_Console/NDS_20261228.rbf": {
+      "hash": "efa8c810ca6691f83886a1097c6eae1e",
       "overwrite": true,
-      "size": 4394728,
+      "size": 4425424,
       "tags": [
         "nds4mister_fpga"
       ],
-      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8b897bcd376a4e8cad557c817bd157dde2ba1205/files/NDS.rbf"
+      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8da45c5bcecf8410a5d13d0f0aa81e8e8c2adf95/files/NDS.rbf"
     },
     "games/NDS/boot0.rom": {
       "hash": "d850d6c17858c2fde45f7b31f85170c3",
@@ -38,7 +38,7 @@
       "tags": [
         "nds4mister_fpga"
       ],
-      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8b897bcd376a4e8cad557c817bd157dde2ba1205/files/boot0.rom"
+      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8da45c5bcecf8410a5d13d0f0aa81e8e8c2adf95/files/boot0.rom"
     },
     "games/NDS/boot1.rom": {
       "hash": "b519857d1f19d0b84d7bd3ebe4db406b",
@@ -47,7 +47,7 @@
       "tags": [
         "nds4mister_fpga"
       ],
-      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8b897bcd376a4e8cad557c817bd157dde2ba1205/files/boot1.rom"
+      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8da45c5bcecf8410a5d13d0f0aa81e8e8c2adf95/files/boot1.rom"
     },
     "games/NDS/boot2.rom": {
       "hash": "d9131102c8d38d8fe924387930a2ebe9",
@@ -56,7 +56,7 @@
       "tags": [
         "nds4mister_fpga"
       ],
-      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8b897bcd376a4e8cad557c817bd157dde2ba1205/files/boot2.rom"
+      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8da45c5bcecf8410a5d13d0f0aa81e8e8c2adf95/files/boot2.rom"
     },
     "games/NDS/boot3.rom": {
       "hash": "7d2b6cf64b84a5028160373b21dc2f14",
@@ -65,7 +65,7 @@
       "tags": [
         "nds4mister_fpga"
       ],
-      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8b897bcd376a4e8cad557c817bd157dde2ba1205/files/boot3.rom"
+      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8da45c5bcecf8410a5d13d0f0aa81e8e8c2adf95/files/boot3.rom"
     }
   },
   "folders": {
@@ -90,6 +90,6 @@
       ]
     }
   },
-  "timestamp": 1798469033,
+  "timestamp": 1798475911,
   "v": 1
 }
