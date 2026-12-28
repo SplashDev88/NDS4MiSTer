@@ -5,13 +5,13 @@
   },
   "files": {
     "NDS-docs/FPGA-NOTICES.txt": {
-      "hash": "9321f0a3d388e683dacc8932b01f96ca",
+      "hash": "655c2f907df8a80a2059d9f9ee74f29c",
       "overwrite": true,
-      "size": 77401,
+      "size": 77383,
       "tags": [
         "nds4mister_fpga"
       ],
-      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/8b897bcd376a4e8cad557c817bd157dde2ba1205/files/FPGA-NOTICES.txt"
+      "url": "https://raw.githubusercontent.com/SplashDev88/NDS4MiSTer/f0741fe65d19d7ee4179a1a4d468b68b93956461/FPGA-NOTICES.txt"
     },
     "NDS-docs/boot1.vhd.example": {
       "hash": "316da38c4ea6410b992cf1e968f2f3e2",
@@ -90,6 +90,6 @@
       ]
     }
   },
-  "timestamp": 1798440667,
+  "timestamp": 1798469033,
   "v": 1
 }
