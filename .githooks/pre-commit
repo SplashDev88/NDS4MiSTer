@@ -2,17 +2,13 @@
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
-configured_name="$(git config --local --get user.name || true)"
-configured_email="$(git config --local --get user.email || true)"
-
-if [[ "$configured_name" != "SplashDev88" ]]; then
-    echo "PUBLIC SAFETY AUDIT FAILED: local Git name must be SplashDev88." >&2
-    exit 1
-fi
-
-if [[ ! "$configured_email" =~ ^[0-9]+\+SplashDev88@users\.noreply\.github\.com$ ]]; then
-    echo "PUBLIC SAFETY AUDIT FAILED: local Git email must be the SplashDev88 GitHub noreply address." >&2
-    exit 1
-fi
+# Git environment variables and command-line options can override local config.
+publisher='SplashDev88 <321907889+SplashDev88@users.noreply.github.com>'
+for role in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+    if [[ "$(git var "$role")" != "$publisher "* ]]; then
+        echo "PUBLIC SAFETY AUDIT FAILED: $role must use the SplashDev88 GitHub noreply identity." >&2
+        exit 1
+    fi
+done
 
 python3 "$repo_root/tools/audit_public_repo.py" --self-test --staged

@@ -261,6 +261,16 @@ def fpga_feed_problems(commit: str) -> list[str]:
     return problems
 
 
+def valid_identity(name: str, email: str, *, committer: bool = False) -> bool:
+    # GitHub uses this address when committing through the web interface.
+    if email == "noreply@github.com":
+        return committer and name == "GitHub"
+    publisher = "321907889+SplashDev88@users.noreply.github.com"
+    if name.casefold() == "splashdev88" or email.casefold() == publisher.casefold():
+        return name == "SplashDev88" and email == publisher
+    return bool(re.fullmatch(r"[0-9]+\+[^@]+@users\.noreply\.github\.com", email))
+
+
 def audit_history() -> list[str]:
     failures: list[str] = []
     commits = git("rev-list", "--all").decode().split()
@@ -292,17 +302,16 @@ def audit_history() -> list[str]:
     identities = git("log", "--all", "--format=%H%x09%an%x09%ae%x09%cn%x09%ce").decode(
         "utf-8", "replace"
     )
-    allowed_email = re.compile(r"(?:[0-9]+\+[^@]+@users\.noreply\.github\.com|noreply@github\.com)$")
     for line in identities.splitlines():
         fields = line.split("\t")
         if len(fields) != 5:
             failures.append("could not parse commit identity metadata")
             continue
-        commit, _author_name, author_email, _committer_name, committer_email = fields
-        if not allowed_email.fullmatch(author_email):
-            failures.append(f"{commit[:12]}: author email is not a GitHub noreply address")
-        if not allowed_email.fullmatch(committer_email):
-            failures.append(f"{commit[:12]}: committer email is not a GitHub noreply address")
+        commit, author, author_email, committer, committer_email = fields
+        if not valid_identity(author, author_email):
+            failures.append(f"{commit[:12]}: invalid GitHub noreply author identity")
+        if not valid_identity(committer, committer_email, committer=True):
+            failures.append(f"{commit[:12]}: invalid GitHub noreply committer identity")
 
     # Scan every reachable first-party revision so deleting a secret in a later
     # commit cannot make the earlier public object look safe.
@@ -344,6 +353,12 @@ def distribution_path_problems(path: str) -> list[str]:
 
 def self_test() -> list[str]:
     failures: list[str] = []
+    if valid_identity("Publisher", "noreply@github.com") or valid_identity(
+        "SplashDev88", "1+SplashDev88@users.noreply.github.com", committer=True
+    ):
+        failures.append("self-test accepted incorrect publication attribution")
+    if not valid_identity("GitHub", "noreply@github.com", committer=True):
+        failures.append("self-test rejected GitHub web commits")
 
     def require_problem(label: str, problems: list[str]) -> None:
         if not problems:

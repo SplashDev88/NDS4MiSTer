@@ -44,7 +44,8 @@ class PublisherTests(unittest.TestCase):
 
             def publish():
                 result = subprocess.run(["bash", str(Path(__file__).with_name("publish_downloader_feed.sh"))],
-                                        cwd=source, env=dict(os.environ, NDS_FEED_STAGE=str(staging)),
+                                        cwd=source, env=dict(os.environ, NDS_FEED_STAGE=str(staging),
+                                                             GITHUB_REPOSITORY="SplashDev88/NDS4MiSTer"),
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout)
                 return git("rev-parse", "refs/heads/downloader", cwd=remote)
@@ -64,6 +65,9 @@ class PublisherTests(unittest.TestCase):
             stage({feed.PREFIX + "support/new-runtime.txt": b"new runtime support"})
             second_head = publish()
             self.assertNotEqual(second_head, first_head)
+            identity = "SplashDev88 <321907889+SplashDev88@users.noreply.github.com>"
+            metadata = git("log", "--format=%an <%ae>%n%cn <%ce>", second_head, cwd=remote)
+            self.assertEqual(metadata.splitlines(), [identity] * 8)
             git("merge-base", "--is-ancestor", first_head, second_head, cwd=remote)
             next_db = json.loads(git("show", second_head + ":db.json", cwd=remote))
             self.assertNotEqual(next_db["base_files_url"], db["base_files_url"])

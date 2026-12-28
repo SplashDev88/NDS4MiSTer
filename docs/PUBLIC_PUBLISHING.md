@@ -23,7 +23,7 @@ identity, and versioned Git hooks:
 
 ```sh
 git config --local user.name SplashDev88
-git config --local user.email YOUR_GITHUB_NOREPLY_ADDRESS
+git config --local user.email 321907889+SplashDev88@users.noreply.github.com
 git config --local user.useConfigOnly true
 git config --local core.hooksPath .githooks
 git config --local push.default simple

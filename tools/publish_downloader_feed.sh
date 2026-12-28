@@ -8,8 +8,18 @@ test -d "$NDS_FEED_STAGE/files/Scripts/.NDS"
 distribution_dir=$(mktemp -d)
 trap 'git worktree remove --force "$distribution_dir" >/dev/null 2>&1 || true' EXIT
 
-export GIT_AUTHOR_NAME='github-actions[bot]'
-export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+if [[ "${GITHUB_REPOSITORY:-}" == "SplashDev88/NDS4MiSTer" ]]; then
+    export GIT_AUTHOR_NAME='SplashDev88'
+    export GIT_AUTHOR_EMAIL='321907889+SplashDev88@users.noreply.github.com'
+elif [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
+    # Keep fork workflows independent of the upstream maintainer.
+    export GIT_AUTHOR_NAME='github-actions[bot]'
+    export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+else
+    GIT_AUTHOR_NAME=$(git config user.name)
+    GIT_AUTHOR_EMAIL=$(git config user.email)
+    export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL
+fi
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
 export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 if git ls-remote --exit-code --heads origin downloader > /dev/null; then
