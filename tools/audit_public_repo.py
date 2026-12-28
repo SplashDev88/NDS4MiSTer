@@ -241,6 +241,13 @@ FPGA_200 = {
 }
 
 
+FPGA_201 = {
+    **FPGA_200,
+    'files/FPGA-NOTICES.txt': '3b32803405bf2048116e64c81b6e15c29cd1606c3df8c2430cc146c3df970880',
+    'files/NDS.rbf': '7b1a8c30208194b17d4532f20a36ae5fabc80db0262d01a95c49e0e80e7748a7',
+}
+
+
 def fpga_feed_problems(commit: str) -> list[str]:
     entries = split_nul(git("ls-tree", "-r", "-z", commit))
     files = {}
@@ -256,7 +263,8 @@ def fpga_feed_problems(commit: str) -> list[str]:
     db = files.pop("db.json")
     problems = path_problems("db.json", len(db)) + content_problems("db.json", db)
     # The initial metadata-only database has no files directory.
-    if files and {p: hashlib.sha256(b).hexdigest() for p, b in files.items()} != FPGA_200:
+    digests = {p: hashlib.sha256(b).hexdigest() for p, b in files.items()}
+    if files and digests not in (FPGA_200, FPGA_201):
         problems.append("unexpected FPGA distribution contents or digest")
     return problems
 
